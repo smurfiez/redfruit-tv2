@@ -191,6 +191,14 @@ pub fn parse(body: &str, set_cookies: &[String]) -> Option<Registered> {
     })
 }
 
+/// Kotlin `cleanUrl` (ContentRepository.kt:51).
+pub fn clean_url(s: &str) -> String {
+    s.replace("\\/", "/")
+        .replace("\\u002F", "/")
+        .replace("\\u0026", "&")
+        .replace("&amp;", "&")
+}
+
 pub fn valid_id(s: &str) -> bool {
     let b = s.as_bytes();
     !b.is_empty() && b.len() <= 30 && b[0].is_ascii_digit() && b[0] != b'0' && b.iter().all(|c| c.is_ascii_digit())

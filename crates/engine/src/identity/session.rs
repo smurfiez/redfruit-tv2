@@ -5,11 +5,6 @@
 use super::device::{cookie_header, valid_id, Registered};
 use crate::error::EngineError;
 use std::sync::Mutex;
-use std::time::{SystemTime, UNIX_EPOCH};
-
-fn now_ms() -> i64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_millis() as i64
-}
 
 /// A resolved playback profile: query values + cookie header.
 #[derive(Clone, Debug)]
