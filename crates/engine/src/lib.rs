@@ -10,5 +10,6 @@ pub mod crypto;
 pub mod error;
 pub mod http;
 pub mod identity;
+pub mod local_srv;
 pub mod playback;
 pub mod scope;

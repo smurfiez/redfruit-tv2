@@ -377,7 +377,7 @@ pub fn prepare(data: &[u8], key: Option<&[u8; 16]>) -> Result<Prepared, crate::e
 }
 
 fn aes_ctr(key: &[u8; 16], iv: &[u8; 16], data: &mut [u8]) {
-    let mut ctr = Ctr::new(iv.into(), key.into());
+    let mut ctr = Ctr::new(key.into(), iv.into());
     ctr.apply_keystream(data);
 }
 
