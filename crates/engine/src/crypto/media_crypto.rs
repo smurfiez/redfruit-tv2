@@ -8,7 +8,6 @@ use aes::cipher::block_padding::NoPadding;
 use aes::cipher::{BlockDecrypt, BlockEncryptMut, KeyInit, KeyIvInit, StreamCipher};
 use sha2::{Digest, Sha512};
 
-type CbcDec = cbc::Decryptor<aes::Aes128>;
 type CbcEnc = cbc::Encryptor<aes::Aes128>;
 type Ctr = ctr::Ctr128BE<aes::Aes128>;
 
@@ -89,7 +88,7 @@ pub fn decrypt_url(value: &str, seed: &[u8]) -> Result<String, crate::error::Eng
     let h = sha512(&[sha512(seed).to_vec(), constants].concat());
     let n = (raw.len() - 4) / 16 * 16;
     let ct = &raw[4..4 + n];
-    let mut buf = ct.to_vec();
+    let buf = ct.to_vec();
     let aes = aes::Aes128::new((&h[..16]).into());
     let mut prev: [u8; 16] = h[16..32].try_into().unwrap();
     let mut dec = vec![0u8; buf.len()];
