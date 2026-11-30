@@ -1,0 +1,11 @@
+/target/
+app/build/
+app/.dart_tool/
+app/.flutter-plugins*
+app/android/.gradle/
+app/android/local.properties
+app/android/keystore.properties
+app/android/app/src/main/jniLibs/
+*.jks
+*.keystore
+.DS_Store

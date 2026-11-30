@@ -1,0 +1,27 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/engine",
+    "crates/cli",
+    "crates/ffi",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-only"
+
+[profile.release]
+opt-level = "s"
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
+panic = "abort"
+
+# Keep crypto hot loops fast even under size optimization
+[profile.release.package.aes]
+opt-level = 3
+[profile.release.package.sha2]
+opt-level = 3
+[profile.release.package.md-5]
+opt-level = 3
