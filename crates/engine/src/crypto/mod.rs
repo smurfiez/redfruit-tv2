@@ -13,6 +13,7 @@
 pub mod aes_v3;
 pub mod comment_signature;
 pub mod field13;
+pub mod media_crypto;
 pub mod player_signature;
 pub mod signer_v3;
 pub mod signer_v5;

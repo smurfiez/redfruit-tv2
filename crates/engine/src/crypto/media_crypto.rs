@@ -1,0 +1,468 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// MediaCrypto — Spade URL crypto + MP4 CENC AES-CTR sample decryption.
+// Port of MediaCrypto.kt (hongguoTV commit 101dc55; Kotlin adaptation of
+// drpys 22261ad). GPL-3.0-only.
+
+use crate::crypto::{b64_decode, hex_decode};
+use aes::cipher::block_padding::NoPadding;
+use aes::cipher::{BlockDecrypt, BlockEncryptMut, KeyInit, KeyIvInit, StreamCipher};
+use sha2::{Digest, Sha512};
+
+type CbcDec = cbc::Decryptor<aes::Aes128>;
+type CbcEnc = cbc::Encryptor<aes::Aes128>;
+type Ctr = ctr::Ctr128BE<aes::Aes128>;
+
+#[derive(Clone, Debug)]
+pub struct Sample {
+    pub start: i64,
+    pub end: i64,
+    pub iv: [u8; 16],
+    pub encrypted_offset: i64,
+}
+
+#[derive(Clone, Debug)]
+pub struct Prepared {
+    pub header: Vec<u8>,
+    pub samples: Vec<Sample>,
+}
+
+fn u32_at(d: &[u8], at: usize) -> u32 {
+    ((d[at] as u32) << 24) | ((d[at + 1] as u32) << 16) | ((d[at + 2] as u32) << 8) | d[at + 3] as u32
+}
+fn i32_at(d: &[u8], at: usize) -> i32 {
+    u32_at(d, at) as i32
+}
+fn i64_at(d: &[u8], at: usize) -> i64 {
+    ((u32_at(d, at) as i64) << 32) | u32_at(d, at + 4) as i64
+}
+
+/// Port of `MediaCrypto.deriveKey`.
+pub fn derive_key(value: &str) -> Result<[u8; 16], crate::error::EngineError> {
+    let raw = b64_decode(value);
+    if raw.len() < 3 {
+        return Err(crate::error::EngineError::Crypto("内容密钥格式异常".into()));
+    }
+    let x = raw[0] ^ raw[1] ^ raw[2];
+    let length = (raw.len() as i64 - x as i64 + 47).min(raw.len() as i64 - 1);
+    if length < 33 {
+        return Err(crate::error::EngineError::Crypto("内容密钥格式异常".into()));
+    }
+    let mut work = raw[1..1 + length as usize].to_vec();
+    let mut a: i64 = 85;
+    let mut b: i64 = 246;
+    for i in 0..work.len() {
+        let old = work[i] as i64;
+        let previous = if i & 1 != 0 { a } else { b };
+        if i & 1 != 0 {
+            a = old;
+        } else {
+            b = old;
+        }
+        work[i] = (-21 - (i as i64).count_ones() as i64 + (previous ^ old)) as u8;
+    }
+    let ascii = &work[1..33];
+    let hexstr: String = ascii.iter().map(|b| *b as char).collect();
+    let key = hex_decode(&hexstr);
+    if key.len() != 16 {
+        return Err(crate::error::EngineError::Crypto("内容密钥格式异常".into()));
+    }
+    let mut out = [0u8; 16];
+    out.copy_from_slice(&key);
+    Ok(out)
+}
+
+fn sha512(d: &[u8]) -> [u8; 64] {
+    let mut h = Sha512::new();
+    h.update(d);
+    h.finalize().into()
+}
+
+/// Port of `MediaCrypto.decryptUrl`.
+pub fn decrypt_url(value: &str, seed: &[u8]) -> Result<String, crate::error::EngineError> {
+    let raw = b64_decode(value);
+    if raw.len() < 20 || raw[0] != 0xa8 || raw[2] != 1 || raw[3] != 0 {
+        return Err(crate::error::EngineError::Crypto("无效的播放地址".into()));
+    }
+    let constants = hex_decode(
+        "4dd4c2e6b83162090e52b3c7a6733ba41cb2462b829ab58a196b39db57177524f49baf7f08e8d68d26a72e37c1a95a2f1f05a51892aef2949732b62a38aadd58",
+    );
+    let h = sha512(&[sha512(seed).to_vec(), constants].concat());
+    let n = (raw.len() - 4) / 16 * 16;
+    let ct = &raw[4..4 + n];
+    let mut buf = ct.to_vec();
+    let aes = aes::Aes128::new((&h[..16]).into());
+    let mut prev: [u8; 16] = h[16..32].try_into().unwrap();
+    let mut dec = vec![0u8; buf.len()];
+    for (bi, chunk) in buf.chunks(16).enumerate() {
+        let mut block: [u8; 16] = chunk.try_into().unwrap();
+        aes.decrypt_block((&mut block).into());
+        for i in 0..16 {
+            dec[bi * 16 + i] = block[i] ^ prev[i];
+        }
+        prev.copy_from_slice(chunk);
+    }
+    let dec = dec;
+    let mut end = dec.len();
+    let padding = dec[dec.len() - 1] as usize;
+    if (1..=16).contains(&padding) && padding <= end {
+        end -= padding;
+    }
+    while end > 0 && dec[end - 1] == 0 {
+        end -= 1;
+    }
+    Ok(String::from_utf8_lossy(&dec[..end]).into_owned())
+}
+
+// --- MP4 box parsing -------------------------------------------------------
+
+struct Mp4Box {
+    start: usize,
+    end: usize,
+    body: usize,
+    type_: [u8; 4],
+}
+
+fn read_box(data: &[u8], at: usize, limit: usize) -> Option<Mp4Box> {
+    if at + 8 > limit {
+        return None;
+    }
+    let mut size = u32_at(data, at) as i64;
+    let mut header = 8usize;
+    if size == 1 {
+        if at + 16 > limit {
+            return None;
+        }
+        size = i64_at(data, at + 8);
+        header = 16;
+    }
+    if size == 0 {
+        size = (limit - at) as i64;
+    }
+    if size < header as i64 || size > (limit - at) as i64 {
+        return None;
+    }
+    let mut t = [0u8; 4];
+    t.copy_from_slice(&data[at + 4..at + 8]);
+    Some(Mp4Box { start: at, end: at + size as usize, body: at + header, type_: t })
+}
+
+fn box_type(b: &Mp4Box) -> String {
+    String::from_utf8_lossy(&b.type_).into_owned()
+}
+
+fn find_box(data: &[u8], name: &str, start: usize, limit: usize) -> Option<Mp4Box> {
+    let target = name.as_bytes()[0];
+    let mut at = start;
+    while at + 8 <= limit {
+        if data[at + 4] == target {
+            if let Some(b) = read_box(data, at, limit) {
+                if box_type(&b) == name {
+                    return Some(b);
+                }
+            }
+        }
+        at += 1;
+    }
+    None
+}
+
+/// Port of `MediaCrypto.headerEnd`.
+pub fn header_end(first: &[u8], total: i64) -> Result<usize, crate::error::EngineError> {
+    if first.len() < 16 || &first[4..8] != b"ftyp" {
+        return Err(crate::error::EngineError::InvalidModel("不支持的视频容器".into()));
+    }
+    let ftyp = u32_at(first, 0) as usize;
+    if ftyp < 8 || ftyp + 8 > first.len() || &first[ftyp + 4..ftyp + 8] != b"moov" {
+        return Err(crate::error::EngineError::InvalidModel("视频索引不在文件开头".into()));
+    }
+    let size = u32_at(first, ftyp) as usize;
+    let end = ftyp + size;
+    if size < 8 || end as i64 > total || end > 8 * 1024 * 1024 {
+        return Err(crate::error::EngineError::InvalidModel("视频索引大小异常".into()));
+    }
+    Ok(end)
+}
+
+fn count_at(data: &[u8], at: usize, limit: usize) -> Result<usize, crate::error::EngineError> {
+    if at + 4 > limit {
+        return Err(crate::error::EngineError::InvalidModel("索引越界".into()));
+    }
+    let v = u32_at(data, at);
+    if v > 200000 {
+        return Err(crate::error::EngineError::InvalidModel("索引数量过大".into()));
+    }
+    Ok(v as usize)
+}
+
+/// Port of `MediaCrypto.prepare`.
+pub fn prepare(data: &[u8], key: Option<&[u8; 16]>) -> Result<Prepared, crate::error::EngineError> {
+    if key.is_none() {
+        return Ok(Prepared { header: data.to_vec(), samples: Vec::new() });
+    }
+    let moov = read_box(data, u32_at(data, 0) as usize, data.len())
+        .ok_or_else(|| crate::error::EngineError::InvalidModel("视频索引不完整".into()))?;
+    if box_type(&moov) != "moov" {
+        return Err(crate::error::EngineError::InvalidModel("视频索引不完整".into()));
+    }
+    let mut samples: Vec<Sample> = Vec::new();
+    let mut header = data.to_vec();
+    let mut cursor = moov.body;
+    while cursor < moov.end {
+        let track = read_box(data, cursor, moov.end)
+            .ok_or_else(|| crate::error::EngineError::InvalidModel("视频轨道格式异常".into()))?;
+        cursor = track.end;
+        if box_type(&track) != "trak" {
+            continue;
+        }
+        let stbl = match find_box(data, "stbl", track.body, track.end) {
+            Some(b) => b,
+            None => continue,
+        };
+        let saiz = match find_box(data, "saiz", stbl.body, stbl.end) {
+            Some(b) => b,
+            None => continue,
+        };
+        let saio = find_box(data, "saio", stbl.body, stbl.end)
+            .ok_or_else(|| crate::error::EngineError::InvalidModel("视频加密索引缺失".into()))?;
+        let stsz = find_box(data, "stsz", stbl.body, stbl.end)
+            .ok_or_else(|| crate::error::EngineError::InvalidModel("样本索引缺失".into()))?;
+        let stsc = find_box(data, "stsc", stbl.body, stbl.end)
+            .ok_or_else(|| crate::error::EngineError::InvalidModel("块索引缺失".into()))?;
+        let chunks = find_box(data, "stco", stbl.body, stbl.end)
+            .or_else(|| find_box(data, "co64", stbl.body, stbl.end))
+            .ok_or_else(|| crate::error::EngineError::InvalidModel("块偏移缺失".into()))?;
+
+        let n = count_at(data, stsz.body + 8, stsz.end)?;
+        let default_size = u32_at(data, stsz.body + 4);
+        if default_size == 0 && stsz.body + 12 + n * 4 > stsz.end {
+            return Err(crate::error::EngineError::InvalidModel("样本索引截断".into()));
+        }
+        let sizes: Vec<i64> = (0..n)
+            .map(|i| if default_size > 0 { default_size as i64 } else { u32_at(data, stsz.body + 12 + i * 4) as i64 })
+            .collect();
+        let chunk_count = count_at(data, chunks.body + 4, chunks.end)?;
+        let width = if box_type(&chunks) == "co64" { 8 } else { 4 };
+        if chunks.body + 8 + chunk_count * width > chunks.end {
+            return Err(crate::error::EngineError::InvalidModel("块偏移截断".into()));
+        }
+        let offsets: Vec<i64> = (0..chunk_count)
+            .map(|i| {
+                let at = chunks.body + 8 + i * width;
+                if width == 8 { i64_at(data, at) } else { u32_at(data, at) as i64 }
+            })
+            .collect();
+        let entry_count = count_at(data, stsc.body + 4, stsc.end)?;
+        if stsc.body + 8 + entry_count * 12 > stsc.end || entry_count == 0 {
+            return Err(crate::error::EngineError::InvalidModel("块索引截断".into()));
+        }
+        let entries: Vec<(usize, usize)> = (0..entry_count)
+            .map(|i| (u32_at(data, stsc.body + 8 + i * 12) as usize, u32_at(data, stsc.body + 12 + i * 12) as usize))
+            .collect();
+
+        let size_base = saiz.body + 4 + if i32_at(data, saiz.body) & 1 != 0 { 8 } else { 0 };
+        if size_base + 5 > saiz.end {
+            return Err(crate::error::EngineError::InvalidModel("辅助索引截断".into()));
+        }
+        let aux_default = data[size_base] as usize;
+        let aux_count = count_at(data, size_base + 1, saiz.end)?;
+        if aux_count != n || (aux_default == 0 && size_base + 5 + n > saiz.end) {
+            return Err(crate::error::EngineError::InvalidModel("辅助索引数量不一致".into()));
+        }
+        let aux_sizes: Vec<usize> = (0..n)
+            .map(|i| if aux_default > 0 { aux_default } else { data[size_base + 5 + i] as usize })
+            .collect();
+        let offset_base = saio.body + 4 + if i32_at(data, saio.body) & 1 != 0 { 8 } else { 0 };
+        let offset_width = if data[saio.body] as usize == 1 { 8 } else { 4 };
+        if count_at(data, offset_base, saio.end)? != 1 || offset_base + 4 + offset_width > saio.end {
+            return Err(crate::error::EngineError::InvalidModel("不支持的辅助索引布局".into()));
+        }
+        let mut aux = if offset_width == 8 { i64_at(data, offset_base + 4) } else { u32_at(data, offset_base + 4) as i64 };
+        let aux_end = aux + aux_sizes.iter().map(|x| *x as i64).sum::<i64>();
+        if aux < 0 || aux_end > data.len() as i64 {
+            return Err(crate::error::EngineError::InvalidModel("辅助数据超出索引范围".into()));
+        }
+        let mut sample_index = 0usize;
+        let mut entry = 0usize;
+        for chunk in 0..offsets.len() {
+            while entry + 1 < entries.len() && entries[entry + 1].0 <= chunk + 1 {
+                entry += 1;
+            }
+            let count = entries[entry].1;
+            if count > n - sample_index || entries[entry].0 > chunk + 1 {
+                return Err(crate::error::EngineError::InvalidModel("样本与块数量不一致".into()));
+            }
+            let mut position = offsets[chunk];
+            for _ in 0..count {
+                let length = sizes[sample_index];
+                let aux_size = aux_sizes[sample_index];
+                if position < 0 || length <= 0 || position > i64::MAX - length || aux_size < 8 {
+                    return Err(crate::error::EngineError::InvalidModel("样本索引异常".into()));
+                }
+                let mut iv = [0u8; 16];
+                iv[..8].copy_from_slice(&data[aux as usize..aux as usize + 8]);
+                if aux_size == 8 {
+                    samples.push(Sample { start: position, end: position + length, iv, encrypted_offset: 0 });
+                } else {
+                    if aux_size < 10 {
+                        return Err(crate::error::EngineError::InvalidModel("不支持的加密样本格式".into()));
+                    }
+                    let subs = ((data[aux as usize + 8] as usize) << 8) | data[aux as usize + 9] as usize;
+                    if aux_size != 10 + subs * 6 {
+                        return Err(crate::error::EngineError::InvalidModel("加密子样本索引异常".into()));
+                    }
+                    let mut offset = position;
+                    let mut encrypted = 0i64;
+                    for sub in 0..subs {
+                        let at = aux as usize + 10 + sub * 6;
+                        let clear = ((data[at] as i64) << 8) | data[at + 1] as i64;
+                        let size = u32_at(data, at + 2) as i64;
+                        offset += clear;
+                        if offset + size > position + length {
+                            return Err(crate::error::EngineError::InvalidModel("加密子样本越界".into()));
+                        }
+                        if size > 0 {
+                            samples.push(Sample { start: offset, end: offset + size, iv, encrypted_offset: encrypted });
+                        }
+                        encrypted += size;
+                        offset += size;
+                    }
+                    if offset != position + length {
+                        return Err(crate::error::EngineError::InvalidModel("加密子样本长度异常".into()));
+                    }
+                }
+                position += length;
+                aux += aux_size as i64;
+                sample_index += 1;
+            }
+        }
+        if sample_index != n {
+            return Err(crate::error::EngineError::InvalidModel("视频样本不完整".into()));
+        }
+        // Restore original codec from frma and neutralise sinf.
+        let mut at = stbl.body;
+        while at + 8 <= stbl.end {
+            let sinf = match find_box(data, "sinf", at, stbl.end) {
+                Some(b) => b,
+                None => break,
+            };
+            let frma = find_box(data, "frma", sinf.body, sinf.end)
+                .ok_or_else(|| crate::error::EngineError::InvalidModel("原始编码格式缺失".into()))?;
+            if frma.body + 4 > frma.end {
+                return Err(crate::error::EngineError::InvalidModel("原始编码格式无效".into()));
+            }
+            let original = &data[frma.body..frma.body + 4];
+            let mut entry_at = sinf.start as i64 - 1;
+            while entry_at >= stbl.body as i64 {
+                let t = &data[entry_at as usize..entry_at as usize + 4];
+                if t == b"encv" || t == b"enca" {
+                    header[entry_at as usize..entry_at as usize + 4].copy_from_slice(original);
+                    break;
+                }
+                entry_at -= 1;
+            }
+            header[sinf.start + 4..sinf.start + 8].copy_from_slice(b"free");
+            for b in &mut header[sinf.body..sinf.end] {
+                *b = 0;
+            }
+            at = sinf.end;
+        }
+    }
+    if samples.is_empty() {
+        return Err(crate::error::EngineError::InvalidModel("视频加密索引不可用".into()));
+    }
+    samples.sort_by_key(|s| s.start);
+    if samples.windows(2).any(|w| w[0].end > w[1].start) {
+        return Err(crate::error::EngineError::InvalidModel("视频样本重叠".into()));
+    }
+    Ok(Prepared { header, samples })
+}
+
+fn aes_ctr(key: &[u8; 16], iv: &[u8; 16], data: &mut [u8]) {
+    let mut ctr = Ctr::new(iv.into(), key.into());
+    ctr.apply_keystream(data);
+}
+
+/// Port of `MediaCrypto.decrypt`.
+pub fn decrypt(
+    data: &[u8],
+    start: i64,
+    key: Option<&[u8; 16]>,
+    prepared: &Prepared,
+) -> Result<Vec<u8>, crate::error::EngineError> {
+    if start < 0 {
+        return Err(crate::error::EngineError::InvalidModel("start<0".into()));
+    }
+    let mut result = data.to_vec();
+    let end = start + data.len() as i64;
+    if start < prepared.header.len() as i64 {
+        let from = start as usize;
+        let to = (end as usize).min(prepared.header.len());
+        result[..to - from].copy_from_slice(&prepared.header[from..to]);
+    }
+    let key = match key {
+        None => return Ok(result),
+        Some(k) => k,
+    };
+    let samples = &prepared.samples;
+    let mut low = 0usize;
+    let mut high = samples.len();
+    while low < high {
+        let middle = (low + high) / 2;
+        if samples[middle].end <= start {
+            low = middle + 1;
+        } else {
+            high = middle;
+        }
+    }
+    for sample in &samples[low..] {
+        if sample.start >= end {
+            break;
+        }
+        let begin = start.max(sample.start);
+        let stop = end.min(sample.end);
+        if begin >= stop {
+            continue;
+        }
+        let relative = begin - sample.start + sample.encrypted_offset;
+        let skip = (relative % 16) as usize;
+        // counter = (iv + relative/16) mod 2^128, big-endian.
+        let mut counter = [0u8; 16];
+        let mut carry = (relative / 16) as u128;
+        for i in (0..16).rev() {
+            let sum = sample.iv[i] as u128 + (carry & 0xff) as u128;
+            counter[i] = sum as u8;
+            carry = (carry >> 8) + (sum >> 8);
+        }
+        let from = (begin - start) as usize;
+        let to = (stop - start) as usize;
+        let mut buf = vec![0u8; skip];
+        buf.extend_from_slice(&result[from..to]);
+        aes_ctr(key, &counter, &mut buf);
+        result[from..to].copy_from_slice(&buf[skip..]);
+    }
+    Ok(result)
+}
+
+/// Encrypt helper (test-only inverse of decrypt_url's CBC stage).
+pub fn encrypt_url_for_test(url: &str, seed: &[u8]) -> Vec<u8> {
+    let constants = hex_decode(
+        "4dd4c2e6b83162090e52b3c7a6733ba41cb2462b829ab58a196b39db57177524f49baf7f08e8d68d26a72e37c1a95a2f1f05a51892aef2949732b62a38aadd58",
+    );
+    let h = sha512(&[sha512(seed).to_vec(), constants].concat());
+    let mut buf = url.as_bytes().to_vec();
+    let orig = buf.len();
+    buf.resize(orig + 16 - orig % 16, 0);
+    let msg_len = buf.len();
+    let ct = CbcEnc::new((&h[..16]).into(), (&h[16..32]).into())
+        .encrypt_padded_mut::<NoPadding>(&mut buf, msg_len)
+        .unwrap()
+        .to_vec();
+    let mut out = vec![0xa8u8, 0, 1, 0];
+    out.extend_from_slice(&ct);
+    out
+}
+
+/// AES-CTR helper exposed for tests.
+pub fn aes_ctr_for_test(key: &[u8; 16], iv: &[u8; 16], data: &mut [u8]) {
+    aes_ctr(key, iv, data);
+}
