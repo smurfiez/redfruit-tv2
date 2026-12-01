@@ -25,12 +25,12 @@ pub fn iv(query: &[u8], body: &[u8], ts: u32) -> u32 {
 /// `sumMd5` from Signer.kt:97 (12-byte checksum, not a real MD5).
 fn sum_md5(data: &[u8]) -> u32 {
     let mut check: u32 = 0x2022_0420;
-    for i in 0..12 {
+    for (i, &byte) in data.iter().enumerate().take(12) {
         let temp = (check >> if i & 1 == 0 { 3 } else { 5 }) ^ check;
         check = if i & 1 == 0 {
-            (data[i] as u32) ^ (check << 7)
+            (byte as u32) ^ (check << 7)
         } else {
-            !((data[i] as u32) | (check << 11))
+            !((byte as u32) | (check << 11))
         };
         check ^= temp;
     }
@@ -73,7 +73,7 @@ pub fn hash_f13(query: &[u8], body: &[u8], ts: u32, mobile_v5: bool) -> Result<[
         }
         (0x9d4a_97c2u32, CHOSEN_MOBILE)
     } else {
-        if v % 3 != 0 {
+        if !v.is_multiple_of(3) {
             return Err(UnsupportedBranch);
         }
         let index = (v / 3) as usize;
@@ -91,8 +91,10 @@ pub fn hash_f13(query: &[u8], body: &[u8], ts: u32, mobile_v5: bool) -> Result<[
     }
     data.extend_from_slice(&[0, 0, 0, 0, 0, 0, 0x01, 0xa0]);
     let mut di: Vec<i32> = data
-        .chunks_exact(4)
-        .map(|c| i32::from_be_bytes([c[0], c[1], c[2], c[3]]))
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|c| i32::from_be_bytes(*c))
         .collect();
     for i in 0..112 {
         let x = di[i + 1];
@@ -127,7 +129,7 @@ pub fn hash_f13(query: &[u8], body: &[u8], ts: u32, mobile_v5: bool) -> Result<[
         d[chosen[8]] = old.wrapping_add(n4);
     }
     let mut ret = [0u8; 32];
-    for (i, slot) in ret.chunks_exact_mut(4).enumerate() {
+    for (i, slot) in ret.as_chunks_mut::<4>().0.iter_mut().enumerate() {
         slot.copy_from_slice(&d[i].wrapping_add(initial[i]).to_be_bytes());
     }
     let mut folded = [0u8; 16];

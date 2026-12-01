@@ -61,7 +61,7 @@ impl AesV3 {
             .enumerate()
             .map(|(i, b)| (*b as i32) ^ (key[i] as i32))
             .collect();
-        expanded.extend(std::iter::repeat(0).take(32));
+        expanded.extend(std::iter::repeat_n(0, 32));
         let mut rounds = 8i32;
         for i in 4..12usize {
             let at = 4 * (i - 1);
@@ -100,17 +100,17 @@ impl AesV3 {
             std::array::from_fn(|j| value[i * 4 + j] as i32)
         });
         let add_con = |rows: &mut [[i32; 4]; 4], offset: usize| {
-            for i in 0..4 {
-                for j in 0..4 {
-                    rows[i][j] ^= self.keys[offset + i][self.con[j]];
+            for (i, row) in rows.iter_mut().enumerate() {
+                for (j, cell) in row.iter_mut().enumerate() {
+                    *cell ^= self.keys[offset + i][self.con[j]];
                 }
             }
         };
         add_con(&mut rows, 0);
         for round in 1..=2usize {
-            for i in 0..4 {
-                for j in 0..4 {
-                    rows[i][j] = self.box_[rows[i][j] as usize];
+            for row in rows.iter_mut() {
+                for cell in row.iter_mut() {
+                    *cell = self.box_[*cell as usize];
                 }
             }
             let before = rows;
@@ -122,11 +122,13 @@ impl AesV3 {
                 rows[i / 4][i % 4] = flat[self.order[i]];
             }
             if round == 1 {
-                for i in 0..4 {
-                    let old = rows[i];
-                    rows[i] = std::array::from_fn(|it| old[self.con[it]]);
+                for row in rows.iter_mut() {
+                    let old = *row;
+                    *row = std::array::from_fn(|it| old[self.con[it]]);
                 }
                 let xt = |x: i32| ((x << 1) ^ if x & 128 != 0 { 0x1b } else { 0 }) & 255;
+                // Column-wise MixColumns step: one index spans all four rows.
+                #[allow(clippy::needless_range_loop)]
                 for i in 0..4 {
                     let t = rows[0][i] ^ rows[1][i] ^ rows[2][i] ^ rows[3][i];
                     let u = rows[0][i];
@@ -138,9 +140,9 @@ impl AesV3 {
             }
             add_con(&mut rows, round * 4);
         }
-        for i in 0..4 {
-            for j in 0..4 {
-                rows[i][j] ^= self.keys[4 + i][j];
+        for (i, row) in rows.iter_mut().enumerate() {
+            for (j, cell) in row.iter_mut().enumerate() {
+                *cell ^= self.keys[4 + i][j];
             }
         }
         let mut out = [0u8; 16];
@@ -162,7 +164,7 @@ impl AesV3 {
         let mut plaintext = [0u8; 32];
         for i in 0..31 {
             for j in 0..8 {
-                plaintext[i] |= (((source[i * 8 + j] >> wire[j]) & 1) << compact[j]) as u8;
+                plaintext[i] |= ((source[i * 8 + j] >> wire[j]) & 1) << compact[j];
             }
         }
         plaintext[31] = 1;
@@ -175,10 +177,10 @@ impl AesV3 {
         let mut key = first.to_vec();
         key.extend_from_slice(&second);
         let mut out = source.to_vec();
-        for i in 0..31 {
+        for (i, k) in key.iter().enumerate().take(31) {
             for j in 0..8 {
                 let at = i * 8 + j;
-                out[at] = ((out[at] as i32 & !(1 << wire[j])) | (((key[i] as i32 >> compact[j]) & 1) << wire[j])) as u8;
+                out[at] = ((out[at] as i32 & !(1 << wire[j])) | (((*k as i32 >> compact[j]) & 1) << wire[j])) as u8;
             }
         }
         let mut result = vec![key[key.len() - 1]];

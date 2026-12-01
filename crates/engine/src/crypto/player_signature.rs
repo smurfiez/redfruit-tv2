@@ -120,8 +120,8 @@ impl PlayerSignature {
         let mut left = word(ab, 0);
         let mut right = word(ab, 8);
         let mut keys = [0i64; 34];
-        for i in 0..34usize {
-            keys[i] = left;
+        for (i, slot) in keys.iter_mut().enumerate() {
+            *slot = left;
             let next = (right.rotate_right(8).wrapping_add(left)) ^ (i as i64);
             queue.push_back(next);
             left = next ^ left.rotate_left(3);
@@ -184,8 +184,8 @@ impl PlayerSignature {
         let secret = hex_decode("ac1adaae95a7af94a5114ab3b3a97dd80050aa0a39314c40528caec95256c28c");
         let derived = sm3(&[secret.clone(), hex_decode("3ccc567b"), secret.clone()].concat());
         let mut keys = [0i64; 72];
-        for i in 0..4 {
-            keys[i] = word(&derived, i * 8);
+        for (i, slot) in keys.iter_mut().enumerate().take(4) {
+            *slot = word(&derived, i * 8);
         }
         for i in 4..72 {
             let x = keys[i - 1].rotate_right(3) ^ keys[i - 3];

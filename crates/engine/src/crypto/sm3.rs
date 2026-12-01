@@ -12,7 +12,7 @@ fn rotl(x: u32, n: u32) -> u32 {
     if k == 0 {
         x
     } else {
-        (x << k) | (x >> (32 - k))
+        x.rotate_left(k)
     }
 }
 
@@ -28,7 +28,7 @@ fn p1(x: u32) -> u32 {
 pub fn hash(data: &[u8]) -> [u8; 32] {
     let mut v = IV;
     let bit_len = (data.len() as u64) * 8;
-    let len = ((data.len() + 9 + 63) / 64) * 64;
+    let len = (data.len() + 9).div_ceil(64) * 64;
     let mut msg = vec![0u8; len];
     msg[..data.len()].copy_from_slice(data);
     msg[data.len()] = 0x80;
@@ -40,8 +40,8 @@ pub fn hash(data: &[u8]) -> [u8; 32] {
     let mut wp = [0u32; 64];
     let mut off = 0usize;
     while off < len {
-        for j in 0..16 {
-            w[j] = u32::from_be_bytes([msg[off], msg[off + 1], msg[off + 2], msg[off + 3]]);
+        for slot in w.iter_mut().take(16) {
+            *slot = u32::from_be_bytes([msg[off], msg[off + 1], msg[off + 2], msg[off + 3]]);
             off += 4;
         }
         for j in 16..68 {

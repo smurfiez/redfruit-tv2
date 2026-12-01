@@ -76,7 +76,7 @@ pub struct CommentSignature;
 impl CommentSignature {
     pub fn headers(&self, query: &str, now: i64, nonce: &[u8; 11]) -> Vec<(String, String)> {
         let ts = now / 1000;
-        let first = (((nonce[0] as i32 & 255) % 7 + 1) << 5) as i32;
+        let first = ((nonce[0] as i32 & 255) % 7 + 1) << 5;
         let second = 0xe0 | (nonce[1] as i32 & 15);
         let mut input = md5(query.as_bytes())[..4].to_vec();
         input.extend_from_slice(&[0u8; 8]);
@@ -86,15 +86,15 @@ impl CommentSignature {
         let mut bx: [i32; 256] = std::array::from_fn(|i| i as i32);
         let mut j = 0i32;
         for i in 0..256usize {
-            j = (j + bx[i] + key[(i % 8) as usize]) & 255;
+            j = (j + bx[i] + key[i % 8]) & 255;
             bx[i] = bx[j as usize];
         }
         j = 0;
-        for n in 0..input.len() {
+        for (n, slot) in input.iter_mut().enumerate() {
             let i = n + 1;
             j = (j + bx[i]) & 255;
             bx[i] = bx[j as usize];
-            input[n] = (input[n] as i32 ^ bx[((bx[i] + bx[j as usize]) & 255) as usize]) as u8;
+            *slot = (*slot as i32 ^ bx[((bx[i] + bx[j as usize]) & 255) as usize]) as u8;
         }
         for i in 0..input.len() {
             let v = input[i] as i32 & 255;
@@ -126,8 +126,8 @@ impl CommentSignature {
         let mut left = word(ab, 0);
         let mut right = word(ab, 8);
         let mut keys = [0i64; 34];
-        for i in 0..34usize {
-            keys[i] = left;
+        for (i, slot) in keys.iter_mut().enumerate() {
+            *slot = left;
             let next = (right.rotate_right(8).wrapping_add(left)) ^ (i as i64);
             queue.push_back(next);
             left = next ^ left.rotate_left(3);
@@ -178,8 +178,8 @@ impl CommentSignature {
         let secret = hex_decode("ac1adaae95a7af94a5114ab3b3a97dd80050aa0a39314c40528caec95256c28c");
         let derived = sm3(&[secret.clone(), hex_decode("3ccc567b"), secret.clone()].concat());
         let mut keys = [0i64; 72];
-        for i in 0..4 {
-            keys[i] = word(&derived, i * 8);
+        for (i, slot) in keys.iter_mut().enumerate().take(4) {
+            *slot = word(&derived, i * 8);
         }
         for i in 4..72 {
             let x = keys[i - 1].rotate_right(3) ^ keys[i - 3];
