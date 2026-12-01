@@ -9,6 +9,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:ffi' as ffi;
 
+import 'dto.dart';
 import 'frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated_io.dart';
@@ -22,10 +23,157 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   });
 
   @protected
+  AnyhowException dco_decode_AnyhowException(dynamic raw);
+
+  @protected
+  int dco_decode_CastedPrimitive_i_64(dynamic raw);
+
+  @protected
+  int dco_decode_CastedPrimitive_u_64(dynamic raw);
+
+  @protected
+  int dco_decode_CastedPrimitive_usize(dynamic raw);
+
+  @protected
   String dco_decode_String(dynamic raw);
 
   @protected
+  AccountProfileDto dco_decode_account_profile_dto(dynamic raw);
+
+  @protected
+  ActiveStreamDto dco_decode_active_stream_dto(dynamic raw);
+
+  @protected
+  bool dco_decode_bool(dynamic raw);
+
+  @protected
+  CloudProgressDto dco_decode_box_autoadd_cloud_progress_dto(dynamic raw);
+
+  @protected
+  ProducerInfoDto dco_decode_box_autoadd_producer_info_dto(dynamic raw);
+
+  @protected
+  int dco_decode_box_autoadd_u_32(dynamic raw);
+
+  @protected
+  CatalogPageDto dco_decode_catalog_page_dto(dynamic raw);
+
+  @protected
+  CategoryTabDto dco_decode_category_tab_dto(dynamic raw);
+
+  @protected
+  CloudProgressDto dco_decode_cloud_progress_dto(dynamic raw);
+
+  @protected
+  CommentDto dco_decode_comment_dto(dynamic raw);
+
+  @protected
+  CommentPageDto dco_decode_comment_page_dto(dynamic raw);
+
+  @protected
+  DanmakuDto dco_decode_danmaku_dto(dynamic raw);
+
+  @protected
+  DanmakuWindowDto dco_decode_danmaku_window_dto(dynamic raw);
+
+  @protected
+  DiagnosticsDto dco_decode_diagnostics_dto(dynamic raw);
+
+  @protected
+  EngineInitDto dco_decode_engine_init_dto(dynamic raw);
+
+  @protected
+  EpisodeRefDto dco_decode_episode_ref_dto(dynamic raw);
+
+  @protected
+  double dco_decode_f_64(dynamic raw);
+
+  @protected
+  int dco_decode_i_32(dynamic raw);
+
+  @protected
+  PlatformInt64 dco_decode_i_64(dynamic raw);
+
+  @protected
+  List<String> dco_decode_list_String(dynamic raw);
+
+  @protected
+  List<CategoryTabDto> dco_decode_list_category_tab_dto(dynamic raw);
+
+  @protected
+  List<CloudProgressDto> dco_decode_list_cloud_progress_dto(dynamic raw);
+
+  @protected
+  List<CommentDto> dco_decode_list_comment_dto(dynamic raw);
+
+  @protected
+  List<DanmakuDto> dco_decode_list_danmaku_dto(dynamic raw);
+
+  @protected
+  List<EpisodeRefDto> dco_decode_list_episode_ref_dto(dynamic raw);
+
+  @protected
   Uint8List dco_decode_list_prim_u_8_strict(dynamic raw);
+
+  @protected
+  List<RelatedWorkDto> dco_decode_list_related_work_dto(dynamic raw);
+
+  @protected
+  List<SeriesCardDto> dco_decode_list_series_card_dto(dynamic raw);
+
+  @protected
+  List<StreamRenditionDto> dco_decode_list_stream_rendition_dto(dynamic raw);
+
+  @protected
+  List<TopicChipDto> dco_decode_list_topic_chip_dto(dynamic raw);
+
+  @protected
+  int? dco_decode_opt_CastedPrimitive_u_64(dynamic raw);
+
+  @protected
+  String? dco_decode_opt_String(dynamic raw);
+
+  @protected
+  ProducerInfoDto? dco_decode_opt_box_autoadd_producer_info_dto(dynamic raw);
+
+  @protected
+  int? dco_decode_opt_box_autoadd_u_32(dynamic raw);
+
+  @protected
+  PhoneInputSessionDto dco_decode_phone_input_session_dto(dynamic raw);
+
+  @protected
+  ProducerInfoDto dco_decode_producer_info_dto(dynamic raw);
+
+  @protected
+  QrSessionDto dco_decode_qr_session_dto(dynamic raw);
+
+  @protected
+  QrStatusDto dco_decode_qr_status_dto(dynamic raw);
+
+  @protected
+  RelatedWorkDto dco_decode_related_work_dto(dynamic raw);
+
+  @protected
+  SeriesCardDto dco_decode_series_card_dto(dynamic raw);
+
+  @protected
+  SeriesDetailDto dco_decode_series_detail_dto(dynamic raw);
+
+  @protected
+  StreamLadderDto dco_decode_stream_ladder_dto(dynamic raw);
+
+  @protected
+  StreamRenditionDto dco_decode_stream_rendition_dto(dynamic raw);
+
+  @protected
+  TopicChipDto dco_decode_topic_chip_dto(dynamic raw);
+
+  @protected
+  int dco_decode_u_32(dynamic raw);
+
+  @protected
+  BigInt dco_decode_u_64(dynamic raw);
 
   @protected
   int dco_decode_u_8(dynamic raw);
@@ -34,10 +182,186 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void dco_decode_unit(dynamic raw);
 
   @protected
+  BigInt dco_decode_usize(dynamic raw);
+
+  @protected
+  AnyhowException sse_decode_AnyhowException(SseDeserializer deserializer);
+
+  @protected
+  int sse_decode_CastedPrimitive_i_64(SseDeserializer deserializer);
+
+  @protected
+  int sse_decode_CastedPrimitive_u_64(SseDeserializer deserializer);
+
+  @protected
+  int sse_decode_CastedPrimitive_usize(SseDeserializer deserializer);
+
+  @protected
   String sse_decode_String(SseDeserializer deserializer);
 
   @protected
+  AccountProfileDto sse_decode_account_profile_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ActiveStreamDto sse_decode_active_stream_dto(SseDeserializer deserializer);
+
+  @protected
+  bool sse_decode_bool(SseDeserializer deserializer);
+
+  @protected
+  CloudProgressDto sse_decode_box_autoadd_cloud_progress_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ProducerInfoDto sse_decode_box_autoadd_producer_info_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  int sse_decode_box_autoadd_u_32(SseDeserializer deserializer);
+
+  @protected
+  CatalogPageDto sse_decode_catalog_page_dto(SseDeserializer deserializer);
+
+  @protected
+  CategoryTabDto sse_decode_category_tab_dto(SseDeserializer deserializer);
+
+  @protected
+  CloudProgressDto sse_decode_cloud_progress_dto(SseDeserializer deserializer);
+
+  @protected
+  CommentDto sse_decode_comment_dto(SseDeserializer deserializer);
+
+  @protected
+  CommentPageDto sse_decode_comment_page_dto(SseDeserializer deserializer);
+
+  @protected
+  DanmakuDto sse_decode_danmaku_dto(SseDeserializer deserializer);
+
+  @protected
+  DanmakuWindowDto sse_decode_danmaku_window_dto(SseDeserializer deserializer);
+
+  @protected
+  DiagnosticsDto sse_decode_diagnostics_dto(SseDeserializer deserializer);
+
+  @protected
+  EngineInitDto sse_decode_engine_init_dto(SseDeserializer deserializer);
+
+  @protected
+  EpisodeRefDto sse_decode_episode_ref_dto(SseDeserializer deserializer);
+
+  @protected
+  double sse_decode_f_64(SseDeserializer deserializer);
+
+  @protected
+  int sse_decode_i_32(SseDeserializer deserializer);
+
+  @protected
+  PlatformInt64 sse_decode_i_64(SseDeserializer deserializer);
+
+  @protected
+  List<String> sse_decode_list_String(SseDeserializer deserializer);
+
+  @protected
+  List<CategoryTabDto> sse_decode_list_category_tab_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<CloudProgressDto> sse_decode_list_cloud_progress_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<CommentDto> sse_decode_list_comment_dto(SseDeserializer deserializer);
+
+  @protected
+  List<DanmakuDto> sse_decode_list_danmaku_dto(SseDeserializer deserializer);
+
+  @protected
+  List<EpisodeRefDto> sse_decode_list_episode_ref_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   Uint8List sse_decode_list_prim_u_8_strict(SseDeserializer deserializer);
+
+  @protected
+  List<RelatedWorkDto> sse_decode_list_related_work_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<SeriesCardDto> sse_decode_list_series_card_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<StreamRenditionDto> sse_decode_list_stream_rendition_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<TopicChipDto> sse_decode_list_topic_chip_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  int? sse_decode_opt_CastedPrimitive_u_64(SseDeserializer deserializer);
+
+  @protected
+  String? sse_decode_opt_String(SseDeserializer deserializer);
+
+  @protected
+  ProducerInfoDto? sse_decode_opt_box_autoadd_producer_info_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  int? sse_decode_opt_box_autoadd_u_32(SseDeserializer deserializer);
+
+  @protected
+  PhoneInputSessionDto sse_decode_phone_input_session_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ProducerInfoDto sse_decode_producer_info_dto(SseDeserializer deserializer);
+
+  @protected
+  QrSessionDto sse_decode_qr_session_dto(SseDeserializer deserializer);
+
+  @protected
+  QrStatusDto sse_decode_qr_status_dto(SseDeserializer deserializer);
+
+  @protected
+  RelatedWorkDto sse_decode_related_work_dto(SseDeserializer deserializer);
+
+  @protected
+  SeriesCardDto sse_decode_series_card_dto(SseDeserializer deserializer);
+
+  @protected
+  SeriesDetailDto sse_decode_series_detail_dto(SseDeserializer deserializer);
+
+  @protected
+  StreamLadderDto sse_decode_stream_ladder_dto(SseDeserializer deserializer);
+
+  @protected
+  StreamRenditionDto sse_decode_stream_rendition_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  TopicChipDto sse_decode_topic_chip_dto(SseDeserializer deserializer);
+
+  @protected
+  int sse_decode_u_32(SseDeserializer deserializer);
+
+  @protected
+  BigInt sse_decode_u_64(SseDeserializer deserializer);
 
   @protected
   int sse_decode_u_8(SseDeserializer deserializer);
@@ -46,13 +370,145 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_decode_unit(SseDeserializer deserializer);
 
   @protected
-  int sse_decode_i_32(SseDeserializer deserializer);
+  BigInt sse_decode_usize(SseDeserializer deserializer);
 
   @protected
-  bool sse_decode_bool(SseDeserializer deserializer);
+  void sse_encode_AnyhowException(
+    AnyhowException self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_CastedPrimitive_i_64(int self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_CastedPrimitive_u_64(int self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_CastedPrimitive_usize(int self, SseSerializer serializer);
 
   @protected
   void sse_encode_String(String self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_account_profile_dto(
+    AccountProfileDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_active_stream_dto(
+    ActiveStreamDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_bool(bool self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_box_autoadd_cloud_progress_dto(
+    CloudProgressDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_producer_info_dto(
+    ProducerInfoDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_u_32(int self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_catalog_page_dto(
+    CatalogPageDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_category_tab_dto(
+    CategoryTabDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_cloud_progress_dto(
+    CloudProgressDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_comment_dto(CommentDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_comment_page_dto(
+    CommentPageDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_danmaku_dto(DanmakuDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_danmaku_window_dto(
+    DanmakuWindowDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_diagnostics_dto(
+    DiagnosticsDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_engine_init_dto(EngineInitDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_episode_ref_dto(EpisodeRefDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_f_64(double self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_i_32(int self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_i_64(PlatformInt64 self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_String(List<String> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_category_tab_dto(
+    List<CategoryTabDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_cloud_progress_dto(
+    List<CloudProgressDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_comment_dto(
+    List<CommentDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_danmaku_dto(
+    List<DanmakuDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_episode_ref_dto(
+    List<EpisodeRefDto> self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_list_prim_u_8_strict(
@@ -61,16 +517,106 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_related_work_dto(
+    List<RelatedWorkDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_series_card_dto(
+    List<SeriesCardDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_stream_rendition_dto(
+    List<StreamRenditionDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_topic_chip_dto(
+    List<TopicChipDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_CastedPrimitive_u_64(int? self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_opt_String(String? self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_opt_box_autoadd_producer_info_dto(
+    ProducerInfoDto? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_u_32(int? self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_phone_input_session_dto(
+    PhoneInputSessionDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_producer_info_dto(
+    ProducerInfoDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_qr_session_dto(QrSessionDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_qr_status_dto(QrStatusDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_related_work_dto(
+    RelatedWorkDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_series_card_dto(SeriesCardDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_series_detail_dto(
+    SeriesDetailDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_stream_ladder_dto(
+    StreamLadderDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_stream_rendition_dto(
+    StreamRenditionDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_topic_chip_dto(TopicChipDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_u_32(int self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_u_64(BigInt self, SseSerializer serializer);
+
+  @protected
   void sse_encode_u_8(int self, SseSerializer serializer);
 
   @protected
   void sse_encode_unit(void self, SseSerializer serializer);
 
   @protected
-  void sse_encode_i_32(int self, SseSerializer serializer);
-
-  @protected
-  void sse_encode_bool(bool self, SseSerializer serializer);
+  void sse_encode_usize(BigInt self, SseSerializer serializer);
 }
 
 // Section: wire_class

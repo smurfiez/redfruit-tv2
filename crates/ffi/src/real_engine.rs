@@ -18,9 +18,15 @@ use redfruit_engine::social::comments::{app_comments, timed_danmaku};
 use redfruit_engine::crypto::media_crypto::{prepare, Prepared};
 use redfruit_engine::error::EngineError;
 use redfruit_engine::http::{build_http_client, HttpClient};
-use redfruit_engine::identity::device::{parse as parse_registered, Registered};
-use redfruit_engine::local_srv::StreamState;
-use redfruit_engine::playback::{candidates_for, endpoint, model, pick, StreamInfo};
+use redfruit_engine::identity::device::{
+    parse as parse_registered, DeviceIdentity, DeviceStore, MemoryDeviceStore, Registered,
+};
+use redfruit_engine::identity::session::PlaybackDeviceSession;
+use redfruit_engine::local_srv::{StreamSlots, StreamState};
+use redfruit_engine::playback::endpoint::{Endpoints, PRIMARY_MODEL_HOST};
+use redfruit_engine::playback::{
+    marked_label, select as select_rendition, DeviceCodecProfile, PlaybackResolver, Rendition,
+};
 use redfruit_engine::scope::RequestScope;
 use redfruit_engine::social::account::{
     favorites as parse_favorites, history as parse_history, profile as parse_profile,
@@ -34,15 +40,17 @@ use crate::engine::{BoxFuture, EngineApi};
 
 const REQUEST_TIMEOUT_MS: u64 = 8_000;
 
-/// Refuse to buffer a source larger than this in memory for the stream proxy.
-const MAX_STREAM_BYTES: u64 = 512 * 1024 * 1024;
+/// First header probe for a rendition: `ftyp` plus the `moov` of most sources.
+const HEADER_PROBE_START: u64 = 256 * 1024;
+/// Ceiling for the header probe. A `moov` beyond this is treated as unplayable
+/// rather than buffered, so the stream proxy never holds a whole file.
+const HEADER_PROBE_LIMIT: u64 = 4 * 1024 * 1024;
 
 /// One decrypted playback served from loopback.
 struct ActiveStream {
     token: String,
     url: String,
     quality: String,
-    server: Server,
 }
 
 /// The live engine: one HTTP client, one upstream base and the cached device id.
@@ -55,8 +63,13 @@ pub struct RealEngine {
     cache_dir: RwLock<String>,
     device: RwLock<BTreeMap<String, String>>,
     image: tokio::sync::Mutex<Option<Arc<ImageProxy>>>,
+    /// One loopback stream server for the whole engine; see [`StreamSlots`].
+    stream_listener: tokio::sync::Mutex<Option<Arc<Server>>>,
+    /// The max-2 slot registry behind `/stream/{token}`.
+    slots: StreamSlots,
     streams: tokio::sync::Mutex<BTreeMap<String, ActiveStream>>,
     prewarmed: tokio::sync::Mutex<BTreeMap<String, ActiveStream>>,
+    playback: tokio::sync::Mutex<Option<Arc<PlaybackDeviceSession>>>,
     phone: tokio::sync::Mutex<Option<PhoneInput>>,
 }
 
@@ -75,7 +88,7 @@ impl RealEngine {
     pub fn new() -> anyhow::Result<Self> {
         let client = build_http_client(REQUEST_TIMEOUT_MS).map_err(engine_error_to_anyhow)?;
         let base = std::env::var("REDFRUIT_API_BASE")
-            .unwrap_or_else(|_| format!("https://{}", endpoint::PRIMARY_MODEL_HOST));
+            .unwrap_or_else(|_| format!("https://{PRIMARY_MODEL_HOST}"));
         let model_host = std::env::var("REDFRUIT_MODEL_BASE")
             .unwrap_or_else(|_| "reading.snssdk.com".to_string());
         let passport_base = std::env::var("REDFRUIT_PASSPORT_BASE")
@@ -91,8 +104,11 @@ impl RealEngine {
             cache_dir: RwLock::new(String::new()),
             device: RwLock::new(redfruit_engine::identity::device::default_device()),
             image: tokio::sync::Mutex::new(None),
+            stream_listener: tokio::sync::Mutex::new(None),
+            slots: StreamSlots::new(),
             streams: tokio::sync::Mutex::new(BTreeMap::new()),
             prewarmed: tokio::sync::Mutex::new(BTreeMap::new()),
+            playback: tokio::sync::Mutex::new(None),
             phone: tokio::sync::Mutex::new(None),
         })
     }
@@ -126,19 +142,7 @@ impl RealEngine {
             .await
             .map_err(engine_error_to_anyhow)?;
         if body.trim().is_empty() {
-            bail!("upstream returned an empty body for {url}");
-        }
-        Ok(body)
-    }
-
-    async fn post(&self, url: &str, payload: &str) -> anyhow::Result<String> {
-        let scope = RequestScope::foreground();
-        let body = scope
-            .sign_and_fetch(&self.client, url, Some(payload))
-            .await
-            .map_err(engine_error_to_anyhow)?;
-        if body.trim().is_empty() {
-            bail!("upstream returned an empty body for {url}");
+            return Err(engine_error_to_anyhow(EngineError::EmptyResponse));
         }
         Ok(body)
     }
@@ -163,6 +167,56 @@ impl RealEngine {
             .get("install_id")
             .cloned()
             .unwrap_or_default()
+    }
+
+    /// The playback identity the current device map describes, if it is valid.
+    fn device_identity(&self) -> Option<DeviceIdentity> {
+        let device = self.device_snapshot();
+        let identity = DeviceIdentity {
+            device_id: device.get("device_id").cloned().unwrap_or_default(),
+            install_id: device
+                .get("install_id")
+                .or_else(|| device.get("iid"))
+                .cloned()
+                .unwrap_or_default(),
+            cdid: device.get("cdid").cloned().unwrap_or_default(),
+            secret_key: device.get("secret_key").cloned().unwrap_or_default(),
+            openudid: device.get("openudid").cloned().unwrap_or_default(),
+            created_at_ms: now_ms().max(0) as u64,
+        };
+        identity.is_valid().then_some(identity)
+    }
+
+    /// The playback session for the current identity, built on first use.
+    async fn playback_session(&self) -> Arc<PlaybackDeviceSession> {
+        let mut slot = self.playback.lock().await;
+        if let Some(session) = slot.as_ref() {
+            return session.clone();
+        }
+        let store: Arc<dyn DeviceStore> = Arc::new(MemoryDeviceStore::new(self.device_identity()));
+        let session = Arc::new(PlaybackDeviceSession::new(store, self.device_url()));
+        *slot = Some(session.clone());
+        session
+    }
+
+    /// Drop the cached session so the next resolve re-reads the identity map.
+    async fn forget_playback_session(&self) {
+        self.playback.lock().await.take();
+    }
+
+    /// Copy a freshly registered identity back into the device map so diagnostics
+    /// and later registrations agree with what playback signed with.
+    fn adopt_identity(&self, session: &PlaybackDeviceSession) {
+        let Some(identity) = session.existing() else {
+            return;
+        };
+        let mut device = self.device.write().expect("device lock");
+        device.insert("device_id".into(), identity.device_id);
+        device.insert("install_id".into(), identity.install_id.clone());
+        device.insert("iid".into(), identity.install_id);
+        if !identity.cdid.is_empty() {
+            device.insert("cdid".into(), identity.cdid);
+        }
     }
 }
 
@@ -271,71 +325,144 @@ impl RealEngine {
         Ok(proxy)
     }
 
-    /// Resolve a video id to its rendition rows and the pick for this player.
+    /// Resolve a video id to its rendition ladder with the real V5 resolver.
     async fn ladder(
         &self,
         video_id: &str,
-        supports_hevc: bool,
-        max_height: u32,
-    ) -> anyhow::Result<(Vec<StreamInfo>, StreamInfo)> {
-        let values = endpoint::query_current_app(&self.device_snapshot());
-        let url = endpoint::ladder_url(Some(&self.model_base()), &values);
-        // Built with serde so a hostile id can never break the JSON body.
-        let payload = serde_json::json!({ "video_id": video_id }).to_string();
-        let body = self.post(&url, &payload).await?;
-        let value: serde_json::Value =
-            serde_json::from_str(&body).context("ladder response is not JSON")?;
-        let video_model = model(&value, video_id).context("no video model in response")?;
-        let rows = candidates_for(&video_model, supports_hevc);
-        let selected = pick(&rows, max_height as i32).map_err(engine_error_to_anyhow)?;
-        Ok((rows, selected))
+        profile: DeviceCodecProfile,
+        max_quality: i32,
+        speculative: bool,
+    ) -> anyhow::Result<redfruit_engine::playback::StreamLadder> {
+        let session = self.playback_session().await;
+        let endpoints = Endpoints::from_base(&self.model_base());
+        let resolver = PlaybackResolver::with_endpoints(&session, &self.client, endpoints);
+        let scope = if speculative {
+            RequestScope::speculative()
+        } else {
+            RequestScope::foreground()
+        };
+        let ladder = resolver
+            .resolve(&scope, video_id, profile, max_quality, speculative)
+            .await
+            .map_err(engine_error_to_anyhow)?;
+        self.adopt_identity(&session);
+        Ok(ladder)
     }
 
-    /// Download the encrypted source for a rendition, refusing absurd sizes.
-    async fn download_source(&self, url: &str) -> anyhow::Result<Vec<u8>> {
+    /// Probe the header region of a rendition and prepare it for streaming.
+    ///
+    /// Only the bytes [`prepare`] needs are buffered (`ftyp` + `moov`), never the
+    /// whole file: the stream proxy pulls the rest in ranges and keeps a bounded
+    /// 3 MiB sliding cache.
+    async fn probe_source(&self, rendition: &Rendition) -> anyhow::Result<(Prepared, u64)> {
+        let key = rendition.key();
+        let mut probe = HEADER_PROBE_START;
+        loop {
+            let (bytes, total) = self.probe_range(&rendition.url, probe).await?;
+            match prepare(&bytes, key.as_ref()) {
+                Ok(prepared) => return Ok((prepared, total)),
+                Err(error) => {
+                    let fetched = bytes.len() as u64;
+                    // The index is complete (or as complete as we will buffer):
+                    // an unplayable header is a real failure, not a short read.
+                    if fetched >= total || fetched >= HEADER_PROBE_LIMIT {
+                        return Err(engine_error_to_anyhow(error));
+                    }
+                    probe = (probe * 2).min(HEADER_PROBE_LIMIT);
+                }
+            }
+        }
+    }
+
+    /// Read the first `len` bytes of `url`, returning them with the total length.
+    async fn probe_range(&self, url: &str, len: u64) -> anyhow::Result<(Vec<u8>, u64)> {
         let response = self
             .client
             .get(url)
+            .header(reqwest::header::RANGE, format!("bytes=0-{}", len.saturating_sub(1)))
             .send()
             .await
-            .with_context(|| format!("cannot fetch source {url}"))?;
+            .context("cannot reach the playback source")?;
         if !response.status().is_success() {
-            bail!("source fetch failed with HTTP {}", response.status());
+            bail!("playback source answered HTTP {}", response.status());
         }
-        if let Some(length) = response.content_length() {
-            if length > MAX_STREAM_BYTES {
-                bail!("source is {length} bytes, above the {MAX_STREAM_BYTES} byte cap");
+        let content_range = response
+            .headers()
+            .get(reqwest::header::CONTENT_RANGE)
+            .and_then(|value| value.to_str().ok())
+            .and_then(parse_content_range);
+        let honoured_range = content_range.is_some();
+        let total = match content_range {
+            Some((start, end, total)) => {
+                if start != 0 {
+                    bail!("playback source answered a range that does not start at 0");
+                }
+                total.or_else(|| end.map(|end| end + 1))
+            }
+            None => response.content_length(),
+        }
+        .unwrap_or(0);
+        // A server that ignores `Range` would hand us the whole file; refuse it
+        // before it is buffered.
+        if !honoured_range && total > HEADER_PROBE_LIMIT {
+            bail!("playback source ignores range requests ({total} bytes)");
+        }
+        let bytes = response.bytes().await.context("truncated playback source")?;
+        if bytes.len() as u64 > HEADER_PROBE_LIMIT {
+            bail!("playback source sent {} bytes for a header probe", bytes.len());
+        }
+        if total == 0 {
+            bail!("playback source reported no length");
+        }
+        Ok((bytes.to_vec(), total))
+    }
+
+    /// The loopback listener every stream token is served from.
+    async fn stream_listener(&self) -> anyhow::Result<Arc<Server>> {
+        let mut slot = self.stream_listener.lock().await;
+        if let Some(server) = slot.as_ref() {
+            return Ok(server.clone());
+        }
+        let server = Arc::new(Server::start(stream_server(self.slots.clone()), "127.0.0.1:0").await?);
+        *slot = Some(server.clone());
+        Ok(server)
+    }
+
+    /// Close the loopback stream listener. Every token it served is dead once a
+    /// new identity replaces the one the renditions were signed for.
+    async fn close_stream_listener(&self) {
+        let previous = self.stream_listener.lock().await.take();
+        if let Some(previous) = previous {
+            // Someone still holding a handle just aborts the task on drop.
+            if let Ok(server) = Arc::try_unwrap(previous) {
+                server.stop().await;
             }
         }
-        let bytes = response.bytes().await.context("truncated source body")?;
-        if bytes.len() as u64 > MAX_STREAM_BYTES {
-            bail!("source is {} bytes, above the cap", bytes.len());
-        }
-        Ok(bytes.to_vec())
     }
 
     async fn build_stream(
         &self,
         video_id: &str,
-        supports_hevc: bool,
-        max_height: u32,
+        profile: DeviceCodecProfile,
+        max_quality: i32,
     ) -> anyhow::Result<ActiveStream> {
-        let (_, selected) = self.ladder(video_id, supports_hevc, max_height).await?;
-        let source = self.download_source(&selected.url).await?;
-        let prepared: Prepared = prepare(&source, selected.key.as_ref())
-            .map_err(engine_error_to_anyhow)?;
-        let state = StreamState {
-            prepared: Arc::new(prepared),
-            key: selected.key.map(Arc::new),
-            full: Arc::new(source),
-        };
-        let server = Server::start(stream_server(state), "127.0.0.1:0").await?;
-        let token = random_token();
+        let ladder = self.ladder(video_id, profile, max_quality, false).await?;
+        let selected = select_rendition(&ladder.renditions, &profile, max_quality)
+            .with_context(|| format!("no playable rendition for {video_id}"))?;
+        let (prepared, total) = self.probe_source(selected).await?;
+        let state = StreamState::new(
+            prepared,
+            selected.key(),
+            selected.url.clone(),
+            selected.backup_url.clone(),
+            total,
+        );
+        let token = self.slots.insert(state);
+        let server = self.stream_listener().await?;
         Ok(ActiveStream {
-            url: server.url("/stream"),
-            quality: selected.quality,
+            url: server.url(&format!("/stream/{token}")),
+            quality: marked_label(selected, &profile, max_quality),
             token,
-            server,
         })
     }
 
@@ -428,6 +555,8 @@ impl EngineApi for RealEngine {
                     device.insert("device_id".into(), registered.device_id);
                     device.insert("install_id".into(), registered.install_id);
                 }
+                // A stored blob replaces whatever identity a session cached.
+                self.forget_playback_session().await;
             }
             Ok(EngineInitDto {
                 device_id: self.device_id(),
@@ -500,15 +629,10 @@ impl EngineApi for RealEngine {
             let ordered = redfruit_engine::catalog::order_by_season(works);
             Ok(ordered
                 .into_iter()
-                .map(|w| RelatedWorkDto {
-                    series: SeriesCardDto {
-                        id: w.id,
-                        title: w.title,
-                        cover_url: w.cover_url,
-                        ..Default::default()
-                    },
-                    season_number: Some(w.season),
-                    upcoming: false,
+                .map(|work| RelatedWorkDto {
+                    series: to_card(work.series),
+                    season_number: work.season_number,
+                    upcoming: work.upcoming,
                 })
                 .collect())
         })
@@ -521,19 +645,39 @@ impl EngineApi for RealEngine {
         page: i32,
     ) -> BoxFuture<'_, anyhow::Result<CatalogPageDto>> {
         Box::pin(async move {
-            let path = format!(
-                "/reading/bookapi/producer/works/v1/?producer_id={}&page={}&aid=8662",
-                producer_id, page
+            // The rail searches the studio name and keeps only the hits the
+            // producer's own work index confirms (`Producers.verified`), which
+            // drops same-name false positives.
+            let profile_path = format!(
+                "/reading/bookapi/producer/works/v1/?producer_id={}&aid=8662",
+                urlencode(&producer_id)
             );
-            let body = self.get(&self.url(&path)).await?;
-            let works = redfruit_engine::catalog::producer_works(&body)
-                .map_err(engine_error_to_anyhow)
-                .with_context(|| format!("producer {producer_name}"))?;
+            let profile = self.get(&self.url(&profile_path)).await?;
+            let credits =
+                redfruit_engine::catalog::parse_credits(&profile).map_err(engine_error_to_anyhow)?;
+            let search_path = format!(
+                "/reading/bookapi/search/page/v1/?query={}&page={}&aid=8662",
+                urlencode(&producer_name),
+                page
+            );
+            let search = self.get(&self.url(&search_path)).await?;
+            let expected = redfruit_engine::catalog::Producer {
+                id: producer_id,
+                name: producer_name,
+            };
+            let works = redfruit_engine::catalog::producer_works(
+                &search,
+                &expected,
+                &credits,
+                redfruit_engine::catalog::SearchKind::Short,
+                page,
+            )
+            .map_err(engine_error_to_anyhow)?;
             Ok(CatalogPageDto {
                 items: works.works.into_iter().map(to_card).collect(),
-                page,
+                page: works.page,
                 next_cursor: None,
-                has_more: false,
+                has_more: works.has_more,
             })
         })
     }
@@ -543,22 +687,28 @@ impl EngineApi for RealEngine {
         video_id: String,
         supports_hevc: bool,
         max_height: u32,
-        _speculative: bool,
+        speculative: bool,
     ) -> BoxFuture<'_, anyhow::Result<StreamLadderDto>> {
         Box::pin(async move {
-            let (rows, selected) = self.ladder(&video_id, supports_hevc, max_height).await?;
-            let renditions: Vec<StreamRenditionDto> = rows
+            let profile = DeviceCodecProfile {
+                supports_hevc,
+                max_height,
+            };
+            let ladder = self
+                .ladder(&video_id, profile, max_height as i32, speculative)
+                .await?;
+            let renditions: Vec<StreamRenditionDto> = ladder
+                .renditions
                 .iter()
-                .map(|r| StreamRenditionDto {
-                    url: r.url.clone(),
-                    quality: r.quality.clone(),
-                    key: r.key.map(hex::encode).unwrap_or_default(),
-                    backup_url: r.backup_url.clone(),
+                .map(|row| StreamRenditionDto {
+                    url: row.url.clone(),
+                    quality: row.label.clone(),
+                    key: row.key().map(hex::encode).unwrap_or_default(),
+                    backup_url: row.backup_url.clone(),
                 })
                 .collect();
-            let selected_index = renditions
-                .iter()
-                .position(|r| r.url == selected.url)
+            let selected_index = select_rendition(&ladder.renditions, &profile, max_height as i32)
+                .and_then(|selected| renditions.iter().position(|row| row.url == selected.url))
                 .unwrap_or(0);
             Ok(StreamLadderDto {
                 renditions,
@@ -706,12 +856,16 @@ impl EngineApi for RealEngine {
     ) -> BoxFuture<'_, anyhow::Result<ActiveStreamDto>> {
         Box::pin(async move {
             let height = requested_height(max_quality, max_height);
+            let profile = DeviceCodecProfile {
+                supports_hevc,
+                max_height: height,
+            };
             // A prewarmed stream is already decrypted; hand it over instead of
-            // downloading the same episode twice.
+            // preparing the same episode twice.
             let reuse = self.prewarmed.lock().await.remove(&video_id);
             let stream = match reuse {
                 Some(stream) => stream,
-                None => self.build_stream(&video_id, supports_hevc, height).await?,
+                None => self.build_stream(&video_id, profile, max_quality).await?,
             };
             let dto = ActiveStreamDto {
                 token: stream.token.clone(),
@@ -735,7 +889,17 @@ impl EngineApi for RealEngine {
                 return Ok(());
             }
             let height = requested_height(max_quality, max_height);
-            let stream = self.build_stream(&video_id, supports_hevc, height).await?;
+            let profile = DeviceCodecProfile {
+                supports_hevc,
+                max_height: height,
+            };
+            let session = self.playback_session().await;
+            // A session whose last primary came back empty is paused instead of
+            // hammering the model endpoint.
+            if session.should_defer_prefetch(now_ms().max(0) as u64) {
+                return Ok(());
+            }
+            let stream = self.build_stream(&video_id, profile, max_quality).await?;
             self.prewarmed.lock().await.insert(video_id, stream);
             Ok(())
         })
@@ -744,13 +908,11 @@ impl EngineApi for RealEngine {
     fn stop_stream_proxy(&self, token: String) -> BoxFuture<'_, anyhow::Result<()>> {
         Box::pin(async move {
             let stream = self.streams.lock().await.remove(&token);
-            match stream {
-                Some(stream) => {
-                    stream.server.stop().await;
-                    Ok(())
-                }
-                None => bail!("no active stream for token"),
+            if stream.is_none() {
+                bail!("no active stream for token");
             }
+            self.slots.stop(&token);
+            Ok(())
         })
     }
 
@@ -1066,10 +1228,13 @@ impl EngineApi for RealEngine {
                 device.insert("device_id".into(), registered.device_id.clone());
                 device.insert("install_id".into(), registered.install_id);
             }
+            // The playback session caches the old identity; rebuild it.
+            self.forget_playback_session().await;
             // Any stream proxied under the old identity is no longer usable.
-            for (_, stream) in std::mem::take(&mut *self.streams.lock().await) {
-                stream.server.stop().await;
-            }
+            self.slots.clear();
+            self.streams.lock().await.clear();
+            self.prewarmed.lock().await.clear();
+            self.close_stream_listener().await;
             Ok(registered.device_id)
         })
     }
@@ -1110,16 +1275,22 @@ fn now_ms() -> i64 {
         .unwrap_or(0)
 }
 
+/// Parse `bytes 0-1023/5000000` into `(start, end, total)`; missing parts stay
+/// `None` (`bytes 0-1023/*`).
+fn parse_content_range(value: &str) -> Option<(u64, Option<u64>, Option<u64>)> {
+    let rest = value.trim().strip_prefix("bytes")?.trim();
+    let (range, total) = rest.split_once('/')?;
+    let (start, end) = range.split_once('-')?;
+    Some((
+        start.trim().parse().ok()?,
+        end.trim().parse().ok(),
+        total.trim().parse().ok(),
+    ))
+}
+
 fn random_bytes() -> [u8; 32] {
     use rand::RngCore;
     let mut bytes = [0u8; 32];
     rand::thread_rng().fill_bytes(&mut bytes);
     bytes
-}
-
-fn random_token() -> String {
-    use rand::RngCore;
-    let mut bytes = [0u8; 8];
-    rand::thread_rng().fill_bytes(&mut bytes);
-    hex::encode(bytes)
 }

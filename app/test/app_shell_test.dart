@@ -7,6 +7,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:redfruit_tv/app.dart';
 import 'package:redfruit_tv/core/fake_bridge.dart';
+import 'package:redfruit_tv/core/player/fake_player_controller.dart';
+import 'package:redfruit_tv/core/player/player_factory.dart';
 import 'package:redfruit_tv/data/database.dart';
 import 'package:redfruit_tv/data/secure_store.dart';
 import 'package:redfruit_tv/data/settings_store.dart';
@@ -30,6 +32,7 @@ void main() {
       ProviderScope(
         overrides: <Override>[
           bridgeProvider.overrideWithValue(FakeBridge()),
+          playerControllerProvider.overrideWithValue(FakePlayerController()),
           databaseProvider.overrideWithValue(database),
           secureStoreProvider.overrideWithValue(InMemorySecureStore()),
           settingsStoreProvider.overrideWithValue(settingsStore),

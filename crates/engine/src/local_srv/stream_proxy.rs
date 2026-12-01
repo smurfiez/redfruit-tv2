@@ -1,32 +1,565 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Localhost CENC stream proxy: serve the decrypted header + AES-CTR samples over HTTP.
-// Port of RemoteVideo.kt / MediaCrypto (hongguoTV commit 101dc55). GPL-3.0-only.
+// Localhost CENC stream proxy: `/stream/{token}` served from a bounded 3 MiB
+// sliding cache, never from a fully downloaded file.
+// Port of RemoteVideo.kt (hongguoTV commit 101dc55): CDN `Referer` /
+// `Accept-Encoding: identity` headers, sub-4 MiB range chunks, transient
+// 5xx/network failover to the rendition backup URL and on-the-fly AES-CTR
+// sample decryption. GPL-3.0-only.
 
 use crate::crypto::media_crypto::{decrypt, Prepared};
+use crate::crypto::VIDEO_UA;
 use crate::error::EngineError;
-use axum::extract::Query;
-use axum::http::{header, StatusCode};
-use axum::response::IntoResponse;
+use axum::body::Body;
+use axum::extract::{Path, State};
+use axum::http::{header, HeaderMap, HeaderValue, Method, StatusCode};
+use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::Router;
-use serde::Deserialize;
-use std::sync::Arc;
+use bytes::Bytes;
+use std::collections::VecDeque;
+use std::sync::{Arc, Mutex};
 
+/// Referer the playback CDN signs ranges against (`RemoteVideo.newCall`).
+pub const STREAM_REFERER: &str = "https://novel.snssdk.com/";
+/// One active plus one prewarmed rendition may be reachable at a time.
+pub const SLOT_LIMIT: usize = 2;
+/// Hard ceiling for a slot's decrypted sliding cache (32-bit Android 7 budget).
+pub const CACHE_LIMIT: usize = 3 * 1024 * 1024;
+/// Read size per upstream range (`RemoteVideo` requires `end - start < 8 MiB`).
+pub const RANGE_CHUNK: usize = 512 * 1024;
+
+// ------------------------------------------------------------------ byte cache
+
+#[derive(Debug)]
+struct CacheBlock {
+    start: u64,
+    data: Vec<u8>,
+}
+
+/// FIFO sliding window over the decrypted byte stream.
+///
+/// Playback advances forward, so the newest blocks are appended at the back and
+/// the oldest are evicted from the front once [`CACHE_LIMIT`] is exceeded. A
+/// block larger than the whole budget is never retained, which keeps the
+/// resident set bounded even for a `Range: bytes=0-` probe.
+#[derive(Debug)]
+struct BoundedCache {
+    blocks: VecDeque<CacheBlock>,
+    bytes: usize,
+    capacity: usize,
+}
+
+impl BoundedCache {
+    fn new(capacity: usize) -> Self {
+        Self {
+            blocks: VecDeque::new(),
+            bytes: 0,
+            capacity,
+        }
+    }
+
+    fn lookup(&self, start: u64, want: usize) -> Option<Vec<u8>> {
+        for block in &self.blocks {
+            let block_end = block.start + block.data.len() as u64;
+            if start >= block.start && start + want as u64 <= block_end {
+                let offset = (start - block.start) as usize;
+                return Some(block.data[offset..offset + want].to_vec());
+            }
+        }
+        None
+    }
+
+    fn store(&mut self, start: u64, data: &[u8]) {
+        if data.is_empty() || data.len() > self.capacity {
+            return;
+        }
+        self.blocks.push_back(CacheBlock {
+            start,
+            data: data.to_vec(),
+        });
+        self.bytes += data.len();
+        while self.bytes > self.capacity {
+            match self.blocks.pop_front() {
+                Some(evicted) => self.bytes -= evicted.data.len(),
+                None => {
+                    self.bytes = 0;
+                    break;
+                }
+            }
+        }
+    }
+}
+
+// ------------------------------------------------------------------ slot state
+
+/// Everything needed to serve one rendition without holding it in memory.
+///
+/// The media itself stays upstream: only the patched clear header plus a
+/// [`CACHE_LIMIT`]-bounded window of decrypted samples is resident.
 #[derive(Clone)]
 pub struct StreamState {
-    pub prepared: Arc<Prepared>,
-    pub key: Option<Arc<[u8; 16]>>,
-    /// Full decrypted source bytes (header + samples) for simple range serving.
-    pub full: Arc<Vec<u8>>,
+    prepared: Arc<Prepared>,
+    key: Option<Arc<[u8; 16]>>,
+    url: Arc<str>,
+    backup_url: Option<Arc<str>>,
+    total: u64,
+    cache: Arc<Mutex<BoundedCache>>,
+    client: reqwest::Client,
 }
 
-#[derive(Deserialize)]
-pub struct Range {
-    /// Byte range `start-end` (inclusive).
-    pub range: Option<String>,
+impl StreamState {
+    /// Build a slot for one rendition.
+    ///
+    /// `total` is the upstream resource length taken from `Content-Range`. For
+    /// an encrypted rendition `prepared.header` is the patched clear header; for
+    /// a clear one it is the container header only (the samples stream straight
+    /// from upstream), so it must never be the whole file.
+    pub fn new(
+        prepared: Prepared,
+        key: Option<[u8; 16]>,
+        url: String,
+        backup_url: Option<String>,
+        total: u64,
+    ) -> Self {
+        Self::with_client(prepared, key, url, backup_url, total, default_client())
+    }
+
+    /// Same as [`StreamState::new`] but with a caller-supplied upstream client.
+    pub fn with_client(
+        prepared: Prepared,
+        key: Option<[u8; 16]>,
+        url: String,
+        backup_url: Option<String>,
+        total: u64,
+        client: reqwest::Client,
+    ) -> Self {
+        Self {
+            prepared: Arc::new(prepared),
+            key: key.map(Arc::new),
+            url: Arc::from(url),
+            backup_url: backup_url.map(Arc::from),
+            total,
+            cache: Arc::new(Mutex::new(BoundedCache::new(CACHE_LIMIT))),
+            client,
+        }
+    }
+
+    /// Upstream resource length in bytes.
+    pub fn total(&self) -> u64 {
+        self.total
+    }
+
+    /// Patched clear header held by this slot.
+    pub fn prepared(&self) -> &Prepared {
+        &self.prepared
+    }
+
+    /// Decrypted bytes currently resident (always `<= cache_capacity`).
+    pub fn cached_bytes(&self) -> usize {
+        self.cache.lock().map(|cache| cache.bytes).unwrap_or(0)
+    }
+
+    /// Upper bound of [`StreamState::cached_bytes`].
+    pub fn cache_capacity(&self) -> usize {
+        self.cache
+            .lock()
+            .map(|cache| cache.capacity)
+            .unwrap_or(CACHE_LIMIT)
+    }
+
+    // --------------------------------------------------------------- serving
+
+    /// Materialise `want` clear bytes starting at absolute offset `start`.
+    async fn read_window(&self, start: u64, want: usize) -> Result<Vec<u8>, EngineError> {
+        let end = start.saturating_add(want as u64);
+        let mut out: Vec<u8> = Vec::with_capacity(want);
+        let mut position = start;
+        let header_len = self.prepared.header.len() as u64;
+        if position < header_len {
+            // Offsets below the prepared header length always serve the patched
+            // clear header, exactly like `MediaCrypto.decrypt` does.
+            let stop = end.min(header_len);
+            out.extend_from_slice(&self.prepared.header[position as usize..stop as usize]);
+            position = stop;
+        }
+        while position < end {
+            let remaining = (end - position) as usize;
+            if let Some(hit) = self.cache_lookup(position, remaining) {
+                position += hit.len() as u64;
+                out.extend_from_slice(&hit);
+                continue;
+            }
+            let take = remaining.min(RANGE_CHUNK);
+            let last = position + take as u64 - 1;
+            let raw = self.fetch_range(position, last).await?;
+            let clear = decrypt(&raw, position as i64, self.key.as_deref(), &self.prepared)?;
+            let used = clear.len().min(take);
+            if used == 0 {
+                return Err(EngineError::Http("upstream returned an empty range".into()));
+            }
+            self.cache_store(position, &clear[..used]);
+            out.extend_from_slice(&clear[..used]);
+            position += used as u64;
+        }
+        Ok(out)
+    }
+
+    fn cache_lookup(&self, start: u64, want: usize) -> Option<Vec<u8>> {
+        self.cache.lock().ok()?.lookup(start, want)
+    }
+
+    fn cache_store(&self, start: u64, data: &[u8]) {
+        if let Ok(mut cache) = self.cache.lock() {
+            cache.store(start, data);
+        }
+    }
+
+    // -------------------------------------------------------------- upstream
+
+    /// Fetch `start..=end_inclusive`, transparently failing over to the backup
+    /// rendition when the primary answers 5xx or the network dies.
+    async fn fetch_range(&self, start: u64, end_inclusive: u64) -> Result<Vec<u8>, EngineError> {
+        match self.fetch_from(&self.url, start, end_inclusive).await {
+            Ok(bytes) => Ok(bytes),
+            Err(error) if retryable(&error) => match self.backup_url.as_deref() {
+                Some(backup) if backup != &*self.url => {
+                    self.fetch_from(backup, start, end_inclusive).await
+                }
+                _ => Err(error),
+            },
+            Err(error) => Err(error),
+        }
+    }
+
+    async fn fetch_from(
+        &self,
+        url: &str,
+        start: u64,
+        end_inclusive: u64,
+    ) -> Result<Vec<u8>, EngineError> {
+        let expected = end_inclusive - start + 1;
+        let response = self
+            .client
+            .get(url)
+            .header(header::REFERER, STREAM_REFERER)
+            .header(header::ACCEPT_ENCODING, "identity")
+            .header(header::USER_AGENT, VIDEO_UA)
+            .header(header::RANGE, format!("bytes={start}-{end_inclusive}"))
+            .send()
+            .await
+            .map_err(|error| EngineError::TransientNetwork(error.to_string()))?;
+        let status = response.status();
+        if status == StatusCode::PARTIAL_CONTENT {
+            verify_content_range(response.headers(), start, end_inclusive, self.total)?;
+        } else if status == StatusCode::OK {
+            // Only a whole-resource answer can satisfy a request for everything.
+            if !(start == 0 && expected >= self.total) {
+                return Err(EngineError::Http("upstream ignored the byte range".into()));
+            }
+        } else {
+            return Err(EngineError::UpstreamRejected {
+                code: status.as_u16() as i32,
+            });
+        }
+        if let Some(length) = response.content_length() {
+            if length != expected {
+                return Err(EngineError::Http(
+                    "upstream range length does not match the request".into(),
+                ));
+            }
+        }
+        let body = response
+            .bytes()
+            .await
+            .map_err(|error| EngineError::TransientNetwork(error.to_string()))?;
+        if body.len() as u64 != expected {
+            return Err(EngineError::Http(
+                "upstream range body is truncated".into(),
+            ));
+        }
+        Ok(body.to_vec())
+    }
 }
 
-/// Produce the decrypted bytes for a `start..end` window (end exclusive) from the source.
+fn default_client() -> reqwest::Client {
+    reqwest::Client::builder()
+        .build()
+        .unwrap_or_default()
+}
+
+fn retryable(error: &EngineError) -> bool {
+    match error {
+        EngineError::TransientNetwork(_) => true,
+        EngineError::UpstreamRejected { code } => (500..=599).contains(code),
+        _ => false,
+    }
+}
+
+/// `Content-Range: bytes <start>-<end>/<total>` must describe exactly what we
+/// asked for, and the backup rendition must agree on the resource length
+/// (`RemoteVideo.rangeSize`).
+fn verify_content_range(
+    headers: &HeaderMap,
+    start: u64,
+    end_inclusive: u64,
+    total: u64,
+) -> Result<(), EngineError> {
+    let value = headers
+        .get(header::CONTENT_RANGE)
+        .and_then(|value| value.to_str().ok())
+        .ok_or_else(|| EngineError::Http("upstream range response lacks Content-Range".into()))?;
+    let spec = value
+        .trim()
+        .strip_prefix("bytes ")
+        .ok_or_else(|| EngineError::Http("upstream Content-Range is malformed".into()))?;
+    let (span, upstream_total) = spec
+        .split_once('/')
+        .ok_or_else(|| EngineError::Http("upstream Content-Range is malformed".into()))?;
+    let (from, to) = span
+        .split_once('-')
+        .ok_or_else(|| EngineError::Http("upstream Content-Range is malformed".into()))?;
+    let parsed_total = upstream_total
+        .parse::<u64>()
+        .map_err(|_| EngineError::Http("upstream Content-Range is malformed".into()))?;
+    let last = end_inclusive.min(parsed_total.saturating_sub(1));
+    if from.parse::<u64>().ok() != Some(start)
+        || to.parse::<u64>().ok() != Some(last)
+        || parsed_total != total
+    {
+        return Err(EngineError::Http(
+            "upstream range does not match the requested byte window".into(),
+        ));
+    }
+    Ok(())
+}
+
+// ------------------------------------------------------------------ registry
+
+/// At most [`SLOT_LIMIT`] live slots, oldest first. A new slot evicts the oldest
+/// one, and `stop` invalidates a token so it starts answering `404`.
+#[derive(Clone, Default)]
+pub struct StreamSlots {
+    slots: Arc<Mutex<VecDeque<(String, StreamState)>>>,
+}
+
+impl StreamSlots {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Register a slot and return its opaque random token.
+    pub fn insert(&self, state: StreamState) -> String {
+        let token = random_token();
+        if let Ok(mut slots) = self.slots.lock() {
+            slots.push_back((token.clone(), state));
+            while slots.len() > SLOT_LIMIT {
+                slots.pop_front();
+            }
+        }
+        token
+    }
+
+    /// Look up a live slot.
+    pub fn get(&self, token: &str) -> Option<StreamState> {
+        let slots = self.slots.lock().ok()?;
+        slots
+            .iter()
+            .find(|(candidate, _)| candidate == token)
+            .map(|(_, state)| state.clone())
+    }
+
+    /// Invalidate `token`; `true` when a slot was actually removed.
+    pub fn stop(&self, token: &str) -> bool {
+        let Ok(mut slots) = self.slots.lock() else {
+            return false;
+        };
+        let before = slots.len();
+        slots.retain(|(candidate, _)| candidate != token);
+        slots.len() != before
+    }
+
+    /// Drop every slot.
+    pub fn clear(&self) {
+        if let Ok(mut slots) = self.slots.lock() {
+            slots.clear();
+        }
+    }
+
+    pub fn len(&self) -> usize {
+        self.slots.lock().map(|slots| slots.len()).unwrap_or(0)
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+}
+
+fn random_token() -> String {
+    use rand::RngCore;
+    let mut bytes = [0u8; 16];
+    rand::thread_rng().fill_bytes(&mut bytes);
+    hex::encode(bytes)
+}
+
+// ------------------------------------------------------------------- routing
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ByteRange {
+    start: u64,
+    /// Inclusive last byte, like the HTTP `Range` header.
+    end: u64,
+}
+
+impl ByteRange {
+    fn len(self) -> u64 {
+        self.end - self.start + 1
+    }
+}
+
+/// Parse a single-range `Range` header. `Err` means "not satisfiable".
+fn parse_range(value: &str, total: u64) -> Result<Option<ByteRange>, ()> {
+    if total == 0 {
+        return Err(());
+    }
+    let spec = value
+        .trim()
+        .strip_prefix("bytes=")
+        .ok_or(())?
+        .split(',')
+        .next()
+        .unwrap_or("")
+        .trim();
+    let (from, to) = spec.split_once('-').ok_or(())?;
+    let (from, to) = (from.trim(), to.trim());
+    if from.is_empty() {
+        let suffix = to.parse::<u64>().map_err(|_| ())?;
+        if suffix == 0 {
+            return Err(());
+        }
+        let len = suffix.min(total);
+        return Ok(Some(ByteRange {
+            start: total - len,
+            end: total - 1,
+        }));
+    }
+    let start = from.parse::<u64>().map_err(|_| ())?;
+    let end = if to.is_empty() {
+        total - 1
+    } else {
+        to.parse::<u64>().map_err(|_| ())?
+    };
+    if start >= total || end < start {
+        return Err(());
+    }
+    Ok(Some(ByteRange {
+        start,
+        end: end.min(total - 1),
+    }))
+}
+
+async fn serve_stream(
+    State(slots): State<StreamSlots>,
+    Path(token): Path<String>,
+    method: Method,
+    headers: HeaderMap,
+) -> Response {
+    let Some(state) = slots.get(&token) else {
+        return (StatusCode::NOT_FOUND, "unknown stream").into_response();
+    };
+    let total = state.total();
+    if total == 0 {
+        return (StatusCode::NOT_FOUND, "unknown stream").into_response();
+    }
+    let requested = headers.get(header::RANGE).and_then(|v| v.to_str().ok());
+    let range = match requested {
+        None => ByteRange {
+            start: 0,
+            end: total - 1,
+        },
+        Some(value) => match parse_range(value, total) {
+            Ok(Some(range)) => range,
+            _ => {
+                let mut response = Response::new(Body::from("range not satisfiable"));
+                *response.status_mut() = StatusCode::RANGE_NOT_SATISFIABLE;
+                let out = response.headers_mut();
+                out.insert(
+                    header::CONTENT_RANGE,
+                    HeaderValue::from_str(&format!("bytes */{total}"))
+                        .unwrap_or_else(|_| HeaderValue::from_static("bytes */0")),
+                );
+                out.insert(header::ACCEPT_RANGES, HeaderValue::from_static("bytes"));
+                return response;
+            }
+        },
+    };
+    let partial = requested.is_some();
+    let length = range.len();
+    let mut response = if method == Method::HEAD {
+        let mut response = Response::new(Body::empty());
+        *response.status_mut() = if partial {
+            StatusCode::PARTIAL_CONTENT
+        } else {
+            StatusCode::OK
+        };
+        response
+    } else {
+        let mut response = Response::new(streaming_body(state, range));
+        *response.status_mut() = if partial {
+            StatusCode::PARTIAL_CONTENT
+        } else {
+            StatusCode::OK
+        };
+        response
+    };
+    let out = response.headers_mut();
+    out.insert(header::CONTENT_TYPE, HeaderValue::from_static("video/mp4"));
+    out.insert(header::ACCEPT_RANGES, HeaderValue::from_static("bytes"));
+    if let Ok(value) = HeaderValue::from_str(&length.to_string()) {
+        out.insert(header::CONTENT_LENGTH, value);
+    }
+    if partial {
+        if let Ok(value) =
+            HeaderValue::from_str(&format!("bytes {}-{}/{}", range.start, range.end, total))
+        {
+            out.insert(header::CONTENT_RANGE, value);
+        }
+    }
+    response
+}
+
+/// Stream `range` chunk by chunk so a full-file `GET` never materialises.
+fn streaming_body(state: StreamState, range: ByteRange) -> Body {
+    let stream = futures_util::stream::unfold(
+        (state, range.start, range.end),
+        |(state, position, last)| async move {
+            if position > last {
+                return None;
+            }
+            let want = ((last - position + 1) as usize).min(RANGE_CHUNK);
+            match state.read_window(position, want).await {
+                Ok(bytes) => {
+                    let next = position + want as u64;
+                    Some((Ok::<Bytes, std::io::Error>(Bytes::from(bytes)), (state, next, last)))
+                }
+                Err(error) => Some((
+                    Err(std::io::Error::other(error.to_string())),
+                    (state, last + 1, last),
+                )),
+            }
+        },
+    );
+    Body::from_stream(stream)
+}
+
+/// Build the stream proxy router over a slot registry.
+pub fn router(slots: StreamSlots) -> Router {
+    Router::new()
+        .route("/stream/{token}", get(serve_stream).head(serve_stream))
+        .with_state(slots)
+}
+
+/// Decrypt a window of already-downloaded bytes (kept for offline tooling and
+/// tests; the live proxy never downloads a whole rendition).
 pub fn decrypt_window(
     source: &[u8],
     start: i64,
@@ -38,33 +571,4 @@ pub fn decrypt_window(
         return Err(EngineError::InvalidModel("bad range".into()));
     }
     decrypt(&source[start as usize..end as usize], start, key, prepared)
-}
-
-async fn serve(Query(q): Query<Range>, axum::extract::State(st): axum::extract::State<StreamState>) -> impl IntoResponse {
-    let (start, end) = match q.range.as_deref().and_then(parse_range) {
-        Some(r) => r,
-        None => (0, st.full.len() as i64),
-    };
-    match decrypt_window(&st.full, start, end, st.key.as_deref(), &st.prepared) {
-        Ok(bytes) => (
-            StatusCode::PARTIAL_CONTENT,
-            [(header::CONTENT_TYPE, "video/mp4".to_string())],
-            bytes,
-        )
-            .into_response(),
-        Err(_) => (StatusCode::RANGE_NOT_SATISFIABLE, "bad range".to_string()).into_response(),
-    }
-}
-
-fn parse_range(s: &str) -> Option<(i64, i64)> {
-    let s = s.strip_prefix("bytes=")?;
-    let (a, b) = s.split_once('-')?;
-    let start: i64 = a.parse::<i64>().ok()?;
-    let end: i64 = if b.is_empty() { i64::MAX } else { b.parse::<i64>().ok()? + 1 };
-    Some((start, end))
-}
-
-/// Build the stream proxy router.
-pub fn router(state: StreamState) -> Router {
-    Router::new().route("/stream", get(serve)).with_state(state)
 }

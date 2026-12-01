@@ -49,15 +49,15 @@ pub fn derive_key(value: &str) -> Result<[u8; 16], crate::error::EngineError> {
     let mut work = raw[1..1 + length as usize].to_vec();
     let mut a: i64 = 85;
     let mut b: i64 = 246;
-    for i in 0..work.len() {
-        let old = work[i] as i64;
+    for (i, slot) in work.iter_mut().enumerate() {
+        let old = *slot as i64;
         let previous = if i & 1 != 0 { a } else { b };
         if i & 1 != 0 {
             a = old;
         } else {
             b = old;
         }
-        work[i] = (-21 - (i as i64).count_ones() as i64 + (previous ^ old)) as u8;
+        *slot = (-21 - (i as i64).count_ones() as i64 + (previous ^ old)) as u8;
     }
     let ascii = &work[1..33];
     let hexstr: String = ascii.iter().map(|b| *b as char).collect();
@@ -193,12 +193,59 @@ fn count_at(data: &[u8], at: usize, limit: usize) -> Result<usize, crate::error:
     Ok(v as usize)
 }
 
+/// Upper bound on the `moov` index size. `prepare` rejects a larger index from
+/// the 8-byte box header alone, before the header buffer is copied or any
+/// per-track tables are built (`MAX_MOOV_BYTES`, Phase 1 Task 3).
+pub const MAX_MOOV_BYTES: usize = 16 * 1024 * 1024;
+
+fn invalid(msg: &str) -> crate::error::EngineError {
+    crate::error::EngineError::InvalidModel(msg.into())
+}
+
+/// Bounds check for a box body: `n` bytes must be readable from `at` within
+/// `limit`. Truncated auxiliary tables must fail closed, never panic.
+fn need(at: usize, n: usize, limit: usize) -> Result<(), crate::error::EngineError> {
+    if at > limit || n > limit - at {
+        return Err(invalid("索引越界"));
+    }
+    Ok(())
+}
+
 /// Port of `MediaCrypto.prepare`.
 pub fn prepare(data: &[u8], key: Option<&[u8; 16]>) -> Result<Prepared, crate::error::EngineError> {
     if key.is_none() {
         return Ok(Prepared { header: data.to_vec(), samples: Vec::new() });
     }
-    let moov = read_box(data, u32_at(data, 0) as usize, data.len())
+    if data.len() < 16 {
+        return Err(invalid("视频索引不完整"));
+    }
+    // Reject an oversized `moov` from its declared size before allocating the
+    // patched header copy.
+    let at = u32_at(data, 0) as usize;
+    if at < 8 || at > data.len() - 8 {
+        return Err(invalid("视频索引不完整"));
+    }
+    let declared = match u32_at(data, at) as usize {
+        0 => data.len() - at,
+        1 => {
+            if at + 16 > data.len() {
+                return Err(invalid("视频索引不完整"));
+            }
+            let size = i64_at(data, at + 8);
+            if size < 16 {
+                return Err(invalid("视频索引不完整"));
+            }
+            size as usize
+        }
+        size => size,
+    };
+    if declared > MAX_MOOV_BYTES {
+        return Err(invalid("视频索引过大"));
+    }
+    if declared > data.len() - at {
+        return Err(invalid("视频索引不完整"));
+    }
+    let moov = read_box(data, at, data.len())
         .ok_or_else(|| crate::error::EngineError::InvalidModel("视频索引不完整".into()))?;
     if box_type(&moov) != "moov" {
         return Err(crate::error::EngineError::InvalidModel("视频索引不完整".into()));
@@ -231,8 +278,9 @@ pub fn prepare(data: &[u8], key: Option<&[u8; 16]>) -> Result<Prepared, crate::e
             .or_else(|| find_box(data, "co64", stbl.body, stbl.end))
             .ok_or_else(|| crate::error::EngineError::InvalidModel("块偏移缺失".into()))?;
 
-        let n = count_at(data, stsz.body + 8, stsz.end)?;
+        need(stsz.body, 8, stsz.end)?;
         let default_size = u32_at(data, stsz.body + 4);
+        let n = count_at(data, stsz.body + 8, stsz.end)?;
         if default_size == 0 && stsz.body + 12 + n * 4 > stsz.end {
             return Err(crate::error::EngineError::InvalidModel("样本索引截断".into()));
         }
@@ -258,6 +306,7 @@ pub fn prepare(data: &[u8], key: Option<&[u8; 16]>) -> Result<Prepared, crate::e
             .map(|i| (u32_at(data, stsc.body + 8 + i * 12) as usize, u32_at(data, stsc.body + 12 + i * 12) as usize))
             .collect();
 
+        need(saiz.body, 4, saiz.end)?;
         let size_base = saiz.body + 4 + if i32_at(data, saiz.body) & 1 != 0 { 8 } else { 0 };
         if size_base + 5 > saiz.end {
             return Err(crate::error::EngineError::InvalidModel("辅助索引截断".into()));
@@ -270,6 +319,7 @@ pub fn prepare(data: &[u8], key: Option<&[u8; 16]>) -> Result<Prepared, crate::e
         let aux_sizes: Vec<usize> = (0..n)
             .map(|i| if aux_default > 0 { aux_default } else { data[size_base + 5 + i] as usize })
             .collect();
+        need(saio.body, 8, saio.end)?;
         let offset_base = saio.body + 4 + if i32_at(data, saio.body) & 1 != 0 { 8 } else { 0 };
         let offset_width = if data[saio.body] as usize == 1 { 8 } else { 4 };
         if count_at(data, offset_base, saio.end)? != 1 || offset_base + 4 + offset_width > saio.end {
@@ -282,7 +332,7 @@ pub fn prepare(data: &[u8], key: Option<&[u8; 16]>) -> Result<Prepared, crate::e
         }
         let mut sample_index = 0usize;
         let mut entry = 0usize;
-        for chunk in 0..offsets.len() {
+        for (chunk, chunk_offset) in offsets.iter().enumerate() {
             while entry + 1 < entries.len() && entries[entry + 1].0 <= chunk + 1 {
                 entry += 1;
             }
@@ -290,7 +340,7 @@ pub fn prepare(data: &[u8], key: Option<&[u8; 16]>) -> Result<Prepared, crate::e
             if count > n - sample_index || entries[entry].0 > chunk + 1 {
                 return Err(crate::error::EngineError::InvalidModel("样本与块数量不一致".into()));
             }
-            let mut position = offsets[chunk];
+            let mut position = *chunk_offset;
             for _ in 0..count {
                 let length = sizes[sample_index];
                 let aux_size = aux_sizes[sample_index];
@@ -428,7 +478,7 @@ pub fn decrypt(
         let mut counter = [0u8; 16];
         let mut carry = (relative / 16) as u128;
         for i in (0..16).rev() {
-            let sum = sample.iv[i] as u128 + (carry & 0xff) as u128;
+            let sum = sample.iv[i] as u128 + (carry & 0xff);
             counter[i] = sum as u8;
             carry = (carry >> 8) + (sum >> 8);
         }

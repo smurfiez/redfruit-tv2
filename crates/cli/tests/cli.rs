@@ -76,8 +76,16 @@ fn pointed(server: &MockServer) -> Command {
     command
 }
 
-const HOME_BODY: &str = r#"{"items":[{"id":"1004","title":"Test Drama","cover_url":"https://cdn.test/c.jpg","episode_count":80}]}"#;
-const SEARCH_BODY: &str = r#"{"data":{"list":[{"id":"2002","title":"Search Drama","cover_url":"https://cdn.test/s.jpg"}]}}"#;
+/// A `bookmall/tab/v1` body: the recommendation column (`tab_type 16`) wrapping
+/// one card inside `cell_data[].cell_data[].video_data[]`.
+const HOME_BODY: &str = r#"{"code":0,"data":{"tab_item":[{"tab_type":16,"session_id":"sess-abc",
+  "cell_data":[{"cell_data":[{"video_data":[
+    {"series_id":"1004","series_title":"Test Drama","series_cover":"https://cdn.test/c.jpg","episode_cnt":80}
+  ]}]}]}]}}"#;
+/// A `search/page/v1` body: the 短剧 tab (`tab_type 11`).
+const SEARCH_BODY: &str = r#"{"code":0,"search_tabs":[{"tab_type":11,"data":[
+  {"video_data":[{"series_id":"2002","series_title":"Search Drama","series_cover":"https://cdn.test/s.jpg"}]}
+]}]}"#;
 const DETAIL_BODY: &str = r#"{"id":"1004","title":"Detail Drama","status":"完结","total_episodes":2,"episodes":[{"id":"e1","number":1,"title":"One"},{"id":"e2","number":2,"title":"Two"}]}"#;
 
 #[tokio::test]
@@ -126,10 +134,12 @@ async fn detail_fetches_episode_directory() {
         .stdout(predicate::str::contains("2 episodes"));
 }
 
-const LADDER_BODY: &str = r#"{"video_model":{"video_list":{
+/// A current-App ladder body: the episode model lives under `data["1004"][id]`
+/// so only the requested episode can ever be played.
+const LADDER_BODY: &str = r#"{"code":0,"data":{"1004":{"1004":{"video_model":{"video_list":{
   "h265":{"codec_type":"h265","quality_desc":"1080P","main_url":"https://cdn.test/hevc.mp4"},
   "h264":{"codec_type":"h264","quality_desc":"720P","main_url":"https://cdn.test/avc.mp4"}
-}}}"#;
+}}}}}}"#;
 
 fn mount_ladder(server: &MockServer) -> impl std::future::Future<Output = ()> + '_ {
     Mock::given(method("POST"))

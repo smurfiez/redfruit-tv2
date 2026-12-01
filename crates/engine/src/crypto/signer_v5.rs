@@ -40,6 +40,20 @@ impl V5Signer {
         }
     }
 
+    /// Pre-PR#122 `v04.10.03` envelope shape (14 `env.device` fields, eight
+    /// zero flag bytes, bare process nonce, no `f16`). Reproduces the
+    /// `signing-v5-playback-312.json` wire oracle.
+    pub fn new_legacy(
+        clock: Box<dyn Fn() -> i64>,
+        device: DeviceMap,
+        random: Box<dyn FnMut() -> f64>,
+        process_nonce: String,
+    ) -> Self {
+        Self {
+            inner: Signer::new(clock, device, random, process_nonce, true).with_legacy_envelope(),
+        }
+    }
+
     /// Bounded ticket search (<= 1024) selecting branch 12; mobileV5 keeps only
     /// x-khronos / x-helios / x-medusa.
     pub fn sign_playback(

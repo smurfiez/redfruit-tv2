@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Loopback servers the player and the phone-remote talk to.
 //!
-//! The engine already owns the protocol side of these three surfaces (CENC
-//! stream decryption, the referer-checked image fetch and the phone-input form);
+//! The engine owns the protocol side of these three surfaces (bounded CENC
+//! stream decryption, the allowlisted image fetch and the LAN phone-input form);
 //! this module gives each one a real listener, a lifecycle and — for images — a
-//! disk cache so the TV never hot-loops the CDN.
+//! bounded disk cache so the TV never hot-loops the CDN.
 
 use std::net::SocketAddr;
-use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::path::Path;
+use std::sync::{Arc, Mutex};
 
 use anyhow::{Context, Result};
 use axum::extract::{Query, State};
@@ -16,12 +16,16 @@ use axum::http::{header, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::Router;
-use redfruit_engine::local_srv::image_proxy::fetch_image;
-use redfruit_engine::local_srv::{phone_router, stream_router, StreamState};
+use redfruit_engine::local_srv::image_proxy::ImageCache;
+use redfruit_engine::local_srv::{
+    start_phone_input, stream_router, PhoneInputSession, StreamSlots,
+};
 use serde::Deserialize;
-use sha2::{Digest, Sha256};
 use tokio::net::TcpListener;
-use tokio::sync::oneshot;
+use tokio::sync::{broadcast, oneshot};
+
+/// Referer the image CDN expects from the TV app.
+const IMAGE_REFERER: &str = "https://hongguoduanju.com/";
 
 /// A bound axum server that stops when its owner drops or calls [`Server::stop`].
 pub struct Server {
@@ -58,17 +62,6 @@ impl Server {
         format!("http://{}{}", self.addr, path)
     }
 
-    /// LAN URL for `path`, for the phone to reach. Falls back to loopback when
-    /// the caller's address is not a usable IPv4 literal.
-    pub fn lan_url(&self, host: &str, path: &str) -> String {
-        let host = if host.parse::<std::net::Ipv4Addr>().is_ok() {
-            host
-        } else {
-            "127.0.0.1"
-        };
-        format!("http://{host}:{}{}", self.addr.port(), path)
-    }
-
     /// Stop serving and wait for the listener to close.
     pub async fn stop(mut self) {
         if let Some(stop) = self.stop.take() {
@@ -92,16 +85,16 @@ impl Drop for Server {
     }
 }
 
-/// Decrypted stream state, served at `/stream?range=bytes=start-end`.
-pub fn stream_server(state: StreamState) -> Router {
-    stream_router(state)
+/// Router for the decrypted stream proxy, served at `/stream/{token}`.
+pub fn stream_server(slots: StreamSlots) -> Router {
+    stream_router(slots)
 }
 
 // ---------------------------------------------------------------- image proxy
 
 struct ImageState {
-    client: redfruit_engine::http::HttpClient,
-    dir: PathBuf,
+    client: reqwest::Client,
+    cache: ImageCache,
 }
 
 #[derive(Deserialize)]
@@ -121,25 +114,12 @@ async fn serve_image(
     State(state): State<Arc<ImageState>>,
     Query(params): Query<ImageParams>,
 ) -> Response {
-    let key = cache_key(&params.u);
-    let bytes_path = state.dir.join(format!("{key}.bin"));
-    let type_path = state.dir.join(format!("{key}.type"));
-
-    if let (Ok(bytes), Ok(content_type)) =
-        (tokio::fs::read(&bytes_path).await, tokio::fs::read_to_string(&type_path).await)
+    match state
+        .cache
+        .load(&state.client, &params.u, IMAGE_REFERER)
+        .await
     {
-        return image_response(bytes, content_type);
-    }
-
-    match fetch_image(&state.client, &params.u, "https://hongguoduanju.com/").await {
-        Ok(image) => {
-            // The cache is an optimisation: a disk failure must not break playback.
-            if tokio::fs::create_dir_all(&state.dir).await.is_ok() {
-                let _ = tokio::fs::write(&bytes_path, &image.bytes).await;
-                let _ = tokio::fs::write(&type_path, &image.content_type).await;
-            }
-            image_response(image.bytes, image.content_type)
-        }
+        Ok(image) => image_response(image.bytes, image.content_type),
         Err(error) => (
             StatusCode::BAD_GATEWAY,
             [(header::CACHE_CONTROL, "no-store")],
@@ -161,126 +141,74 @@ fn image_response(bytes: Vec<u8>, content_type: String) -> Response {
         .into_response()
 }
 
-fn cache_key(url: &str) -> String {
-    let mut hasher = Sha256::new();
-    hasher.update(url.as_bytes());
-    hex::encode(hasher.finalize())
-}
-
 /// The image proxy for one cache directory, plus the byte accounting `clear` and
 /// `diagnostics` report.
 pub struct ImageProxy {
     server: Server,
-    dir: PathBuf,
+    cache: ImageCache,
 }
 
 impl ImageProxy {
-    pub async fn start(
-        client: redfruit_engine::http::HttpClient,
-        cache_dir: &Path,
-    ) -> Result<Self> {
-        let dir = cache_dir.join("images");
+    pub async fn start(client: redfruit_engine::http::HttpClient, cache_dir: &Path) -> Result<Self> {
+        let dir = cache_dir.join("img_cache");
+        let cache = ImageCache::new(&dir);
         let state = Arc::new(ImageState {
             client,
-            dir: dir.clone(),
+            cache: ImageCache::new(&dir),
         });
         let server = Server::start(image_router(state), "127.0.0.1:0").await?;
-        Ok(Self { server, dir })
+        Ok(Self { server, cache })
     }
 
     /// Rewrite an upstream image URL into a loopback URL.
     pub fn url_for(&self, raw: &str) -> String {
-        format!(
-            "{}?u={}",
-            self.server.url("/img"),
-            urlencoding::encode(raw)
-        )
+        format!("{}?u={}", self.server.url("/img"), urlencoding::encode(raw))
     }
 
     pub async fn bytes_on_disk(&self) -> u64 {
-        cache_bytes(&self.dir).await
+        self.cache.total_bytes().await
     }
 
     /// Delete every cached image; returns the bytes freed.
     pub async fn clear(&self) -> u64 {
-        let freed = cache_bytes(&self.dir).await;
-        match tokio::fs::read_dir(&self.dir).await {
-            Ok(mut entries) => {
-                while let Ok(Some(entry)) = entries.next_entry().await {
-                    let _ = tokio::fs::remove_file(entry.path()).await;
-                }
-            }
-            Err(_) => return 0,
-        }
-        freed
+        self.cache.clear().await
     }
-
-}
-
-async fn cache_bytes(dir: &Path) -> u64 {
-    let mut total = 0u64;
-    let Ok(mut entries) = tokio::fs::read_dir(dir).await else {
-        return 0;
-    };
-    while let Ok(Some(entry)) = entries.next_entry().await {
-        if let Ok(meta) = entry.metadata().await {
-            if meta.is_file() {
-                total += meta.len();
-            }
-        }
-    }
-    total
 }
 
 // ----------------------------------------------------------------- phone input
 
-/// One phone-input session: a listener, its one-use token and the query the
+/// One phone-input session: a listener, its one-use token and the queries the
 /// phone submitted.
 pub struct PhoneInput {
     pub token: String,
     pub url: String,
-    server: Server,
-    pending: Arc<std::sync::Mutex<Option<String>>>,
+    session: PhoneInputSession,
+    queries: Mutex<broadcast::Receiver<String>>,
 }
 
 impl PhoneInput {
     pub async fn start(lan_ipv4: &str) -> Result<Self> {
-        let token = random_token();
-        let pending = Arc::new(std::sync::Mutex::new(None));
-        let sink = pending.clone();
-        let (router, _state) = phone_router(
-            token.clone(),
-            Arc::new(move |query: Option<String>, _: Option<String>| {
-                if let Some(query) = query {
-                    if let Ok(mut slot) = sink.lock() {
-                        *slot = Some(query);
-                    }
-                }
-            }),
-        );
-        let server = Server::start(router, "0.0.0.0:0").await?;
-        let url = server.lan_url(lan_ipv4, &format!("/{token}"));
+        let session = start_phone_input(lan_ipv4)
+            .await
+            .map_err(|error| anyhow::anyhow!(error.to_string()))?;
+        let queries = Mutex::new(session.subscribe());
         Ok(Self {
-            token,
-            url,
-            server,
-            pending,
+            token: session.token().to_string(),
+            url: session.url().to_string(),
+            session,
+            queries,
         })
     }
 
-    /// Take the submitted query, if the phone has sent one.
+    /// Take the next query the phone submitted, if any.
     pub fn poll(&self) -> Option<String> {
-        self.pending.lock().ok().and_then(|mut slot| slot.take())
+        match self.queries.lock() {
+            Ok(mut queries) => queries.try_recv().ok(),
+            Err(_) => None,
+        }
     }
 
     pub async fn stop(self) {
-        self.server.stop().await;
+        self.session.stop().await;
     }
-}
-
-fn random_token() -> String {
-    use rand::RngCore;
-    let mut bytes = [0u8; 16];
-    rand::thread_rng().fill_bytes(&mut bytes);
-    hex::encode(bytes)
 }

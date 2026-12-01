@@ -204,10 +204,7 @@ class _Poster extends ConsumerWidget {
     final raw = rawUrl;
     if (raw == null || raw.isEmpty) return const _Skeleton();
     return FutureBuilder<String>(
-      future: ref.read(bridgeProvider).call(
-        'image_proxy_url',
-        <String, dynamic>{'raw_https_url': raw},
-      ).then((json) => json['value'] as String? ?? ''),
+      future: ref.read(bridgeProvider).imageProxyUrl(rawHttpsUrl: raw),
       builder: (context, snapshot) {
         final url = snapshot.data;
         if (url == null || url.isEmpty) return const _Skeleton();

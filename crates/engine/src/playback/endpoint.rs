@@ -1,10 +1,25 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Playback endpoint URL construction (video_tab GET + ladder POST).
-// Port of MobilePlayback.kt (hongguoTV commit 101dc55). GPL-3.0-only.
+// Playback endpoint URL construction (video_tab GET + ladder POST + route plan).
+// Port of MobilePlayback.kt and PlayRetry.kt (hongguoTV commit 101dc55); the
+// route table mirrors `PlayRetryPlan.hosts`. GPL-3.0-only.
 
 use std::collections::BTreeMap;
 
+/// Legacy (non-current-App) model host, kept for the signed catalog path.
 pub const PRIMARY_MODEL_HOST: &str = "api5-normal-sinfonlinea.fqnovel.com";
+/// Host the current-App ladder POST goes to (`MobilePlayback.ladder`).
+pub const LADDER_HOST: &str = "reading.snssdk.com";
+/// Host the `video_tab` fallback and the alternate probes use
+/// (`PlayRetryPlan.hosts`).
+pub const ALT_MODEL_HOSTS: [&str; 3] = [
+    "api5-normal-sinfonlineb.fqnovel.com",
+    "api5-normal-hl.fqnovel.com",
+    "api5-normal-lf.fqnovel.com",
+];
+/// Path of the current-App ladder POST.
+pub const LADDER_PATH: &str = "/novel/player/multi_video_model/preload/v1";
+/// Path of the `video_tab` GET fallback.
+pub const VIDEO_TAB_PATH: &str = "/reading/bookapi/video_tab/multi_video_model/v1/";
 
 /// Query values for the current-app (v5) protocol (MobilePlayback.query currentApp=true).
 pub fn query_current_app(device: &BTreeMap<String, String>) -> Vec<(String, String)> {
@@ -33,6 +48,21 @@ pub fn query_current_app(device: &BTreeMap<String, String>) -> Vec<(String, Stri
     ]
 }
 
+/// Extra `video_tab` query (`MobilePlayback.videoTabRequest` / `tabVideoModel`).
+pub fn video_tab_values(id: &str) -> Vec<(String, String)> {
+    vec![
+        ("video_id".into(), id.to_string()),
+        ("video_id_type".into(), "0".into()),
+        ("device_level".into(), "1".into()),
+        ("need_all_video_definition".into(), "1".into()),
+        ("need_mp4_align".into(), "0".into()),
+        ("use_os_player".into(), "0".into()),
+        ("video_platform".into(), "1024".into()),
+        ("source".into(), "0".into()),
+        ("from_video_id".into(), String::new()),
+    ]
+}
+
 /// Accept either a bare host ("example.com") or a full base URL
 /// ("http://127.0.0.1:8080") so tests can point the engine at a local mock.
 fn origin(raw: &str) -> String {
@@ -43,29 +73,87 @@ fn origin(raw: &str) -> String {
     }
 }
 
-/// video_tab GET URL (MobilePlayback.videoTabRequest).
-pub fn video_tab_url(host: &str, values: &[(String, String)]) -> String {
-    let mut url = reqwest::Url::parse(&format!(
-        "{}/reading/bookapi/video_tab/multi_video_model/v1/",
-        origin(host)
-    ))
-    .unwrap();
+/// The model routes one resolution attempt may take.
+///
+/// The vendor plan is one primary host plus three alternates
+/// (`PlayRetryPlan.hosts`). A pinned base collapses every route onto it and
+/// disables the alternates, which is what an offline test or a local proxy
+/// needs: nothing may leave the pinned origin.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Endpoints {
+    pub ladder_base: String,
+    pub video_tab_base: String,
+    pub alt_hosts: Vec<String>,
+}
+
+impl Default for Endpoints {
+    fn default() -> Self {
+        Self::vendor()
+    }
+}
+
+impl Endpoints {
+    /// The vendor route table.
+    pub fn vendor() -> Self {
+        Self {
+            ladder_base: format!("https://{LADDER_HOST}"),
+            video_tab_base: format!("https://{}", ALT_MODEL_HOSTS[0]),
+            alt_hosts: ALT_MODEL_HOSTS
+                .iter()
+                .map(|host| format!("https://{host}"))
+                .collect(),
+        }
+    }
+
+    /// Every route pinned to `base`, with no alternate hosts.
+    pub fn pinned(base: &str) -> Self {
+        let base = origin(base);
+        Self {
+            ladder_base: base.clone(),
+            video_tab_base: base,
+            alt_hosts: Vec::new(),
+        }
+    }
+
+    /// Route table for a configured host or base URL.
+    ///
+    /// A full `http(s)://` base is pinned (a test or a local proxy: nothing may
+    /// leave it). A bare host only replaces the ladder host, so the vendor
+    /// fallback and alternates stay available in production.
+    pub fn from_base(base: &str) -> Self {
+        if base.starts_with("http://") || base.starts_with("https://") {
+            return Self::pinned(base);
+        }
+        let mut vendor = Self::vendor();
+        vendor.ladder_base = origin(base);
+        vendor
+    }
+}
+
+/// Query-free POST endpoint (`sign_playback` appends the signed query itself).
+pub fn ladder_endpoint(base: &str) -> String {
+    format!("{}{LADDER_PATH}", origin(base))
+}
+
+/// Query-free `video_tab` GET endpoint.
+pub fn video_tab_endpoint(base: &str) -> String {
+    format!("{}{VIDEO_TAB_PATH}", origin(base))
+}
+
+fn with_query(base: &str, values: &[(String, String)]) -> String {
+    let mut url = reqwest::Url::parse(base).expect("signed endpoint is a valid URL");
     for (k, v) in values {
         url.query_pairs_mut().append_pair(k, v);
     }
     url.to_string()
 }
 
+/// video_tab GET URL (MobilePlayback.videoTabRequest).
+pub fn video_tab_url(host: &str, values: &[(String, String)]) -> String {
+    with_query(&video_tab_endpoint(host), values)
+}
+
 /// Ladder POST URL (MobilePlayback.ladder, currentApp branch).
 pub fn ladder_url(host: Option<&str>, values: &[(String, String)]) -> String {
-    let raw = host.unwrap_or("reading.snssdk.com");
-    let mut url = reqwest::Url::parse(&format!(
-        "{}/novel/player/multi_video_model/preload/v1",
-        origin(raw)
-    ))
-    .unwrap();
-    for (k, v) in values {
-        url.query_pairs_mut().append_pair(k, v);
-    }
-    url.to_string()
+    with_query(&ladder_endpoint(host.unwrap_or(LADDER_HOST)), values)
 }

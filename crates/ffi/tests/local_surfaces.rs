@@ -3,7 +3,9 @@
 //! image proxy + cache, decrypted stream proxy, LAN phone input, cloud sync and
 //! device re-registration. Every upstream is a local `wiremock`.
 
-use redfruit_ffi::api::call;
+use redfruit_ffi::api;
+use redfruit_ffi::dto::{CloudProgressDto, DiagnosticsDto};
+use redfruit_engine::local_srv::image_proxy::ImageCache;
 use wiremock::matchers::{header, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -29,81 +31,82 @@ fn temp_cache(tag: &str) -> std::path::PathBuf {
 }
 
 async fn init_cache(dir: &std::path::Path) {
-    let args = serde_json::json!({ "cache_dir": dir.to_string_lossy() }).to_string();
-    call("init".to_string(), args).await.expect("init");
+    api::init(dir.to_string_lossy().to_string(), None)
+        .await
+        .expect("init");
+}
+
+/// A cover URL the image proxy's SSRF allowlist accepts.
+const ALLOWED_COVER: &str = "https://p3-sign.byteimg.com/cover.png";
+
+/// Seed the on-disk image cache exactly like a previous fetch would have, so the
+/// proxy can be exercised without any upstream host.
+async fn seed_cover(cache_dir: &std::path::Path, bytes: &[u8], content_type: &str) {
+    let dir = cache_dir.join("img_cache");
+    std::fs::create_dir_all(&dir).expect("img_cache dir");
+    let key = ImageCache::key(ALLOWED_COVER);
+    std::fs::write(dir.join(format!("{key}.bin")), bytes).expect("cached bytes");
+    std::fs::write(dir.join(format!("{key}.type")), content_type).expect("cached type");
 }
 
 // ------------------------------------------------------------------ image proxy
 
 #[tokio::test]
-async fn image_proxy_serves_caches_and_clears() {
+async fn image_proxy_serves_cached_bytes_and_clears() {
     let _guard = seam().await;
-    let server = MockServer::start().await;
-    Mock::given(method("GET"))
-        .and(path("/cover.png"))
-        .respond_with(
-            ResponseTemplate::new(200)
-                .set_body_bytes(vec![9u8, 8, 7, 6])
-                .insert_header("content-type", "image/png"),
-        )
-        .mount(&server)
-        .await;
-
     let cache = temp_cache("images");
     init_cache(&cache).await;
 
-    let raw = format!("{}/cover.png", server.uri());
-    let args = serde_json::json!({ "raw_https_url": raw }).to_string();
-    let local: String =
-        serde_json::from_str(&call("image_proxy_url".to_string(), args).await.unwrap())
-            .expect("local url");
+    let expected = vec![9u8, 8, 7, 6];
+    seed_cover(&cache, &expected, "image/png").await;
+
+    let local = api::image_proxy_url(ALLOWED_COVER.to_string())
+        .await
+        .expect("local url");
     assert!(local.starts_with("http://127.0.0.1:"), "{local}");
+    assert!(local.contains("/img?u="), "{local}");
 
+    // The cache answers without touching the CDN.
     let client = reqwest::Client::new();
-    let first = client.get(&local).send().await.unwrap();
-    assert_eq!(200, first.status().as_u16());
-    assert_eq!("image/png", first.headers()["content-type"]);
-    assert_eq!(vec![9u8, 8, 7, 6], first.bytes().await.unwrap().to_vec());
+    let response = client.get(&local).send().await.expect("proxy reachable");
+    assert_eq!(200, response.status().as_u16());
+    assert_eq!("image/png", response.headers()["content-type"]);
+    assert_eq!(expected, response.bytes().await.unwrap().to_vec());
 
-    // Upstream is gone: the second read must be served from disk.
-    server.reset().await;
-    let second = client.get(&local).send().await.unwrap();
-    assert_eq!(200, second.status().as_u16());
-    assert_eq!(vec![9u8, 8, 7, 6], second.bytes().await.unwrap().to_vec());
-
-    let freed: u64 = serde_json::from_str(
-        &call("clear_image_cache".to_string(), "{}".into())
-            .await
-            .unwrap(),
-    )
-    .expect("freed bytes");
+    let freed = api::clear_image_cache().await.expect("clear");
     assert!(freed >= 4, "expected cached bytes to be freed, got {freed}");
-    let diagnostics: redfruit_ffi::dto::DiagnosticsDto = serde_json::from_str(
-        &call("diagnostics_snapshot".to_string(), "{}".into())
-            .await
-            .unwrap(),
-    )
-    .expect("diagnostics");
+    let diagnostics = api::diagnostics_snapshot().await.expect("diagnostics");
     assert_eq!(0, diagnostics.cache_bytes);
+
+    // With the cache gone the proxy has to refuse a loopback fixture: the SSRF
+    // allowlist only ever reaches allowlisted CDN hosts.
+    let loopback = "http://127.0.0.1:9/cover.png".to_string();
+    let local = api::image_proxy_url(loopback).await.expect("local url");
+    let refused = client.get(&local).send().await.expect("proxy reachable");
+    assert_eq!(502, refused.status().as_u16());
 }
 
 #[tokio::test]
 async fn image_proxy_rejects_non_http_urls() {
     let _guard = seam().await;
-    let error = call(
-        "image_proxy_url".to_string(),
-        serde_json::json!({ "raw_https_url": "file:///etc/passwd" }).to_string(),
-    )
-    .await
-    .expect_err("file URLs must not be proxied");
-    assert!(error.contains("unsupported image scheme"), "{error}");
+    let error = api::image_proxy_url("file:///etc/passwd".to_string())
+        .await
+        .expect_err("file URLs must not be proxied");
+    assert!(
+        error.to_string().contains("unsupported image scheme"),
+        "{error}"
+    );
 }
 
 // ----------------------------------------------------------------- stream proxy
 
-const LADDER: &str = r#"{"video_model":{"video_list":{
-  "h264":{"codec_type":"h264","quality_desc":"720P","main_url":"__SOURCE__"}
-}}}"#;
+fn ladder_json(video_id: &str, source: &str) -> String {
+    format!(
+        r#"{{"code":0,"data":{{"1004":{{"{video_id}":{{"video_model":{{"video_list":[
+          {{"codec_type":"h264","quality_desc":"720P","main_url":"{source}"}}
+        ]}}}}}}}}}}"#
+    )
+}
 
 #[tokio::test]
 async fn stream_proxy_serves_the_source_and_stops() {
@@ -115,7 +118,7 @@ async fn stream_proxy_serves_the_source_and_stops() {
         .respond_with(ResponseTemplate::new(200).set_body_bytes(source.clone()))
         .mount(&server)
         .await;
-    let ladder = LADDER.replace("__SOURCE__", &format!("{}/media.mp4", server.uri()));
+    let ladder = ladder_json("1001", &format!("{}/media.mp4", server.uri()));
     Mock::given(method("POST"))
         .and(path("/novel/player/multi_video_model/preload/v1"))
         .respond_with(ResponseTemplate::new(200).set_body_string(ladder))
@@ -123,86 +126,95 @@ async fn stream_proxy_serves_the_source_and_stops() {
         .await;
 
     std::env::set_var("REDFRUIT_MODEL_BASE", server.uri());
+    init_cache(&temp_cache("stream")).await;
 
-    let args = serde_json::json!({
-        "video_id": "1001",
-        "max_quality": 1080,
-        "supports_hevc": true,
-        "max_height": 1080,
-    })
-    .to_string();
-    let active: redfruit_ffi::dto::ActiveStreamDto =
-        serde_json::from_str(&call("start_stream_proxy".to_string(), args).await.unwrap())
-            .expect("active stream");
+    let active = api::start_stream_proxy("1001".to_string(), 1080, true, 1080)
+        .await
+        .expect("active stream");
     assert_eq!("720P", active.quality);
     assert!(active.local_url.starts_with("http://127.0.0.1:"));
+    assert!(active.local_url.contains("/stream/"), "{}", active.local_url);
 
     let body = reqwest::get(active.local_url.clone())
         .await
-        .unwrap()
+        .expect("stream reachable")
         .bytes()
         .await
-        .unwrap();
+        .expect("stream body");
     assert_eq!(source, body.to_vec());
 
-    let stop = serde_json::json!({ "token": active.token }).to_string();
-    call("stop_stream_proxy".to_string(), stop).await.unwrap();
+    let active_streams = api::diagnostics_snapshot().await.expect("diagnostics");
+    assert_eq!(1, active_streams.active_streams);
 
-    // The listener is gone once stopped.
-    assert!(reqwest::get(&active.local_url).await.is_err());
+    api::stop_stream_proxy(active.token.clone())
+        .await
+        .expect("stop");
+
+    // The slot is gone, so the token 404s even though the engine keeps serving.
+    let after = reqwest::get(&active.local_url).await.expect("listener alive");
+    assert_eq!(404, after.status().as_u16());
+
+    // Stopping an unknown token is an error, not a silent success.
+    assert!(api::stop_stream_proxy(active.token).await.is_err());
     std::env::remove_var("REDFRUIT_MODEL_BASE");
 }
 
 // ------------------------------------------------------------------ phone input
 
+/// The LAN URL the phone form lives at, re-targeted at loopback: the listener
+/// binds 0.0.0.0, so the same port answers on 127.0.0.1.
+fn loopback_url(lan_url: &str) -> (String, String) {
+    let parsed = reqwest::Url::parse(lan_url).expect("session url");
+    let port = parsed.port().expect("session port");
+    let path = parsed.path().trim_start_matches('/').to_string();
+    (format!("http://127.0.0.1:{port}/{path}"), path)
+}
+
 #[tokio::test]
 async fn phone_input_accepts_a_query_from_the_lan_form() {
     let _guard = seam().await;
-    let session: redfruit_ffi::dto::PhoneInputSessionDto = serde_json::from_str(
-        &call(
-            "start_phone_input".to_string(),
-            serde_json::json!({ "lan_ipv4": "127.0.0.1" }).to_string(),
-        )
+    // A public loopback address is refused; a private RFC1918 address is the
+    // only thing a phone on the same LAN can actually reach.
+    assert!(api::start_phone_input("127.0.0.1".to_string())
         .await
-        .unwrap(),
-    )
-    .expect("session");
+        .is_err());
+
+    let session = api::start_phone_input("192.168.1.50".to_string())
+        .await
+        .expect("session");
     assert!(
-        session.url.ends_with(&format!("/{}", session.token)),
+        session.url.starts_with("http://192.168.1.50:"),
         "{}",
         session.url
     );
+    assert!(session.url.ends_with(&session.token), "{}", session.url);
 
-    let poll = serde_json::json!({ "token": session.token }).to_string();
-    let before: Option<String> = serde_json::from_str(
-        &call("poll_phone_input".to_string(), poll.clone())
-            .await
-            .unwrap(),
-    )
-    .unwrap();
+    let before = api::poll_phone_input(session.token.clone())
+        .await
+        .expect("poll");
     assert!(before.is_none());
 
+    let (form_url, _) = loopback_url(&session.url);
     let client = reqwest::Client::new();
-    let form = client.get(&session.url).send().await.unwrap();
+    let form = client.get(&form_url).send().await.expect("form reachable");
     assert_eq!(200, form.status().as_u16());
     assert!(form.text().await.unwrap().contains("submit"));
 
     let submitted = client
-        .post(format!("{}/submit", session.url))
+        .post(format!("{form_url}/submit"))
         .header("content-type", "application/x-www-form-urlencoded")
         .body("query=dark+comedy")
         .send()
         .await
-        .unwrap();
+        .expect("submit reachable");
     assert_eq!(200, submitted.status().as_u16());
 
-    let after: Option<String> =
-        serde_json::from_str(&call("poll_phone_input".to_string(), poll).await.unwrap()).unwrap();
+    let after = api::poll_phone_input(session.token.clone())
+        .await
+        .expect("poll");
     assert_eq!(Some("dark comedy".to_string()), after);
 
-    call("stop_phone_input".to_string(), "{}".into())
-        .await
-        .unwrap();
+    api::stop_phone_input().await.expect("stop");
 }
 
 // ------------------------------------------------------------------ cloud sync
@@ -238,47 +250,33 @@ async fn cloud_favorites_profile_and_progress_carry_the_cookie() {
     std::env::set_var("REDFRUIT_API_BASE", server.uri());
     let credentials = serde_json::json!({ "cookie": "sid=abc" }).to_string();
 
-    let profile: redfruit_ffi::dto::AccountProfileDto = serde_json::from_str(
-        &call(
-            "account_profile".to_string(),
-            serde_json::json!({ "credentials_json": credentials }).to_string(),
-        )
+    let profile = api::account_profile(credentials.clone())
         .await
-        .unwrap(),
-    )
-    .expect("profile");
+        .expect("profile");
     assert_eq!("u7", profile.user_id);
     assert_eq!("Viewer", profile.name);
 
-    let favorites: Vec<redfruit_ffi::dto::SeriesCardDto> = serde_json::from_str(
-        &call(
-            "cloud_favorites".to_string(),
-            serde_json::json!({ "credentials_json": credentials }).to_string(),
-        )
+    let favorites = api::cloud_favorites(credentials.clone())
         .await
-        .unwrap(),
-    )
-    .unwrap();
+        .expect("favorites");
     assert_eq!(1, favorites.len());
     assert_eq!("Shelf Drama", favorites[0].title);
 
-    let progress = serde_json::json!({
-        "credentials_json": credentials,
-        "episode_count": 24,
-        "progress": {
-            "series_id": "s1",
-            "episode_id": "e2",
-            "vid_index": 0,
-            "current_play_ms": 1000,
-            "total_ms": 4000,
-            "progress_rate": 0.25,
-            "read_timestamp_ms": 99,
+    api::upload_cloud_progress(
+        credentials,
+        CloudProgressDto {
+            series_id: "s1".into(),
+            episode_id: "e2".into(),
+            vid_index: 0,
+            current_play_ms: 1000,
+            total_ms: 4000,
+            progress_rate: 0.25,
+            read_timestamp_ms: 99,
         },
-    })
-    .to_string();
-    call("upload_cloud_progress".to_string(), progress)
-        .await
-        .unwrap();
+        24,
+    )
+    .await
+    .expect("upload progress");
 
     std::env::remove_var("REDFRUIT_API_BASE");
 }
@@ -286,13 +284,10 @@ async fn cloud_favorites_profile_and_progress_carry_the_cookie() {
 #[tokio::test]
 async fn cloud_calls_without_a_cookie_fail_loudly() {
     let _guard = seam().await;
-    let error = call(
-        "cloud_favorites".to_string(),
-        serde_json::json!({ "credentials_json": "{}" }).to_string(),
-    )
-    .await
-    .expect_err("no cookie means no account call");
-    assert!(error.contains("no cookie"), "{error}");
+    let error = api::cloud_favorites("{}".to_string())
+        .await
+        .expect_err("no cookie means no account call");
+    assert!(error.to_string().contains("no cookie"), "{error}");
 }
 
 // ------------------------------------------------------------ device identity
@@ -303,11 +298,9 @@ async fn reset_device_identity_registers_and_returns_the_new_id() {
     let server = MockServer::start().await;
     Mock::given(method("POST"))
         .and(path("/service/2/device_register/"))
-        .respond_with(
-            ResponseTemplate::new(200).set_body_string(
-                r#"{"device_id":"d_new","install_id":"i_new","device_token":"t"}"#,
-            ),
-        )
+        .respond_with(ResponseTemplate::new(200).set_body_string(
+            r#"{"device_id":"1905892595378491","install_id":"1905892595382587","device_token":"t"}"#,
+        ))
         .mount(&server)
         .await;
     std::env::set_var(
@@ -315,20 +308,10 @@ async fn reset_device_identity_registers_and_returns_the_new_id() {
         format!("{}/service/2/device_register/", server.uri()),
     );
 
-    let device_id: String = serde_json::from_str(
-        &call("reset_device_identity".to_string(), "{}".into())
-            .await
-            .unwrap(),
-    )
-    .expect("device id");
-    assert_eq!("d_new", device_id);
+    let device_id = api::reset_device_identity().await.expect("device id");
+    assert_eq!("1905892595378491", device_id);
 
-    let diagnostics: redfruit_ffi::dto::DiagnosticsDto = serde_json::from_str(
-        &call("diagnostics_snapshot".to_string(), "{}".into())
-            .await
-            .unwrap(),
-    )
-    .expect("diagnostics");
-    assert_eq!("d_new", diagnostics.device_id);
+    let diagnostics: DiagnosticsDto = api::diagnostics_snapshot().await.expect("diagnostics");
+    assert_eq!("1905892595378491", diagnostics.device_id);
     std::env::remove_var("REDFRUIT_DEVICE_BASE");
 }

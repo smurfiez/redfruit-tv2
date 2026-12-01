@@ -3,17 +3,200 @@
 
 // ignore_for_file: invalid_use_of_internal_member, unused_import, unnecessary_import
 
+import 'dto.dart';
 import 'frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `b`, `encode`, `i32`, `opt`, `s`, `u32`, `u64`
-
 /// Liveness probe used by the Dart seam and by codegen smoke checks.
 Future<String> ping() => RustLib.instance.api.crateApiPing();
 
-/// FRB entry point: dispatch one engine call described by JSON.
-///
-/// `args` is a JSON object; the returned value is the JSON-encoded result.
-Future<String> call({required String method, required String args}) =>
-    RustLib.instance.api.crateApiCall(method: method, args: args);
+/// Register the cache dir and (optionally) re-hydrate the stored device blob.
+Future<EngineInitDto> init({
+  required String cacheDir,
+  String? storedDeviceJson,
+}) => RustLib.instance.api.crateApiInit(
+  cacheDir: cacheDir,
+  storedDeviceJson: storedDeviceJson,
+);
+
+Future<CatalogPageDto> homeFeed({required int page, String? cursor}) =>
+    RustLib.instance.api.crateApiHomeFeed(page: page, cursor: cursor);
+
+Future<List<CategoryTabDto>> discoverCategories() =>
+    RustLib.instance.api.crateApiDiscoverCategories();
+
+Future<CatalogPageDto> discoverFeed({
+  required String categoryId,
+  String? topicId,
+  required int page,
+  String? cursor,
+}) => RustLib.instance.api.crateApiDiscoverFeed(
+  categoryId: categoryId,
+  topicId: topicId,
+  page: page,
+  cursor: cursor,
+);
+
+Future<CatalogPageDto> search({required String query, required int page}) =>
+    RustLib.instance.api.crateApiSearch(query: query, page: page);
+
+Future<List<String>> suggest({required String query}) =>
+    RustLib.instance.api.crateApiSuggest(query: query);
+
+Future<CatalogPageDto> ranking({required String board, required int page}) =>
+    RustLib.instance.api.crateApiRanking(board: board, page: page);
+
+Future<SeriesDetailDto> seriesDetail({required String seriesId}) =>
+    RustLib.instance.api.crateApiSeriesDetail(seriesId: seriesId);
+
+Future<List<RelatedWorkDto>> relatedWorks({required String seriesId}) =>
+    RustLib.instance.api.crateApiRelatedWorks(seriesId: seriesId);
+
+Future<CatalogPageDto> producerWorks({
+  required String producerId,
+  required String producerName,
+  required int page,
+}) => RustLib.instance.api.crateApiProducerWorks(
+  producerId: producerId,
+  producerName: producerName,
+  page: page,
+);
+
+Future<StreamLadderDto> resolveStream({
+  required String videoId,
+  required bool supportsHevc,
+  required int maxHeight,
+  required bool speculative,
+}) => RustLib.instance.api.crateApiResolveStream(
+  videoId: videoId,
+  supportsHevc: supportsHevc,
+  maxHeight: maxHeight,
+  speculative: speculative,
+);
+
+Future<ActiveStreamDto> startStreamProxy({
+  required String videoId,
+  required int maxQuality,
+  required bool supportsHevc,
+  required int maxHeight,
+}) => RustLib.instance.api.crateApiStartStreamProxy(
+  videoId: videoId,
+  maxQuality: maxQuality,
+  supportsHevc: supportsHevc,
+  maxHeight: maxHeight,
+);
+
+Future<void> prewarmStreamProxy({
+  required String videoId,
+  required int maxQuality,
+  required bool supportsHevc,
+  required int maxHeight,
+}) => RustLib.instance.api.crateApiPrewarmStreamProxy(
+  videoId: videoId,
+  maxQuality: maxQuality,
+  supportsHevc: supportsHevc,
+  maxHeight: maxHeight,
+);
+
+Future<void> stopStreamProxy({required String token}) =>
+    RustLib.instance.api.crateApiStopStreamProxy(token: token);
+
+Future<String> imageProxyUrl({required String rawHttpsUrl}) =>
+    RustLib.instance.api.crateApiImageProxyUrl(rawHttpsUrl: rawHttpsUrl);
+
+Future<PhoneInputSessionDto> startPhoneInput({required String lanIpv4}) =>
+    RustLib.instance.api.crateApiStartPhoneInput(lanIpv4: lanIpv4);
+
+Future<String?> pollPhoneInput({required String token}) =>
+    RustLib.instance.api.crateApiPollPhoneInput(token: token);
+
+Future<void> stopPhoneInput() => RustLib.instance.api.crateApiStopPhoneInput();
+
+Future<CommentPageDto> comments({
+  required String seriesId,
+  required String episodeId,
+  String? cursor,
+}) => RustLib.instance.api.crateApiComments(
+  seriesId: seriesId,
+  episodeId: episodeId,
+  cursor: cursor,
+);
+
+Future<DanmakuWindowDto> timedDanmaku({
+  required String seriesId,
+  required String episodeId,
+  required int startMs,
+  required int durationMs,
+  String? cursor,
+}) => RustLib.instance.api.crateApiTimedDanmaku(
+  seriesId: seriesId,
+  episodeId: episodeId,
+  startMs: startMs,
+  durationMs: durationMs,
+  cursor: cursor,
+);
+
+Future<QrSessionDto> qrBegin() => RustLib.instance.api.crateApiQrBegin();
+
+Future<QrStatusDto> qrPoll({required String sessionToken}) =>
+    RustLib.instance.api.crateApiQrPoll(sessionToken: sessionToken);
+
+Future<AccountProfileDto> accountProfile({required String credentialsJson}) =>
+    RustLib.instance.api.crateApiAccountProfile(
+      credentialsJson: credentialsJson,
+    );
+
+Future<List<SeriesCardDto>> cloudFavorites({required String credentialsJson}) =>
+    RustLib.instance.api.crateApiCloudFavorites(
+      credentialsJson: credentialsJson,
+    );
+
+Future<List<CloudProgressDto>> cloudHistory({
+  required String credentialsJson,
+}) =>
+    RustLib.instance.api.crateApiCloudHistory(credentialsJson: credentialsJson);
+
+Future<List<SeriesCardDto>> cloudReservations({
+  required String credentialsJson,
+  required bool online,
+}) => RustLib.instance.api.crateApiCloudReservations(
+  credentialsJson: credentialsJson,
+  online: online,
+);
+
+Future<void> setCloudFavorite({
+  required String credentialsJson,
+  required String seriesId,
+  required bool add,
+}) => RustLib.instance.api.crateApiSetCloudFavorite(
+  credentialsJson: credentialsJson,
+  seriesId: seriesId,
+  add: add,
+);
+
+Future<void> reserveUpcoming({
+  required String credentialsJson,
+  required String seriesId,
+}) => RustLib.instance.api.crateApiReserveUpcoming(
+  credentialsJson: credentialsJson,
+  seriesId: seriesId,
+);
+
+Future<void> uploadCloudProgress({
+  required String credentialsJson,
+  required CloudProgressDto progress,
+  required int episodeCount,
+}) => RustLib.instance.api.crateApiUploadCloudProgress(
+  credentialsJson: credentialsJson,
+  progress: progress,
+  episodeCount: episodeCount,
+);
+
+Future<String> resetDeviceIdentity() =>
+    RustLib.instance.api.crateApiResetDeviceIdentity();
+
+Future<DiagnosticsDto> diagnosticsSnapshot() =>
+    RustLib.instance.api.crateApiDiagnosticsSnapshot();
+
+Future<int> clearImageCache() => RustLib.instance.api.crateApiClearImageCache();

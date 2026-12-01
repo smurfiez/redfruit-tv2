@@ -1,6 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! Flutter-facing entry points (the only module FRB generates bindings for).
+//! Flutter-facing entry points — the only module FRB generates bindings for.
+//!
+//! There is exactly one typed function per [`EngineApi`](crate::engine::EngineApi)
+//! method. FRB turns each of them into a typed Dart function and maps
+//! `anyhow::Result` to a Dart future that throws, so no JSON envelope — and no
+//! runtime-only method dispatch — crosses the boundary.
+//!
+//! Every function routes through the injectable seam ([`engine`]) so
+//! [`set_engine_for_testing`](crate::engine::set_engine_for_testing) keeps
+//! working: an offline test installs a fake engine and the typed surface
+//! dispatches into it exactly like it dispatches into the live engine.
 
+use crate::dto::*;
 use crate::engine::{engine, ensure_engine};
 
 /// Liveness probe used by the Dart seam and by codegen smoke checks.
@@ -8,195 +19,263 @@ pub fn ping() -> String {
     "pong".to_string()
 }
 
-/// FRB entry point: dispatch one engine call described by JSON.
-///
-/// `args` is a JSON object; the returned value is the JSON-encoded result.
-pub async fn call(method: String, args: String) -> Result<String, String> {
-    let args: serde_json::Value = if args.trim().is_empty() {
-        serde_json::Value::Object(Default::default())
-    } else {
-        serde_json::from_str(&args).map_err(|e| format!("invalid args JSON: {e}"))?
-    };
+// ---------------------------------------------------------------------------
+// Bootstrap
+// ---------------------------------------------------------------------------
 
+/// Register the cache dir and (optionally) re-hydrate the stored device blob.
+pub async fn init(
+    cache_dir: String,
+    stored_device_json: Option<String>,
+) -> anyhow::Result<EngineInitDto> {
     ensure_engine();
-    let engine = engine();
-    let encoded = match method.as_str() {
-        "init" => encode(
-            engine
-                .init(s(&args, "cache_dir"), opt(&args, "stored_device_json"))
-                .await,
-        )?,
-        "home_feed" => encode(
-            engine
-                .home_feed(i32(&args, "page", 1), opt(&args, "cursor"))
-                .await,
-        )?,
-        "discover_categories" => encode(engine.discover_categories().await)?,
-        "discover_feed" => encode(
-            engine
-                .discover_feed(
-                    s(&args, "category_id"),
-                    opt(&args, "topic_id"),
-                    i32(&args, "page", 1),
-                    opt(&args, "cursor"),
-                )
-                .await,
-        )?,
-        "search" => encode(
-            engine
-                .search(s(&args, "query"), i32(&args, "page", 1))
-                .await,
-        )?,
-        "suggest" => encode(engine.suggest(s(&args, "query")).await)?,
-        "ranking" => encode(
-            engine
-                .ranking(s(&args, "board"), i32(&args, "page", 1))
-                .await,
-        )?,
-        "series_detail" => encode(engine.series_detail(s(&args, "series_id")).await)?,
-        "related_works" => encode(engine.related_works(s(&args, "series_id")).await)?,
-        "producer_works" => encode(
-            engine
-                .producer_works(
-                    s(&args, "producer_id"),
-                    s(&args, "producer_name"),
-                    i32(&args, "page", 1),
-                )
-                .await,
-        )?,
-        "resolve_stream" => encode(
-            engine
-                .resolve_stream(
-                    s(&args, "video_id"),
-                    b(&args, "supports_hevc", true),
-                    u32(&args, "max_height", 1080),
-                    b(&args, "speculative", false),
-                )
-                .await,
-        )?,
-        "start_stream_proxy" => encode(
-            engine
-                .start_stream_proxy(
-                    s(&args, "video_id"),
-                    i32(&args, "max_quality", 1080),
-                    b(&args, "supports_hevc", true),
-                    u32(&args, "max_height", 1080),
-                )
-                .await,
-        )?,
-        "prewarm_stream_proxy" => encode(
-            engine
-                .prewarm_stream_proxy(
-                    s(&args, "video_id"),
-                    i32(&args, "max_quality", 1080),
-                    b(&args, "supports_hevc", true),
-                    u32(&args, "max_height", 1080),
-                )
-                .await,
-        )?,
-        "stop_stream_proxy" => encode(engine.stop_stream_proxy(s(&args, "token")).await)?,
-        "start_phone_input" => encode(engine.start_phone_input(s(&args, "lan_ipv4")).await)?,
-        "poll_phone_input" => encode(engine.poll_phone_input(s(&args, "token")).await)?,
-        "stop_phone_input" => encode(engine.stop_phone_input().await)?,
-        "upload_cloud_progress" => encode(
-            engine
-                .upload_cloud_progress(
-                    s(&args, "credentials_json"),
-                    serde_json::from_value(args.get("progress").cloned().unwrap_or_default())
-                        .map_err(|e| format!("invalid progress: {e}"))?,
-                    u32(&args, "episode_count", 0),
-                )
-                .await,
-        )?,
-        "image_proxy_url" => encode(engine.image_proxy_url(s(&args, "raw_https_url")).await)?,
-        "comments" => encode(
-            engine
-                .comments(
-                    s(&args, "series_id"),
-                    s(&args, "episode_id"),
-                    opt(&args, "cursor"),
-                )
-                .await,
-        )?,
-        "timed_danmaku" => encode(
-            engine
-                .timed_danmaku(
-                    s(&args, "series_id"),
-                    s(&args, "episode_id"),
-                    u64(&args, "start_ms", 0),
-                    u64(&args, "duration_ms", 0),
-                    opt(&args, "cursor"),
-                )
-                .await,
-        )?,
-        "qr_begin" => encode(engine.qr_begin().await)?,
-        "qr_poll" => encode(engine.qr_poll(s(&args, "session_token")).await)?,
-        "account_profile" => encode(engine.account_profile(s(&args, "credentials_json")).await)?,
-        "cloud_favorites" => encode(engine.cloud_favorites(s(&args, "credentials_json")).await)?,
-        "cloud_history" => encode(engine.cloud_history(s(&args, "credentials_json")).await)?,
-        "cloud_reservations" => encode(
-            engine
-                .cloud_reservations(s(&args, "credentials_json"), b(&args, "online", true))
-                .await,
-        )?,
-        "set_cloud_favorite" => encode(
-            engine
-                .set_cloud_favorite(
-                    s(&args, "credentials_json"),
-                    s(&args, "series_id"),
-                    b(&args, "add", true),
-                )
-                .await,
-        )?,
-        "reserve_upcoming" => encode(
-            engine
-                .reserve_upcoming(s(&args, "credentials_json"), s(&args, "series_id"))
-                .await,
-        )?,
-        "reset_device_identity" => encode(engine.reset_device_identity().await)?,
-        "diagnostics_snapshot" => encode(engine.diagnostics_snapshot().await)?,
-        "clear_image_cache" => encode(engine.clear_image_cache().await)?,
-        other => Err(format!("unsupported engine method: {other}"))?,
-    };
-    Ok(encoded)
+    engine().init(cache_dir, stored_device_json).await
 }
 
-fn encode<T: serde::Serialize>(result: anyhow::Result<T>) -> Result<String, String> {
-    let value = result.map_err(|e| e.to_string())?;
-    serde_json::to_string(&value).map_err(|e| e.to_string())
+// ---------------------------------------------------------------------------
+// Catalog
+// ---------------------------------------------------------------------------
+
+pub async fn home_feed(
+    page: i32,
+    cursor: Option<String>,
+) -> anyhow::Result<CatalogPageDto> {
+    ensure_engine();
+    engine().home_feed(page, cursor).await
 }
 
-fn s(args: &serde_json::Value, key: &str) -> String {
-    args.get(key)
-        .and_then(|v| v.as_str())
-        .unwrap_or_default()
-        .to_string()
+pub async fn discover_categories() -> anyhow::Result<Vec<CategoryTabDto>> {
+    ensure_engine();
+    engine().discover_categories().await
 }
 
-fn opt(args: &serde_json::Value, key: &str) -> Option<String> {
-    args.get(key)
-        .and_then(|v| v.as_str())
-        .map(|v| v.to_string())
+pub async fn discover_feed(
+    category_id: String,
+    topic_id: Option<String>,
+    page: i32,
+    cursor: Option<String>,
+) -> anyhow::Result<CatalogPageDto> {
+    ensure_engine();
+    engine()
+        .discover_feed(category_id, topic_id, page, cursor)
+        .await
 }
 
-fn i32(args: &serde_json::Value, key: &str, default: i32) -> i32 {
-    args.get(key)
-        .and_then(|v| v.as_i64())
-        .map(|v| v as i32)
-        .unwrap_or(default)
+pub async fn search(query: String, page: i32) -> anyhow::Result<CatalogPageDto> {
+    ensure_engine();
+    engine().search(query, page).await
 }
 
-fn u32(args: &serde_json::Value, key: &str, default: u32) -> u32 {
-    args.get(key)
-        .and_then(|v| v.as_u64())
-        .map(|v| v as u32)
-        .unwrap_or(default)
+pub async fn suggest(query: String) -> anyhow::Result<Vec<String>> {
+    ensure_engine();
+    engine().suggest(query).await
 }
 
-fn u64(args: &serde_json::Value, key: &str, default: u64) -> u64 {
-    args.get(key).and_then(|v| v.as_u64()).unwrap_or(default)
+pub async fn ranking(board: String, page: i32) -> anyhow::Result<CatalogPageDto> {
+    ensure_engine();
+    engine().ranking(board, page).await
 }
 
-fn b(args: &serde_json::Value, key: &str, default: bool) -> bool {
-    args.get(key).and_then(|v| v.as_bool()).unwrap_or(default)
+pub async fn series_detail(series_id: String) -> anyhow::Result<SeriesDetailDto> {
+    ensure_engine();
+    engine().series_detail(series_id).await
+}
+
+pub async fn related_works(series_id: String) -> anyhow::Result<Vec<RelatedWorkDto>> {
+    ensure_engine();
+    engine().related_works(series_id).await
+}
+
+pub async fn producer_works(
+    producer_id: String,
+    producer_name: String,
+    page: i32,
+) -> anyhow::Result<CatalogPageDto> {
+    ensure_engine();
+    engine()
+        .producer_works(producer_id, producer_name, page)
+        .await
+}
+
+// ---------------------------------------------------------------------------
+// Playback
+// ---------------------------------------------------------------------------
+
+pub async fn resolve_stream(
+    video_id: String,
+    supports_hevc: bool,
+    max_height: u32,
+    speculative: bool,
+) -> anyhow::Result<StreamLadderDto> {
+    ensure_engine();
+    engine()
+        .resolve_stream(video_id, supports_hevc, max_height, speculative)
+        .await
+}
+
+pub async fn start_stream_proxy(
+    video_id: String,
+    max_quality: i32,
+    supports_hevc: bool,
+    max_height: u32,
+) -> anyhow::Result<ActiveStreamDto> {
+    ensure_engine();
+    engine()
+        .start_stream_proxy(video_id, max_quality, supports_hevc, max_height)
+        .await
+}
+
+pub async fn prewarm_stream_proxy(
+    video_id: String,
+    max_quality: i32,
+    supports_hevc: bool,
+    max_height: u32,
+) -> anyhow::Result<()> {
+    ensure_engine();
+    engine()
+        .prewarm_stream_proxy(video_id, max_quality, supports_hevc, max_height)
+        .await
+}
+
+pub async fn stop_stream_proxy(token: String) -> anyhow::Result<()> {
+    ensure_engine();
+    engine().stop_stream_proxy(token).await
+}
+
+pub async fn image_proxy_url(raw_https_url: String) -> anyhow::Result<String> {
+    ensure_engine();
+    engine().image_proxy_url(raw_https_url).await
+}
+
+// ---------------------------------------------------------------------------
+// Phone input
+// ---------------------------------------------------------------------------
+
+pub async fn start_phone_input(lan_ipv4: String) -> anyhow::Result<PhoneInputSessionDto> {
+    ensure_engine();
+    engine().start_phone_input(lan_ipv4).await
+}
+
+pub async fn poll_phone_input(token: String) -> anyhow::Result<Option<String>> {
+    ensure_engine();
+    engine().poll_phone_input(token).await
+}
+
+pub async fn stop_phone_input() -> anyhow::Result<()> {
+    ensure_engine();
+    engine().stop_phone_input().await
+}
+
+// ---------------------------------------------------------------------------
+// Social
+// ---------------------------------------------------------------------------
+
+pub async fn comments(
+    series_id: String,
+    episode_id: String,
+    cursor: Option<String>,
+) -> anyhow::Result<CommentPageDto> {
+    ensure_engine();
+    engine().comments(series_id, episode_id, cursor).await
+}
+
+pub async fn timed_danmaku(
+    series_id: String,
+    episode_id: String,
+    start_ms: u64,
+    duration_ms: u64,
+    cursor: Option<String>,
+) -> anyhow::Result<DanmakuWindowDto> {
+    ensure_engine();
+    engine()
+        .timed_danmaku(series_id, episode_id, start_ms, duration_ms, cursor)
+        .await
+}
+
+// ---------------------------------------------------------------------------
+// Account
+// ---------------------------------------------------------------------------
+
+pub async fn qr_begin() -> anyhow::Result<QrSessionDto> {
+    ensure_engine();
+    engine().qr_begin().await
+}
+
+pub async fn qr_poll(session_token: String) -> anyhow::Result<QrStatusDto> {
+    ensure_engine();
+    engine().qr_poll(session_token).await
+}
+
+pub async fn account_profile(credentials_json: String) -> anyhow::Result<AccountProfileDto> {
+    ensure_engine();
+    engine().account_profile(credentials_json).await
+}
+
+pub async fn cloud_favorites(credentials_json: String) -> anyhow::Result<Vec<SeriesCardDto>> {
+    ensure_engine();
+    engine().cloud_favorites(credentials_json).await
+}
+
+pub async fn cloud_history(credentials_json: String) -> anyhow::Result<Vec<CloudProgressDto>> {
+    ensure_engine();
+    engine().cloud_history(credentials_json).await
+}
+
+pub async fn cloud_reservations(
+    credentials_json: String,
+    online: bool,
+) -> anyhow::Result<Vec<SeriesCardDto>> {
+    ensure_engine();
+    engine().cloud_reservations(credentials_json, online).await
+}
+
+pub async fn set_cloud_favorite(
+    credentials_json: String,
+    series_id: String,
+    add: bool,
+) -> anyhow::Result<()> {
+    ensure_engine();
+    engine()
+        .set_cloud_favorite(credentials_json, series_id, add)
+        .await
+}
+
+pub async fn reserve_upcoming(
+    credentials_json: String,
+    series_id: String,
+) -> anyhow::Result<()> {
+    ensure_engine();
+    engine()
+        .reserve_upcoming(credentials_json, series_id)
+        .await
+}
+
+pub async fn upload_cloud_progress(
+    credentials_json: String,
+    progress: CloudProgressDto,
+    episode_count: u32,
+) -> anyhow::Result<()> {
+    ensure_engine();
+    engine()
+        .upload_cloud_progress(credentials_json, progress, episode_count)
+        .await
+}
+
+pub async fn reset_device_identity() -> anyhow::Result<String> {
+    ensure_engine();
+    engine().reset_device_identity().await
+}
+
+// ---------------------------------------------------------------------------
+// Diagnostics
+// ---------------------------------------------------------------------------
+
+pub async fn diagnostics_snapshot() -> anyhow::Result<DiagnosticsDto> {
+    ensure_engine();
+    engine().diagnostics_snapshot().await
+}
+
+pub async fn clear_image_cache() -> anyhow::Result<u64> {
+    ensure_engine();
+    engine().clear_image_cache().await
 }

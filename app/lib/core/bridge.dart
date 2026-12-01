@@ -2,42 +2,379 @@
 // Dart seam over the Rust engine. Nothing here talks to the network directly:
 // every upstream call is delegated to Rust through the generated FRB bindings.
 
-import 'dart:convert';
-
 import '../bridge/api.dart' as ffi;
+import '../bridge/dto.dart';
 
-/// JSON-in / JSON-out client for the Rust engine.
+// Re-export the generated DTOs so UI code needs a single import.
+export '../bridge/dto.dart';
+
+/// Typed client for the Rust engine.
 ///
-/// Implementations must never call upstream hosts themselves; the engine owns
-/// all networking, signing and decryption.
+/// Every method maps 1:1 to a typed FFI function generated from
+/// `crates/ffi/src/api.rs`: arguments and return values are real Dart types, so
+/// a method rename or an argument change is a compile error instead of a
+/// runtime JSON mismatch. Implementations must never log `credentialsJson`
+/// values — credentials only ever travel from Rust to secure storage.
 abstract class Bridge {
-  /// Dispatch one engine method. [args] is JSON-encoded for Rust.
-  Future<Map<String, dynamic>> call(
-    String method, [
-    Map<String, dynamic> args = const <String, dynamic>{},
-  ]);
-
-  /// Liveness probe: returns `"pong"` when the Rust side is loaded.
+  /// Liveness probe: `"pong"` when the Rust side is loaded.
   Future<String> ping();
+
+  /// Registers the cache dir and re-hydrates the stored device blob.
+  Future<EngineInitDto> init({
+    required String cacheDir,
+    String? storedDeviceJson,
+  });
+
+  // -------------------------------------------------------------------------
+  // Catalog
+  // -------------------------------------------------------------------------
+
+  Future<CatalogPageDto> homeFeed({required int page, String? cursor});
+
+  Future<List<CategoryTabDto>> discoverCategories();
+
+  Future<CatalogPageDto> discoverFeed({
+    required String categoryId,
+    String? topicId,
+    required int page,
+    String? cursor,
+  });
+
+  Future<CatalogPageDto> search({required String query, required int page});
+
+  Future<List<String>> suggest({required String query});
+
+  Future<CatalogPageDto> ranking({required String board, required int page});
+
+  Future<SeriesDetailDto> seriesDetail({required String seriesId});
+
+  Future<List<RelatedWorkDto>> relatedWorks({required String seriesId});
+
+  Future<CatalogPageDto> producerWorks({
+    required String producerId,
+    required String producerName,
+    required int page,
+  });
+
+  // -------------------------------------------------------------------------
+  // Playback
+  // -------------------------------------------------------------------------
+
+  Future<StreamLadderDto> resolveStream({
+    required String videoId,
+    required bool supportsHevc,
+    required int maxHeight,
+    required bool speculative,
+  });
+
+  Future<ActiveStreamDto> startStreamProxy({
+    required String videoId,
+    required int maxQuality,
+    required bool supportsHevc,
+    required int maxHeight,
+  });
+
+  Future<void> prewarmStreamProxy({
+    required String videoId,
+    required int maxQuality,
+    required bool supportsHevc,
+    required int maxHeight,
+  });
+
+  Future<void> stopStreamProxy({required String token});
+
+  Future<String> imageProxyUrl({required String rawHttpsUrl});
+
+  // -------------------------------------------------------------------------
+  // Phone input
+  // -------------------------------------------------------------------------
+
+  Future<PhoneInputSessionDto> startPhoneInput({required String lanIpv4});
+
+  Future<String?> pollPhoneInput({required String token});
+
+  Future<void> stopPhoneInput();
+
+  // -------------------------------------------------------------------------
+  // Social
+  // -------------------------------------------------------------------------
+
+  Future<CommentPageDto> comments({
+    required String seriesId,
+    required String episodeId,
+    String? cursor,
+  });
+
+  Future<DanmakuWindowDto> timedDanmaku({
+    required String seriesId,
+    required String episodeId,
+    required int startMs,
+    required int durationMs,
+    String? cursor,
+  });
+
+  // -------------------------------------------------------------------------
+  // Account
+  // -------------------------------------------------------------------------
+
+  Future<QrSessionDto> qrBegin();
+
+  Future<QrStatusDto> qrPoll({required String sessionToken});
+
+  Future<AccountProfileDto> accountProfile({required String credentialsJson});
+
+  Future<List<SeriesCardDto>> cloudFavorites({required String credentialsJson});
+
+  Future<List<CloudProgressDto>> cloudHistory({required String credentialsJson});
+
+  Future<List<SeriesCardDto>> cloudReservations({
+    required String credentialsJson,
+    required bool online,
+  });
+
+  Future<void> setCloudFavorite({
+    required String credentialsJson,
+    required String seriesId,
+    required bool add,
+  });
+
+  Future<void> reserveUpcoming({
+    required String credentialsJson,
+    required String seriesId,
+  });
+
+  Future<void> uploadCloudProgress({
+    required String credentialsJson,
+    required CloudProgressDto progress,
+    required int episodeCount,
+  });
+
+  Future<String> resetDeviceIdentity();
+
+  // -------------------------------------------------------------------------
+  // Diagnostics
+  // -------------------------------------------------------------------------
+
+  Future<DiagnosticsDto> diagnosticsSnapshot();
+
+  Future<int> clearImageCache();
 }
 
-/// Production bridge backed by the generated FFI bindings.
+/// Production bridge: a thin 1:1 wrapper over the generated FFI functions.
 class FfiBridge implements Bridge {
   const FfiBridge();
 
   @override
-  Future<Map<String, dynamic>> call(
-    String method, [
-    Map<String, dynamic> args = const <String, dynamic>{},
-  ]) async {
-    final raw = await ffi.call(method: method, args: jsonEncode(args));
-    final decoded = jsonDecode(raw);
-    if (decoded is Map<String, dynamic>) {
-      return decoded;
-    }
-    return <String, dynamic>{'value': decoded};
-  }
+  Future<String> ping() => ffi.ping();
 
   @override
-  Future<String> ping() async => ffi.ping();
+  Future<EngineInitDto> init({
+    required String cacheDir,
+    String? storedDeviceJson,
+  }) => ffi.init(cacheDir: cacheDir, storedDeviceJson: storedDeviceJson);
+
+  @override
+  Future<CatalogPageDto> homeFeed({required int page, String? cursor}) =>
+      ffi.homeFeed(page: page, cursor: cursor);
+
+  @override
+  Future<List<CategoryTabDto>> discoverCategories() => ffi.discoverCategories();
+
+  @override
+  Future<CatalogPageDto> discoverFeed({
+    required String categoryId,
+    String? topicId,
+    required int page,
+    String? cursor,
+  }) => ffi.discoverFeed(
+    categoryId: categoryId,
+    topicId: topicId,
+    page: page,
+    cursor: cursor,
+  );
+
+  @override
+  Future<CatalogPageDto> search({required String query, required int page}) =>
+      ffi.search(query: query, page: page);
+
+  @override
+  Future<List<String>> suggest({required String query}) =>
+      ffi.suggest(query: query);
+
+  @override
+  Future<CatalogPageDto> ranking({required String board, required int page}) =>
+      ffi.ranking(board: board, page: page);
+
+  @override
+  Future<SeriesDetailDto> seriesDetail({required String seriesId}) =>
+      ffi.seriesDetail(seriesId: seriesId);
+
+  @override
+  Future<List<RelatedWorkDto>> relatedWorks({required String seriesId}) =>
+      ffi.relatedWorks(seriesId: seriesId);
+
+  @override
+  Future<CatalogPageDto> producerWorks({
+    required String producerId,
+    required String producerName,
+    required int page,
+  }) => ffi.producerWorks(
+    producerId: producerId,
+    producerName: producerName,
+    page: page,
+  );
+
+  @override
+  Future<StreamLadderDto> resolveStream({
+    required String videoId,
+    required bool supportsHevc,
+    required int maxHeight,
+    required bool speculative,
+  }) => ffi.resolveStream(
+    videoId: videoId,
+    supportsHevc: supportsHevc,
+    maxHeight: maxHeight,
+    speculative: speculative,
+  );
+
+  @override
+  Future<ActiveStreamDto> startStreamProxy({
+    required String videoId,
+    required int maxQuality,
+    required bool supportsHevc,
+    required int maxHeight,
+  }) => ffi.startStreamProxy(
+    videoId: videoId,
+    maxQuality: maxQuality,
+    supportsHevc: supportsHevc,
+    maxHeight: maxHeight,
+  );
+
+  @override
+  Future<void> prewarmStreamProxy({
+    required String videoId,
+    required int maxQuality,
+    required bool supportsHevc,
+    required int maxHeight,
+  }) => ffi.prewarmStreamProxy(
+    videoId: videoId,
+    maxQuality: maxQuality,
+    supportsHevc: supportsHevc,
+    maxHeight: maxHeight,
+  );
+
+  @override
+  Future<void> stopStreamProxy({required String token}) =>
+      ffi.stopStreamProxy(token: token);
+
+  @override
+  Future<String> imageProxyUrl({required String rawHttpsUrl}) =>
+      ffi.imageProxyUrl(rawHttpsUrl: rawHttpsUrl);
+
+  @override
+  Future<PhoneInputSessionDto> startPhoneInput({required String lanIpv4}) =>
+      ffi.startPhoneInput(lanIpv4: lanIpv4);
+
+  @override
+  Future<String?> pollPhoneInput({required String token}) =>
+      ffi.pollPhoneInput(token: token);
+
+  @override
+  Future<void> stopPhoneInput() => ffi.stopPhoneInput();
+
+  @override
+  Future<CommentPageDto> comments({
+    required String seriesId,
+    required String episodeId,
+    String? cursor,
+  }) => ffi.comments(
+    seriesId: seriesId,
+    episodeId: episodeId,
+    cursor: cursor,
+  );
+
+  @override
+  Future<DanmakuWindowDto> timedDanmaku({
+    required String seriesId,
+    required String episodeId,
+    required int startMs,
+    required int durationMs,
+    String? cursor,
+  }) => ffi.timedDanmaku(
+    seriesId: seriesId,
+    episodeId: episodeId,
+    startMs: startMs,
+    durationMs: durationMs,
+    cursor: cursor,
+  );
+
+  @override
+  Future<QrSessionDto> qrBegin() => ffi.qrBegin();
+
+  @override
+  Future<QrStatusDto> qrPoll({required String sessionToken}) =>
+      ffi.qrPoll(sessionToken: sessionToken);
+
+  @override
+  Future<AccountProfileDto> accountProfile({required String credentialsJson}) =>
+      ffi.accountProfile(credentialsJson: credentialsJson);
+
+  @override
+  Future<List<SeriesCardDto>> cloudFavorites({
+    required String credentialsJson,
+  }) => ffi.cloudFavorites(credentialsJson: credentialsJson);
+
+  @override
+  Future<List<CloudProgressDto>> cloudHistory({
+    required String credentialsJson,
+  }) => ffi.cloudHistory(credentialsJson: credentialsJson);
+
+  @override
+  Future<List<SeriesCardDto>> cloudReservations({
+    required String credentialsJson,
+    required bool online,
+  }) => ffi.cloudReservations(
+    credentialsJson: credentialsJson,
+    online: online,
+  );
+
+  @override
+  Future<void> setCloudFavorite({
+    required String credentialsJson,
+    required String seriesId,
+    required bool add,
+  }) => ffi.setCloudFavorite(
+    credentialsJson: credentialsJson,
+    seriesId: seriesId,
+    add: add,
+  );
+
+  @override
+  Future<void> reserveUpcoming({
+    required String credentialsJson,
+    required String seriesId,
+  }) => ffi.reserveUpcoming(
+    credentialsJson: credentialsJson,
+    seriesId: seriesId,
+  );
+
+  @override
+  Future<void> uploadCloudProgress({
+    required String credentialsJson,
+    required CloudProgressDto progress,
+    required int episodeCount,
+  }) => ffi.uploadCloudProgress(
+    credentialsJson: credentialsJson,
+    progress: progress,
+    episodeCount: episodeCount,
+  );
+
+  @override
+  Future<String> resetDeviceIdentity() => ffi.resetDeviceIdentity();
+
+  @override
+  Future<DiagnosticsDto> diagnosticsSnapshot() => ffi.diagnosticsSnapshot();
+
+  @override
+  Future<int> clearImageCache() => ffi.clearImageCache();
 }

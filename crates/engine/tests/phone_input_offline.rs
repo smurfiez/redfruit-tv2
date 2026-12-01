@@ -1,67 +1,183 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Task 6 verification: LAN phone-input server (offline, loopback).
+// Task 6 verification: LAN phone-input server (offline, loopback only).
 
-use redfruit_engine::local_srv::phone_input::{router, SSDP_DESCRIPTION};
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::Arc;
+use redfruit_engine::local_srv::phone_input::{
+    start_phone_input, validate_lan_ipv4, MAX_QUERY_CHARS, SSDP_DESCRIPTION, TOKEN_CHARS,
+};
 
-async fn spawn(token: &str) -> (String, Arc<AtomicUsize>, Arc<std::sync::Mutex<Option<String>>>) {
-    let hits = Arc::new(AtomicUsize::new(0));
-    let got = Arc::new(std::sync::Mutex::new(None));
-    let h2 = hits.clone();
-    let g2 = got.clone();
-    let (app, _state) = router(
-        token.to_string(),
-        Arc::new(move |q, _e| {
-            h2.fetch_add(1, Ordering::SeqCst);
-            *g2.lock().unwrap() = q;
-        }),
-    );
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let addr = listener.local_addr().unwrap();
-    tokio::spawn(async move {
-        axum::serve(listener, app).await.unwrap();
-    });
-    (format!("http://{addr}"), hits, got)
+#[test]
+fn phone_input_rejects_non_private_ip() {
+    for accepted in ["10.0.0.8", "10.255.255.254", "172.16.0.1", "172.31.255.254", "192.168.1.5"] {
+        assert!(validate_lan_ipv4(accepted).is_ok(), "{accepted} is RFC1918");
+    }
+    for rejected in [
+        "127.0.0.1",
+        "0.0.0.0",
+        "8.8.8.8",
+        "172.15.0.1",
+        "172.32.0.1",
+        "192.169.0.1",
+        "169.254.1.1",
+        "::1",
+        "not-an-ip",
+        "",
+    ] {
+        assert!(
+            validate_lan_ipv4(rejected).is_err(),
+            "{rejected} must be rejected"
+        );
+    }
 }
 
 #[tokio::test]
-async fn phone_input_form_and_submit() {
-    let (base, hits, got) = spawn("tok123").await;
+async fn phone_input_get_returns_html_and_post_delivers_query() {
+    let session = start_phone_input("192.168.1.20").await.unwrap();
+    assert_eq!(TOKEN_CHARS, session.token().chars().count());
+    assert!(session.url().ends_with(&format!("/{}", session.token())));
+    let port = session.port();
+    let mut queries = session.subscribe();
+
     let client = reqwest::Client::new();
+    let page = client
+        .get(format!("http://127.0.0.1:{port}/{}", session.token()))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(200, page.status().as_u16());
+    let html = page.text().await.unwrap();
+    assert!(html.contains("autofocus"), "input must be auto-focused");
+    assert!(html.contains("prefers-color-scheme"), "dark mode support");
+    assert!(html.contains("在电视上搜索"), "Chinese label");
+    assert!(html.contains("Search on TV"), "English label");
+    assert!(html.contains(&format!("/{}/submit", session.token())));
+    assert!(html.contains(&format!("maxlength=\"{MAX_QUERY_CHARS}\"")));
 
-    let form = client.get(format!("{base}/tok123")).send().await.unwrap();
-    assert_eq!(200, form.status().as_u16());
-    let body = form.text().await.unwrap();
-    assert!(body.contains("tok123/submit"));
-
-    let resp = client
-        .post(format!("{base}/tok123/submit"))
+    let accepted = client
+        .post(format!(
+            "http://127.0.0.1:{port}/{}/submit",
+            session.token()
+        ))
         .header("content-type", "application/x-www-form-urlencoded")
-        .body("query=%E4%B8%8D%E9%9C%B8%E8%AE%93")
+        .header("origin", session.origin())
+        .body("query=%E4%B8%8D%E9%9C%B8%E7%9A%84%E5%A5%B3%E5%AD%A9+%20")
         .send()
         .await
         .unwrap();
-    assert_eq!(200, resp.status().as_u16());
-    assert_eq!(1, hits.load(Ordering::SeqCst));
-    assert_eq!("不霸讓", got.lock().unwrap().clone().unwrap());
+    assert_eq!(200, accepted.status().as_u16());
+    let delivered = tokio::time::timeout(std::time::Duration::from_secs(2), queries.recv())
+        .await
+        .expect("query broadcast")
+        .expect("query value");
+    assert_eq!("不霸的女孩", delivered, "query is trimmed before broadcast");
 
-    // One-use: second submit is 410.
-    let again = client
-        .post(format!("{base}/tok123/submit"))
-        .body("query=x")
+    // Absent Origin is what a same-origin browser post from the form carries.
+    let without_origin = client
+        .post(format!(
+            "http://127.0.0.1:{port}/{}/submit",
+            session.token()
+        ))
+        .body("query=dark%20comedy")
         .send()
         .await
         .unwrap();
-    assert_eq!(410, again.status().as_u16());
+    assert_eq!(200, without_origin.status().as_u16());
+    let second = tokio::time::timeout(std::time::Duration::from_secs(2), queries.recv())
+        .await
+        .expect("query broadcast")
+        .expect("query value");
+    assert_eq!("dark comedy", second);
+
+    // Empty and over-long queries are refused.
+    for bad in ["query=", "query=%20%20"] {
+        let response = client
+            .post(format!(
+                "http://127.0.0.1:{port}/{}/submit",
+                session.token()
+            ))
+            .body(bad)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(400, response.status().as_u16(), "{bad}");
+    }
+    let too_long = format!("query={}", "a".repeat(MAX_QUERY_CHARS + 1));
+    let response = client
+        .post(format!(
+            "http://127.0.0.1:{port}/{}/submit",
+            session.token()
+        ))
+        .body(too_long)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(400, response.status().as_u16());
+
+    // Unknown tokens are not served at all.
+    let wrong = client
+        .get(format!("http://127.0.0.1:{port}/not-the-token"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(404, wrong.status().as_u16());
+
+    session.stop().await;
 }
 
 #[tokio::test]
-async fn phone_input_wrong_token_404() {
-    let (base, _h, _g) = spawn("tok999").await;
+async fn phone_input_rejects_mismatched_origin_header_with_403() {
+    let session = start_phone_input("192.168.1.21").await.unwrap();
+    let port = session.port();
     let client = reqwest::Client::new();
-    let r = client.get(format!("{base}/wrong")).send().await.unwrap();
-    assert_eq!(404, r.status().as_u16());
+    let submit = format!("http://127.0.0.1:{port}/{}/submit", session.token());
+
+    for origin in [
+        "http://evil.example".to_string(),
+        format!("https://192.168.1.21:{port}"),
+        format!("http://192.168.1.99:{port}"),
+    ] {
+        let response = client
+            .post(&submit)
+            .header("origin", origin.clone())
+            .body("query=hello")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(403, response.status().as_u16(), "origin {origin}");
+    }
+
+    let exact = client
+        .post(&submit)
+        .header("origin", session.origin().to_string())
+        .body("query=hello")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(200, exact.status().as_u16());
+
+    session.stop().await;
+}
+
+#[tokio::test]
+async fn phone_input_stop_closes_listener() {
+    let session = start_phone_input("10.1.2.3").await.unwrap();
+    let port = session.port();
+    let client = reqwest::Client::new();
+    let live = client
+        .get(format!("http://127.0.0.1:{port}/{}", session.token()))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(200, live.status().as_u16());
+
+    session.stop().await;
+
+    let refused = tokio::net::TcpStream::connect(("127.0.0.1", port)).await;
+    assert!(refused.is_err(), "listener must be closed after stop");
+    assert!(client
+        .get(format!("http://127.0.0.1:{port}/probe"))
+        .send()
+        .await
+        .is_err());
 }
 
 #[test]

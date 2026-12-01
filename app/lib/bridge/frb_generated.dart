@@ -8,6 +8,7 @@ import 'api.dart';
 import 'dart:async';
 import 'dart:convert';
 
+import 'dto.dart';
 import 'frb_generated.dart';
 import 'frb_generated.io.dart'
     if (dart.library.js_interop) 'frb_generated.web.dart';
@@ -67,7 +68,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => 790501679;
+  int get rustContentHash => 1368305267;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -79,9 +80,136 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
 }
 
 abstract class RustLibApi extends BaseApi {
-  Future<String> crateApiCall({required String method, required String args});
+  Future<AccountProfileDto> crateApiAccountProfile({
+    required String credentialsJson,
+  });
+
+  Future<int> crateApiClearImageCache();
+
+  Future<List<SeriesCardDto>> crateApiCloudFavorites({
+    required String credentialsJson,
+  });
+
+  Future<List<CloudProgressDto>> crateApiCloudHistory({
+    required String credentialsJson,
+  });
+
+  Future<List<SeriesCardDto>> crateApiCloudReservations({
+    required String credentialsJson,
+    required bool online,
+  });
+
+  Future<CommentPageDto> crateApiComments({
+    required String seriesId,
+    required String episodeId,
+    String? cursor,
+  });
+
+  Future<DiagnosticsDto> crateApiDiagnosticsSnapshot();
+
+  Future<List<CategoryTabDto>> crateApiDiscoverCategories();
+
+  Future<CatalogPageDto> crateApiDiscoverFeed({
+    required String categoryId,
+    String? topicId,
+    required int page,
+    String? cursor,
+  });
+
+  Future<CatalogPageDto> crateApiHomeFeed({required int page, String? cursor});
+
+  Future<String> crateApiImageProxyUrl({required String rawHttpsUrl});
+
+  Future<EngineInitDto> crateApiInit({
+    required String cacheDir,
+    String? storedDeviceJson,
+  });
 
   Future<String> crateApiPing();
+
+  Future<String?> crateApiPollPhoneInput({required String token});
+
+  Future<void> crateApiPrewarmStreamProxy({
+    required String videoId,
+    required int maxQuality,
+    required bool supportsHevc,
+    required int maxHeight,
+  });
+
+  Future<CatalogPageDto> crateApiProducerWorks({
+    required String producerId,
+    required String producerName,
+    required int page,
+  });
+
+  Future<QrSessionDto> crateApiQrBegin();
+
+  Future<QrStatusDto> crateApiQrPoll({required String sessionToken});
+
+  Future<CatalogPageDto> crateApiRanking({
+    required String board,
+    required int page,
+  });
+
+  Future<List<RelatedWorkDto>> crateApiRelatedWorks({required String seriesId});
+
+  Future<void> crateApiReserveUpcoming({
+    required String credentialsJson,
+    required String seriesId,
+  });
+
+  Future<String> crateApiResetDeviceIdentity();
+
+  Future<StreamLadderDto> crateApiResolveStream({
+    required String videoId,
+    required bool supportsHevc,
+    required int maxHeight,
+    required bool speculative,
+  });
+
+  Future<CatalogPageDto> crateApiSearch({
+    required String query,
+    required int page,
+  });
+
+  Future<SeriesDetailDto> crateApiSeriesDetail({required String seriesId});
+
+  Future<void> crateApiSetCloudFavorite({
+    required String credentialsJson,
+    required String seriesId,
+    required bool add,
+  });
+
+  Future<PhoneInputSessionDto> crateApiStartPhoneInput({
+    required String lanIpv4,
+  });
+
+  Future<ActiveStreamDto> crateApiStartStreamProxy({
+    required String videoId,
+    required int maxQuality,
+    required bool supportsHevc,
+    required int maxHeight,
+  });
+
+  Future<void> crateApiStopPhoneInput();
+
+  Future<void> crateApiStopStreamProxy({required String token});
+
+  Future<List<String>> crateApiSuggest({required String query});
+
+  Future<DanmakuWindowDto> crateApiTimedDanmaku({
+    required String seriesId,
+    required String episodeId,
+    required int startMs,
+    required int durationMs,
+    String? cursor,
+  });
+
+  Future<void> crateApiUploadCloudProgress({
+    required String credentialsJson,
+    required CloudProgressDto progress,
+    required int episodeCount,
+  });
 }
 
 class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
@@ -93,13 +221,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   });
 
   @override
-  Future<String> crateApiCall({required String method, required String args}) {
+  Future<AccountProfileDto> crateApiAccountProfile({
+    required String credentialsJson,
+  }) {
     return handler.executeNormal(
       NormalTask(
         callFfi: (port_) {
           final serializer = SseSerializer(generalizedFrbRustBinding);
-          sse_encode_String(method, serializer);
-          sse_encode_String(args, serializer);
+          sse_encode_String(credentialsJson, serializer);
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
@@ -108,18 +237,366 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           );
         },
         codec: SseCodec(
-          decodeSuccessData: sse_decode_String,
-          decodeErrorData: sse_decode_String,
+          decodeSuccessData: sse_decode_account_profile_dto,
+          decodeErrorData: sse_decode_AnyhowException,
         ),
-        constMeta: kCrateApiCallConstMeta,
-        argValues: [method, args],
+        constMeta: kCrateApiAccountProfileConstMeta,
+        argValues: [credentialsJson],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiCallConstMeta =>
-      const TaskConstMeta(debugName: "call", argNames: ["method", "args"]);
+  TaskConstMeta get kCrateApiAccountProfileConstMeta => const TaskConstMeta(
+    debugName: "account_profile",
+    argNames: ["credentialsJson"],
+  );
+
+  @override
+  Future<int> crateApiClearImageCache() {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 2,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_CastedPrimitive_u_64,
+          decodeErrorData: sse_decode_AnyhowException,
+        ),
+        constMeta: kCrateApiClearImageCacheConstMeta,
+        argValues: [],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiClearImageCacheConstMeta =>
+      const TaskConstMeta(debugName: "clear_image_cache", argNames: []);
+
+  @override
+  Future<List<SeriesCardDto>> crateApiCloudFavorites({
+    required String credentialsJson,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(credentialsJson, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 3,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_list_series_card_dto,
+          decodeErrorData: sse_decode_AnyhowException,
+        ),
+        constMeta: kCrateApiCloudFavoritesConstMeta,
+        argValues: [credentialsJson],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiCloudFavoritesConstMeta => const TaskConstMeta(
+    debugName: "cloud_favorites",
+    argNames: ["credentialsJson"],
+  );
+
+  @override
+  Future<List<CloudProgressDto>> crateApiCloudHistory({
+    required String credentialsJson,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(credentialsJson, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 4,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_list_cloud_progress_dto,
+          decodeErrorData: sse_decode_AnyhowException,
+        ),
+        constMeta: kCrateApiCloudHistoryConstMeta,
+        argValues: [credentialsJson],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiCloudHistoryConstMeta => const TaskConstMeta(
+    debugName: "cloud_history",
+    argNames: ["credentialsJson"],
+  );
+
+  @override
+  Future<List<SeriesCardDto>> crateApiCloudReservations({
+    required String credentialsJson,
+    required bool online,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(credentialsJson, serializer);
+          sse_encode_bool(online, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 5,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_list_series_card_dto,
+          decodeErrorData: sse_decode_AnyhowException,
+        ),
+        constMeta: kCrateApiCloudReservationsConstMeta,
+        argValues: [credentialsJson, online],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiCloudReservationsConstMeta => const TaskConstMeta(
+    debugName: "cloud_reservations",
+    argNames: ["credentialsJson", "online"],
+  );
+
+  @override
+  Future<CommentPageDto> crateApiComments({
+    required String seriesId,
+    required String episodeId,
+    String? cursor,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(seriesId, serializer);
+          sse_encode_String(episodeId, serializer);
+          sse_encode_opt_String(cursor, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 6,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_comment_page_dto,
+          decodeErrorData: sse_decode_AnyhowException,
+        ),
+        constMeta: kCrateApiCommentsConstMeta,
+        argValues: [seriesId, episodeId, cursor],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiCommentsConstMeta => const TaskConstMeta(
+    debugName: "comments",
+    argNames: ["seriesId", "episodeId", "cursor"],
+  );
+
+  @override
+  Future<DiagnosticsDto> crateApiDiagnosticsSnapshot() {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 7,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_diagnostics_dto,
+          decodeErrorData: sse_decode_AnyhowException,
+        ),
+        constMeta: kCrateApiDiagnosticsSnapshotConstMeta,
+        argValues: [],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiDiagnosticsSnapshotConstMeta =>
+      const TaskConstMeta(debugName: "diagnostics_snapshot", argNames: []);
+
+  @override
+  Future<List<CategoryTabDto>> crateApiDiscoverCategories() {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 8,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_list_category_tab_dto,
+          decodeErrorData: sse_decode_AnyhowException,
+        ),
+        constMeta: kCrateApiDiscoverCategoriesConstMeta,
+        argValues: [],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiDiscoverCategoriesConstMeta =>
+      const TaskConstMeta(debugName: "discover_categories", argNames: []);
+
+  @override
+  Future<CatalogPageDto> crateApiDiscoverFeed({
+    required String categoryId,
+    String? topicId,
+    required int page,
+    String? cursor,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(categoryId, serializer);
+          sse_encode_opt_String(topicId, serializer);
+          sse_encode_i_32(page, serializer);
+          sse_encode_opt_String(cursor, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 9,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_catalog_page_dto,
+          decodeErrorData: sse_decode_AnyhowException,
+        ),
+        constMeta: kCrateApiDiscoverFeedConstMeta,
+        argValues: [categoryId, topicId, page, cursor],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiDiscoverFeedConstMeta => const TaskConstMeta(
+    debugName: "discover_feed",
+    argNames: ["categoryId", "topicId", "page", "cursor"],
+  );
+
+  @override
+  Future<CatalogPageDto> crateApiHomeFeed({required int page, String? cursor}) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_i_32(page, serializer);
+          sse_encode_opt_String(cursor, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 10,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_catalog_page_dto,
+          decodeErrorData: sse_decode_AnyhowException,
+        ),
+        constMeta: kCrateApiHomeFeedConstMeta,
+        argValues: [page, cursor],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiHomeFeedConstMeta =>
+      const TaskConstMeta(debugName: "home_feed", argNames: ["page", "cursor"]);
+
+  @override
+  Future<String> crateApiImageProxyUrl({required String rawHttpsUrl}) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(rawHttpsUrl, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 11,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_String,
+          decodeErrorData: sse_decode_AnyhowException,
+        ),
+        constMeta: kCrateApiImageProxyUrlConstMeta,
+        argValues: [rawHttpsUrl],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiImageProxyUrlConstMeta => const TaskConstMeta(
+    debugName: "image_proxy_url",
+    argNames: ["rawHttpsUrl"],
+  );
+
+  @override
+  Future<EngineInitDto> crateApiInit({
+    required String cacheDir,
+    String? storedDeviceJson,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(cacheDir, serializer);
+          sse_encode_opt_String(storedDeviceJson, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 12,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_engine_init_dto,
+          decodeErrorData: sse_decode_AnyhowException,
+        ),
+        constMeta: kCrateApiInitConstMeta,
+        argValues: [cacheDir, storedDeviceJson],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiInitConstMeta => const TaskConstMeta(
+    debugName: "init",
+    argNames: ["cacheDir", "storedDeviceJson"],
+  );
 
   @override
   Future<String> crateApiPing() {
@@ -130,7 +607,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 2,
+            funcId: 13,
             port: port_,
           );
         },
@@ -148,6 +625,680 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   TaskConstMeta get kCrateApiPingConstMeta =>
       const TaskConstMeta(debugName: "ping", argNames: []);
 
+  @override
+  Future<String?> crateApiPollPhoneInput({required String token}) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(token, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 14,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_opt_String,
+          decodeErrorData: sse_decode_AnyhowException,
+        ),
+        constMeta: kCrateApiPollPhoneInputConstMeta,
+        argValues: [token],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiPollPhoneInputConstMeta =>
+      const TaskConstMeta(debugName: "poll_phone_input", argNames: ["token"]);
+
+  @override
+  Future<void> crateApiPrewarmStreamProxy({
+    required String videoId,
+    required int maxQuality,
+    required bool supportsHevc,
+    required int maxHeight,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(videoId, serializer);
+          sse_encode_i_32(maxQuality, serializer);
+          sse_encode_bool(supportsHevc, serializer);
+          sse_encode_u_32(maxHeight, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 15,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_AnyhowException,
+        ),
+        constMeta: kCrateApiPrewarmStreamProxyConstMeta,
+        argValues: [videoId, maxQuality, supportsHevc, maxHeight],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiPrewarmStreamProxyConstMeta => const TaskConstMeta(
+    debugName: "prewarm_stream_proxy",
+    argNames: ["videoId", "maxQuality", "supportsHevc", "maxHeight"],
+  );
+
+  @override
+  Future<CatalogPageDto> crateApiProducerWorks({
+    required String producerId,
+    required String producerName,
+    required int page,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(producerId, serializer);
+          sse_encode_String(producerName, serializer);
+          sse_encode_i_32(page, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 16,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_catalog_page_dto,
+          decodeErrorData: sse_decode_AnyhowException,
+        ),
+        constMeta: kCrateApiProducerWorksConstMeta,
+        argValues: [producerId, producerName, page],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiProducerWorksConstMeta => const TaskConstMeta(
+    debugName: "producer_works",
+    argNames: ["producerId", "producerName", "page"],
+  );
+
+  @override
+  Future<QrSessionDto> crateApiQrBegin() {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 17,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_qr_session_dto,
+          decodeErrorData: sse_decode_AnyhowException,
+        ),
+        constMeta: kCrateApiQrBeginConstMeta,
+        argValues: [],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiQrBeginConstMeta =>
+      const TaskConstMeta(debugName: "qr_begin", argNames: []);
+
+  @override
+  Future<QrStatusDto> crateApiQrPoll({required String sessionToken}) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(sessionToken, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 18,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_qr_status_dto,
+          decodeErrorData: sse_decode_AnyhowException,
+        ),
+        constMeta: kCrateApiQrPollConstMeta,
+        argValues: [sessionToken],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiQrPollConstMeta =>
+      const TaskConstMeta(debugName: "qr_poll", argNames: ["sessionToken"]);
+
+  @override
+  Future<CatalogPageDto> crateApiRanking({
+    required String board,
+    required int page,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(board, serializer);
+          sse_encode_i_32(page, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 19,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_catalog_page_dto,
+          decodeErrorData: sse_decode_AnyhowException,
+        ),
+        constMeta: kCrateApiRankingConstMeta,
+        argValues: [board, page],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiRankingConstMeta =>
+      const TaskConstMeta(debugName: "ranking", argNames: ["board", "page"]);
+
+  @override
+  Future<List<RelatedWorkDto>> crateApiRelatedWorks({
+    required String seriesId,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(seriesId, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 20,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_list_related_work_dto,
+          decodeErrorData: sse_decode_AnyhowException,
+        ),
+        constMeta: kCrateApiRelatedWorksConstMeta,
+        argValues: [seriesId],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiRelatedWorksConstMeta =>
+      const TaskConstMeta(debugName: "related_works", argNames: ["seriesId"]);
+
+  @override
+  Future<void> crateApiReserveUpcoming({
+    required String credentialsJson,
+    required String seriesId,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(credentialsJson, serializer);
+          sse_encode_String(seriesId, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 21,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_AnyhowException,
+        ),
+        constMeta: kCrateApiReserveUpcomingConstMeta,
+        argValues: [credentialsJson, seriesId],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiReserveUpcomingConstMeta => const TaskConstMeta(
+    debugName: "reserve_upcoming",
+    argNames: ["credentialsJson", "seriesId"],
+  );
+
+  @override
+  Future<String> crateApiResetDeviceIdentity() {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 22,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_String,
+          decodeErrorData: sse_decode_AnyhowException,
+        ),
+        constMeta: kCrateApiResetDeviceIdentityConstMeta,
+        argValues: [],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiResetDeviceIdentityConstMeta =>
+      const TaskConstMeta(debugName: "reset_device_identity", argNames: []);
+
+  @override
+  Future<StreamLadderDto> crateApiResolveStream({
+    required String videoId,
+    required bool supportsHevc,
+    required int maxHeight,
+    required bool speculative,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(videoId, serializer);
+          sse_encode_bool(supportsHevc, serializer);
+          sse_encode_u_32(maxHeight, serializer);
+          sse_encode_bool(speculative, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 23,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_stream_ladder_dto,
+          decodeErrorData: sse_decode_AnyhowException,
+        ),
+        constMeta: kCrateApiResolveStreamConstMeta,
+        argValues: [videoId, supportsHevc, maxHeight, speculative],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiResolveStreamConstMeta => const TaskConstMeta(
+    debugName: "resolve_stream",
+    argNames: ["videoId", "supportsHevc", "maxHeight", "speculative"],
+  );
+
+  @override
+  Future<CatalogPageDto> crateApiSearch({
+    required String query,
+    required int page,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(query, serializer);
+          sse_encode_i_32(page, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 24,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_catalog_page_dto,
+          decodeErrorData: sse_decode_AnyhowException,
+        ),
+        constMeta: kCrateApiSearchConstMeta,
+        argValues: [query, page],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiSearchConstMeta =>
+      const TaskConstMeta(debugName: "search", argNames: ["query", "page"]);
+
+  @override
+  Future<SeriesDetailDto> crateApiSeriesDetail({required String seriesId}) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(seriesId, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 25,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_series_detail_dto,
+          decodeErrorData: sse_decode_AnyhowException,
+        ),
+        constMeta: kCrateApiSeriesDetailConstMeta,
+        argValues: [seriesId],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiSeriesDetailConstMeta =>
+      const TaskConstMeta(debugName: "series_detail", argNames: ["seriesId"]);
+
+  @override
+  Future<void> crateApiSetCloudFavorite({
+    required String credentialsJson,
+    required String seriesId,
+    required bool add,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(credentialsJson, serializer);
+          sse_encode_String(seriesId, serializer);
+          sse_encode_bool(add, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 26,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_AnyhowException,
+        ),
+        constMeta: kCrateApiSetCloudFavoriteConstMeta,
+        argValues: [credentialsJson, seriesId, add],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiSetCloudFavoriteConstMeta => const TaskConstMeta(
+    debugName: "set_cloud_favorite",
+    argNames: ["credentialsJson", "seriesId", "add"],
+  );
+
+  @override
+  Future<PhoneInputSessionDto> crateApiStartPhoneInput({
+    required String lanIpv4,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(lanIpv4, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 27,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_phone_input_session_dto,
+          decodeErrorData: sse_decode_AnyhowException,
+        ),
+        constMeta: kCrateApiStartPhoneInputConstMeta,
+        argValues: [lanIpv4],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiStartPhoneInputConstMeta => const TaskConstMeta(
+    debugName: "start_phone_input",
+    argNames: ["lanIpv4"],
+  );
+
+  @override
+  Future<ActiveStreamDto> crateApiStartStreamProxy({
+    required String videoId,
+    required int maxQuality,
+    required bool supportsHevc,
+    required int maxHeight,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(videoId, serializer);
+          sse_encode_i_32(maxQuality, serializer);
+          sse_encode_bool(supportsHevc, serializer);
+          sse_encode_u_32(maxHeight, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 28,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_active_stream_dto,
+          decodeErrorData: sse_decode_AnyhowException,
+        ),
+        constMeta: kCrateApiStartStreamProxyConstMeta,
+        argValues: [videoId, maxQuality, supportsHevc, maxHeight],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiStartStreamProxyConstMeta => const TaskConstMeta(
+    debugName: "start_stream_proxy",
+    argNames: ["videoId", "maxQuality", "supportsHevc", "maxHeight"],
+  );
+
+  @override
+  Future<void> crateApiStopPhoneInput() {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 29,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_AnyhowException,
+        ),
+        constMeta: kCrateApiStopPhoneInputConstMeta,
+        argValues: [],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiStopPhoneInputConstMeta =>
+      const TaskConstMeta(debugName: "stop_phone_input", argNames: []);
+
+  @override
+  Future<void> crateApiStopStreamProxy({required String token}) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(token, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 30,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_AnyhowException,
+        ),
+        constMeta: kCrateApiStopStreamProxyConstMeta,
+        argValues: [token],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiStopStreamProxyConstMeta =>
+      const TaskConstMeta(debugName: "stop_stream_proxy", argNames: ["token"]);
+
+  @override
+  Future<List<String>> crateApiSuggest({required String query}) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(query, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 31,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_list_String,
+          decodeErrorData: sse_decode_AnyhowException,
+        ),
+        constMeta: kCrateApiSuggestConstMeta,
+        argValues: [query],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiSuggestConstMeta =>
+      const TaskConstMeta(debugName: "suggest", argNames: ["query"]);
+
+  @override
+  Future<DanmakuWindowDto> crateApiTimedDanmaku({
+    required String seriesId,
+    required String episodeId,
+    required int startMs,
+    required int durationMs,
+    String? cursor,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(seriesId, serializer);
+          sse_encode_String(episodeId, serializer);
+          sse_encode_CastedPrimitive_u_64(startMs, serializer);
+          sse_encode_CastedPrimitive_u_64(durationMs, serializer);
+          sse_encode_opt_String(cursor, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 32,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_danmaku_window_dto,
+          decodeErrorData: sse_decode_AnyhowException,
+        ),
+        constMeta: kCrateApiTimedDanmakuConstMeta,
+        argValues: [seriesId, episodeId, startMs, durationMs, cursor],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiTimedDanmakuConstMeta => const TaskConstMeta(
+    debugName: "timed_danmaku",
+    argNames: ["seriesId", "episodeId", "startMs", "durationMs", "cursor"],
+  );
+
+  @override
+  Future<void> crateApiUploadCloudProgress({
+    required String credentialsJson,
+    required CloudProgressDto progress,
+    required int episodeCount,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(credentialsJson, serializer);
+          sse_encode_box_autoadd_cloud_progress_dto(progress, serializer);
+          sse_encode_u_32(episodeCount, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 33,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_AnyhowException,
+        ),
+        constMeta: kCrateApiUploadCloudProgressConstMeta,
+        argValues: [credentialsJson, progress, episodeCount],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiUploadCloudProgressConstMeta =>
+      const TaskConstMeta(
+        debugName: "upload_cloud_progress",
+        argNames: ["credentialsJson", "progress", "episodeCount"],
+      );
+
+  @protected
+  AnyhowException dco_decode_AnyhowException(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return AnyhowException(raw as String);
+  }
+
+  @protected
+  int dco_decode_CastedPrimitive_i_64(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    throw UnimplementedError(
+      'Not implemented in this codec, please use the other one',
+    );
+  }
+
+  @protected
+  int dco_decode_CastedPrimitive_u_64(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    throw UnimplementedError(
+      'Not implemented in this codec, please use the other one',
+    );
+  }
+
+  @protected
+  int dco_decode_CastedPrimitive_usize(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    throw UnimplementedError(
+      'Not implemented in this codec, please use the other one',
+    );
+  }
+
   @protected
   String dco_decode_String(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
@@ -155,9 +1306,454 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  AccountProfileDto dco_decode_account_profile_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 3)
+      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
+    return AccountProfileDto(
+      userId: dco_decode_String(arr[0]),
+      name: dco_decode_String(arr[1]),
+      avatarUrl: dco_decode_String(arr[2]),
+    );
+  }
+
+  @protected
+  ActiveStreamDto dco_decode_active_stream_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 3)
+      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
+    return ActiveStreamDto(
+      token: dco_decode_String(arr[0]),
+      localUrl: dco_decode_String(arr[1]),
+      quality: dco_decode_String(arr[2]),
+    );
+  }
+
+  @protected
+  bool dco_decode_bool(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw as bool;
+  }
+
+  @protected
+  CloudProgressDto dco_decode_box_autoadd_cloud_progress_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_cloud_progress_dto(raw);
+  }
+
+  @protected
+  ProducerInfoDto dco_decode_box_autoadd_producer_info_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_producer_info_dto(raw);
+  }
+
+  @protected
+  int dco_decode_box_autoadd_u_32(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw as int;
+  }
+
+  @protected
+  CatalogPageDto dco_decode_catalog_page_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 4)
+      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
+    return CatalogPageDto(
+      items: dco_decode_list_series_card_dto(arr[0]),
+      page: dco_decode_i_32(arr[1]),
+      nextCursor: dco_decode_opt_String(arr[2]),
+      hasMore: dco_decode_bool(arr[3]),
+    );
+  }
+
+  @protected
+  CategoryTabDto dco_decode_category_tab_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 3)
+      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
+    return CategoryTabDto(
+      id: dco_decode_String(arr[0]),
+      label: dco_decode_String(arr[1]),
+      topics: dco_decode_list_topic_chip_dto(arr[2]),
+    );
+  }
+
+  @protected
+  CloudProgressDto dco_decode_cloud_progress_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 7)
+      throw Exception('unexpected arr length: expect 7 but see ${arr.length}');
+    return CloudProgressDto(
+      seriesId: dco_decode_String(arr[0]),
+      episodeId: dco_decode_String(arr[1]),
+      vidIndex: dco_decode_u_32(arr[2]),
+      currentPlayMs: dco_decode_CastedPrimitive_u_64(arr[3]),
+      totalMs: dco_decode_CastedPrimitive_u_64(arr[4]),
+      progressRate: dco_decode_f_64(arr[5]),
+      readTimestampMs: dco_decode_CastedPrimitive_i_64(arr[6]),
+    );
+  }
+
+  @protected
+  CommentDto dco_decode_comment_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 5)
+      throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
+    return CommentDto(
+      id: dco_decode_String(arr[0]),
+      userName: dco_decode_String(arr[1]),
+      text: dco_decode_String(arr[2]),
+      likes: dco_decode_CastedPrimitive_u_64(arr[3]),
+      createdAtMs: dco_decode_CastedPrimitive_i_64(arr[4]),
+    );
+  }
+
+  @protected
+  CommentPageDto dco_decode_comment_page_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 3)
+      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
+    return CommentPageDto(
+      comments: dco_decode_list_comment_dto(arr[0]),
+      nextCursor: dco_decode_opt_String(arr[1]),
+      atEnd: dco_decode_bool(arr[2]),
+    );
+  }
+
+  @protected
+  DanmakuDto dco_decode_danmaku_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 4)
+      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
+    return DanmakuDto(
+      id: dco_decode_String(arr[0]),
+      text: dco_decode_String(arr[1]),
+      atMs: dco_decode_CastedPrimitive_u_64(arr[2]),
+      color: dco_decode_opt_String(arr[3]),
+    );
+  }
+
+  @protected
+  DanmakuWindowDto dco_decode_danmaku_window_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 3)
+      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
+    return DanmakuWindowDto(
+      items: dco_decode_list_danmaku_dto(arr[0]),
+      nextCursor: dco_decode_opt_String(arr[1]),
+      atEnd: dco_decode_bool(arr[2]),
+    );
+  }
+
+  @protected
+  DiagnosticsDto dco_decode_diagnostics_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 4)
+      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
+    return DiagnosticsDto(
+      deviceId: dco_decode_String(arr[0]),
+      appVersion: dco_decode_String(arr[1]),
+      cacheBytes: dco_decode_CastedPrimitive_u_64(arr[2]),
+      activeStreams: dco_decode_u_32(arr[3]),
+    );
+  }
+
+  @protected
+  EngineInitDto dco_decode_engine_init_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 3)
+      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
+    return EngineInitDto(
+      deviceId: dco_decode_String(arr[0]),
+      installId: dco_decode_String(arr[1]),
+      cacheDir: dco_decode_String(arr[2]),
+    );
+  }
+
+  @protected
+  EpisodeRefDto dco_decode_episode_ref_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 4)
+      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
+    return EpisodeRefDto(
+      id: dco_decode_String(arr[0]),
+      number: dco_decode_u_32(arr[1]),
+      title: dco_decode_String(arr[2]),
+      durationMs: dco_decode_opt_CastedPrimitive_u_64(arr[3]),
+    );
+  }
+
+  @protected
+  double dco_decode_f_64(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw as double;
+  }
+
+  @protected
+  int dco_decode_i_32(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw as int;
+  }
+
+  @protected
+  PlatformInt64 dco_decode_i_64(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dcoDecodeI64(raw);
+  }
+
+  @protected
+  List<String> dco_decode_list_String(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_String).toList();
+  }
+
+  @protected
+  List<CategoryTabDto> dco_decode_list_category_tab_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_category_tab_dto).toList();
+  }
+
+  @protected
+  List<CloudProgressDto> dco_decode_list_cloud_progress_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_cloud_progress_dto).toList();
+  }
+
+  @protected
+  List<CommentDto> dco_decode_list_comment_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_comment_dto).toList();
+  }
+
+  @protected
+  List<DanmakuDto> dco_decode_list_danmaku_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_danmaku_dto).toList();
+  }
+
+  @protected
+  List<EpisodeRefDto> dco_decode_list_episode_ref_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_episode_ref_dto).toList();
+  }
+
+  @protected
   Uint8List dco_decode_list_prim_u_8_strict(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw as Uint8List;
+  }
+
+  @protected
+  List<RelatedWorkDto> dco_decode_list_related_work_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_related_work_dto).toList();
+  }
+
+  @protected
+  List<SeriesCardDto> dco_decode_list_series_card_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_series_card_dto).toList();
+  }
+
+  @protected
+  List<StreamRenditionDto> dco_decode_list_stream_rendition_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_stream_rendition_dto).toList();
+  }
+
+  @protected
+  List<TopicChipDto> dco_decode_list_topic_chip_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_topic_chip_dto).toList();
+  }
+
+  @protected
+  int? dco_decode_opt_CastedPrimitive_u_64(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null ? null : dco_decode_CastedPrimitive_u_64(raw);
+  }
+
+  @protected
+  String? dco_decode_opt_String(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null ? null : dco_decode_String(raw);
+  }
+
+  @protected
+  ProducerInfoDto? dco_decode_opt_box_autoadd_producer_info_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null ? null : dco_decode_box_autoadd_producer_info_dto(raw);
+  }
+
+  @protected
+  int? dco_decode_opt_box_autoadd_u_32(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null ? null : dco_decode_box_autoadd_u_32(raw);
+  }
+
+  @protected
+  PhoneInputSessionDto dco_decode_phone_input_session_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 2)
+      throw Exception('unexpected arr length: expect 2 but see ${arr.length}');
+    return PhoneInputSessionDto(
+      token: dco_decode_String(arr[0]),
+      url: dco_decode_String(arr[1]),
+    );
+  }
+
+  @protected
+  ProducerInfoDto dco_decode_producer_info_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 2)
+      throw Exception('unexpected arr length: expect 2 but see ${arr.length}');
+    return ProducerInfoDto(
+      id: dco_decode_String(arr[0]),
+      name: dco_decode_String(arr[1]),
+    );
+  }
+
+  @protected
+  QrSessionDto dco_decode_qr_session_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 4)
+      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
+    return QrSessionDto(
+      sessionToken: dco_decode_String(arr[0]),
+      qrUrl: dco_decode_String(arr[1]),
+      appAuthUrl: dco_decode_String(arr[2]),
+      expiresAtMs: dco_decode_CastedPrimitive_i_64(arr[3]),
+    );
+  }
+
+  @protected
+  QrStatusDto dco_decode_qr_status_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 2)
+      throw Exception('unexpected arr length: expect 2 but see ${arr.length}');
+    return QrStatusDto(
+      state: dco_decode_String(arr[0]),
+      credentialsJson: dco_decode_opt_String(arr[1]),
+    );
+  }
+
+  @protected
+  RelatedWorkDto dco_decode_related_work_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 3)
+      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
+    return RelatedWorkDto(
+      series: dco_decode_series_card_dto(arr[0]),
+      seasonNumber: dco_decode_opt_box_autoadd_u_32(arr[1]),
+      upcoming: dco_decode_bool(arr[2]),
+    );
+  }
+
+  @protected
+  SeriesCardDto dco_decode_series_card_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 10)
+      throw Exception('unexpected arr length: expect 10 but see ${arr.length}');
+    return SeriesCardDto(
+      id: dco_decode_String(arr[0]),
+      title: dco_decode_String(arr[1]),
+      coverUrl: dco_decode_String(arr[2]),
+      badge: dco_decode_String(arr[3]),
+      tags: dco_decode_list_String(arr[4]),
+      episodeCount: dco_decode_u_32(arr[5]),
+      score: dco_decode_opt_String(arr[6]),
+      firstEpisodeId: dco_decode_opt_String(arr[7]),
+      synopsis: dco_decode_opt_String(arr[8]),
+      upcoming: dco_decode_bool(arr[9]),
+    );
+  }
+
+  @protected
+  SeriesDetailDto dco_decode_series_detail_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 10)
+      throw Exception('unexpected arr length: expect 10 but see ${arr.length}');
+    return SeriesDetailDto(
+      id: dco_decode_String(arr[0]),
+      title: dco_decode_String(arr[1]),
+      coverUrl: dco_decode_String(arr[2]),
+      description: dco_decode_String(arr[3]),
+      tags: dco_decode_list_String(arr[4]),
+      statusLabel: dco_decode_String(arr[5]),
+      totalEpisodes: dco_decode_u_32(arr[6]),
+      producer: dco_decode_opt_box_autoadd_producer_info_dto(arr[7]),
+      upcoming: dco_decode_bool(arr[8]),
+      episodes: dco_decode_list_episode_ref_dto(arr[9]),
+    );
+  }
+
+  @protected
+  StreamLadderDto dco_decode_stream_ladder_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 2)
+      throw Exception('unexpected arr length: expect 2 but see ${arr.length}');
+    return StreamLadderDto(
+      renditions: dco_decode_list_stream_rendition_dto(arr[0]),
+      selectedIndex: dco_decode_CastedPrimitive_usize(arr[1]),
+    );
+  }
+
+  @protected
+  StreamRenditionDto dco_decode_stream_rendition_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 4)
+      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
+    return StreamRenditionDto(
+      url: dco_decode_String(arr[0]),
+      quality: dco_decode_String(arr[1]),
+      key: dco_decode_String(arr[2]),
+      backupUrl: dco_decode_opt_String(arr[3]),
+    );
+  }
+
+  @protected
+  TopicChipDto dco_decode_topic_chip_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 2)
+      throw Exception('unexpected arr length: expect 2 but see ${arr.length}');
+    return TopicChipDto(
+      id: dco_decode_String(arr[0]),
+      label: dco_decode_String(arr[1]),
+    );
+  }
+
+  @protected
+  int dco_decode_u_32(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw as int;
+  }
+
+  @protected
+  BigInt dco_decode_u_64(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dcoDecodeU64(raw);
   }
 
   @protected
@@ -173,6 +1769,40 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  BigInt dco_decode_usize(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dcoDecodeU64(raw);
+  }
+
+  @protected
+  AnyhowException sse_decode_AnyhowException(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var inner = sse_decode_String(deserializer);
+    return AnyhowException(inner);
+  }
+
+  @protected
+  int sse_decode_CastedPrimitive_i_64(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var inner = sse_decode_i_64(deserializer);
+    return inner.toInt();
+  }
+
+  @protected
+  int sse_decode_CastedPrimitive_u_64(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var inner = sse_decode_u_64(deserializer);
+    return inner.toInt();
+  }
+
+  @protected
+  int sse_decode_CastedPrimitive_usize(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var inner = sse_decode_usize(deserializer);
+    return inner.toInt();
+  }
+
+  @protected
   String sse_decode_String(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var inner = sse_decode_list_prim_u_8_strict(deserializer);
@@ -180,10 +1810,568 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  AccountProfileDto sse_decode_account_profile_dto(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_userId = sse_decode_String(deserializer);
+    var var_name = sse_decode_String(deserializer);
+    var var_avatarUrl = sse_decode_String(deserializer);
+    return AccountProfileDto(
+      userId: var_userId,
+      name: var_name,
+      avatarUrl: var_avatarUrl,
+    );
+  }
+
+  @protected
+  ActiveStreamDto sse_decode_active_stream_dto(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_token = sse_decode_String(deserializer);
+    var var_localUrl = sse_decode_String(deserializer);
+    var var_quality = sse_decode_String(deserializer);
+    return ActiveStreamDto(
+      token: var_token,
+      localUrl: var_localUrl,
+      quality: var_quality,
+    );
+  }
+
+  @protected
+  bool sse_decode_bool(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return deserializer.buffer.getUint8() != 0;
+  }
+
+  @protected
+  CloudProgressDto sse_decode_box_autoadd_cloud_progress_dto(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_cloud_progress_dto(deserializer));
+  }
+
+  @protected
+  ProducerInfoDto sse_decode_box_autoadd_producer_info_dto(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_producer_info_dto(deserializer));
+  }
+
+  @protected
+  int sse_decode_box_autoadd_u_32(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_u_32(deserializer));
+  }
+
+  @protected
+  CatalogPageDto sse_decode_catalog_page_dto(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_items = sse_decode_list_series_card_dto(deserializer);
+    var var_page = sse_decode_i_32(deserializer);
+    var var_nextCursor = sse_decode_opt_String(deserializer);
+    var var_hasMore = sse_decode_bool(deserializer);
+    return CatalogPageDto(
+      items: var_items,
+      page: var_page,
+      nextCursor: var_nextCursor,
+      hasMore: var_hasMore,
+    );
+  }
+
+  @protected
+  CategoryTabDto sse_decode_category_tab_dto(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_id = sse_decode_String(deserializer);
+    var var_label = sse_decode_String(deserializer);
+    var var_topics = sse_decode_list_topic_chip_dto(deserializer);
+    return CategoryTabDto(id: var_id, label: var_label, topics: var_topics);
+  }
+
+  @protected
+  CloudProgressDto sse_decode_cloud_progress_dto(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_seriesId = sse_decode_String(deserializer);
+    var var_episodeId = sse_decode_String(deserializer);
+    var var_vidIndex = sse_decode_u_32(deserializer);
+    var var_currentPlayMs = sse_decode_CastedPrimitive_u_64(deserializer);
+    var var_totalMs = sse_decode_CastedPrimitive_u_64(deserializer);
+    var var_progressRate = sse_decode_f_64(deserializer);
+    var var_readTimestampMs = sse_decode_CastedPrimitive_i_64(deserializer);
+    return CloudProgressDto(
+      seriesId: var_seriesId,
+      episodeId: var_episodeId,
+      vidIndex: var_vidIndex,
+      currentPlayMs: var_currentPlayMs,
+      totalMs: var_totalMs,
+      progressRate: var_progressRate,
+      readTimestampMs: var_readTimestampMs,
+    );
+  }
+
+  @protected
+  CommentDto sse_decode_comment_dto(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_id = sse_decode_String(deserializer);
+    var var_userName = sse_decode_String(deserializer);
+    var var_text = sse_decode_String(deserializer);
+    var var_likes = sse_decode_CastedPrimitive_u_64(deserializer);
+    var var_createdAtMs = sse_decode_CastedPrimitive_i_64(deserializer);
+    return CommentDto(
+      id: var_id,
+      userName: var_userName,
+      text: var_text,
+      likes: var_likes,
+      createdAtMs: var_createdAtMs,
+    );
+  }
+
+  @protected
+  CommentPageDto sse_decode_comment_page_dto(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_comments = sse_decode_list_comment_dto(deserializer);
+    var var_nextCursor = sse_decode_opt_String(deserializer);
+    var var_atEnd = sse_decode_bool(deserializer);
+    return CommentPageDto(
+      comments: var_comments,
+      nextCursor: var_nextCursor,
+      atEnd: var_atEnd,
+    );
+  }
+
+  @protected
+  DanmakuDto sse_decode_danmaku_dto(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_id = sse_decode_String(deserializer);
+    var var_text = sse_decode_String(deserializer);
+    var var_atMs = sse_decode_CastedPrimitive_u_64(deserializer);
+    var var_color = sse_decode_opt_String(deserializer);
+    return DanmakuDto(
+      id: var_id,
+      text: var_text,
+      atMs: var_atMs,
+      color: var_color,
+    );
+  }
+
+  @protected
+  DanmakuWindowDto sse_decode_danmaku_window_dto(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_items = sse_decode_list_danmaku_dto(deserializer);
+    var var_nextCursor = sse_decode_opt_String(deserializer);
+    var var_atEnd = sse_decode_bool(deserializer);
+    return DanmakuWindowDto(
+      items: var_items,
+      nextCursor: var_nextCursor,
+      atEnd: var_atEnd,
+    );
+  }
+
+  @protected
+  DiagnosticsDto sse_decode_diagnostics_dto(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_deviceId = sse_decode_String(deserializer);
+    var var_appVersion = sse_decode_String(deserializer);
+    var var_cacheBytes = sse_decode_CastedPrimitive_u_64(deserializer);
+    var var_activeStreams = sse_decode_u_32(deserializer);
+    return DiagnosticsDto(
+      deviceId: var_deviceId,
+      appVersion: var_appVersion,
+      cacheBytes: var_cacheBytes,
+      activeStreams: var_activeStreams,
+    );
+  }
+
+  @protected
+  EngineInitDto sse_decode_engine_init_dto(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_deviceId = sse_decode_String(deserializer);
+    var var_installId = sse_decode_String(deserializer);
+    var var_cacheDir = sse_decode_String(deserializer);
+    return EngineInitDto(
+      deviceId: var_deviceId,
+      installId: var_installId,
+      cacheDir: var_cacheDir,
+    );
+  }
+
+  @protected
+  EpisodeRefDto sse_decode_episode_ref_dto(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_id = sse_decode_String(deserializer);
+    var var_number = sse_decode_u_32(deserializer);
+    var var_title = sse_decode_String(deserializer);
+    var var_durationMs = sse_decode_opt_CastedPrimitive_u_64(deserializer);
+    return EpisodeRefDto(
+      id: var_id,
+      number: var_number,
+      title: var_title,
+      durationMs: var_durationMs,
+    );
+  }
+
+  @protected
+  double sse_decode_f_64(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return deserializer.buffer.getFloat64();
+  }
+
+  @protected
+  int sse_decode_i_32(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return deserializer.buffer.getInt32();
+  }
+
+  @protected
+  PlatformInt64 sse_decode_i_64(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return deserializer.buffer.getPlatformInt64();
+  }
+
+  @protected
+  List<String> sse_decode_list_String(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <String>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_String(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  List<CategoryTabDto> sse_decode_list_category_tab_dto(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <CategoryTabDto>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_category_tab_dto(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  List<CloudProgressDto> sse_decode_list_cloud_progress_dto(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <CloudProgressDto>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_cloud_progress_dto(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  List<CommentDto> sse_decode_list_comment_dto(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <CommentDto>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_comment_dto(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  List<DanmakuDto> sse_decode_list_danmaku_dto(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <DanmakuDto>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_danmaku_dto(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  List<EpisodeRefDto> sse_decode_list_episode_ref_dto(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <EpisodeRefDto>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_episode_ref_dto(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
   Uint8List sse_decode_list_prim_u_8_strict(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var len_ = sse_decode_i_32(deserializer);
     return deserializer.buffer.getUint8List(len_);
+  }
+
+  @protected
+  List<RelatedWorkDto> sse_decode_list_related_work_dto(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <RelatedWorkDto>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_related_work_dto(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  List<SeriesCardDto> sse_decode_list_series_card_dto(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <SeriesCardDto>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_series_card_dto(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  List<StreamRenditionDto> sse_decode_list_stream_rendition_dto(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <StreamRenditionDto>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_stream_rendition_dto(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  List<TopicChipDto> sse_decode_list_topic_chip_dto(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <TopicChipDto>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_topic_chip_dto(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  int? sse_decode_opt_CastedPrimitive_u_64(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_CastedPrimitive_u_64(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
+  String? sse_decode_opt_String(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_String(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
+  ProducerInfoDto? sse_decode_opt_box_autoadd_producer_info_dto(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_producer_info_dto(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
+  int? sse_decode_opt_box_autoadd_u_32(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_u_32(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
+  PhoneInputSessionDto sse_decode_phone_input_session_dto(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_token = sse_decode_String(deserializer);
+    var var_url = sse_decode_String(deserializer);
+    return PhoneInputSessionDto(token: var_token, url: var_url);
+  }
+
+  @protected
+  ProducerInfoDto sse_decode_producer_info_dto(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_id = sse_decode_String(deserializer);
+    var var_name = sse_decode_String(deserializer);
+    return ProducerInfoDto(id: var_id, name: var_name);
+  }
+
+  @protected
+  QrSessionDto sse_decode_qr_session_dto(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_sessionToken = sse_decode_String(deserializer);
+    var var_qrUrl = sse_decode_String(deserializer);
+    var var_appAuthUrl = sse_decode_String(deserializer);
+    var var_expiresAtMs = sse_decode_CastedPrimitive_i_64(deserializer);
+    return QrSessionDto(
+      sessionToken: var_sessionToken,
+      qrUrl: var_qrUrl,
+      appAuthUrl: var_appAuthUrl,
+      expiresAtMs: var_expiresAtMs,
+    );
+  }
+
+  @protected
+  QrStatusDto sse_decode_qr_status_dto(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_state = sse_decode_String(deserializer);
+    var var_credentialsJson = sse_decode_opt_String(deserializer);
+    return QrStatusDto(state: var_state, credentialsJson: var_credentialsJson);
+  }
+
+  @protected
+  RelatedWorkDto sse_decode_related_work_dto(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_series = sse_decode_series_card_dto(deserializer);
+    var var_seasonNumber = sse_decode_opt_box_autoadd_u_32(deserializer);
+    var var_upcoming = sse_decode_bool(deserializer);
+    return RelatedWorkDto(
+      series: var_series,
+      seasonNumber: var_seasonNumber,
+      upcoming: var_upcoming,
+    );
+  }
+
+  @protected
+  SeriesCardDto sse_decode_series_card_dto(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_id = sse_decode_String(deserializer);
+    var var_title = sse_decode_String(deserializer);
+    var var_coverUrl = sse_decode_String(deserializer);
+    var var_badge = sse_decode_String(deserializer);
+    var var_tags = sse_decode_list_String(deserializer);
+    var var_episodeCount = sse_decode_u_32(deserializer);
+    var var_score = sse_decode_opt_String(deserializer);
+    var var_firstEpisodeId = sse_decode_opt_String(deserializer);
+    var var_synopsis = sse_decode_opt_String(deserializer);
+    var var_upcoming = sse_decode_bool(deserializer);
+    return SeriesCardDto(
+      id: var_id,
+      title: var_title,
+      coverUrl: var_coverUrl,
+      badge: var_badge,
+      tags: var_tags,
+      episodeCount: var_episodeCount,
+      score: var_score,
+      firstEpisodeId: var_firstEpisodeId,
+      synopsis: var_synopsis,
+      upcoming: var_upcoming,
+    );
+  }
+
+  @protected
+  SeriesDetailDto sse_decode_series_detail_dto(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_id = sse_decode_String(deserializer);
+    var var_title = sse_decode_String(deserializer);
+    var var_coverUrl = sse_decode_String(deserializer);
+    var var_description = sse_decode_String(deserializer);
+    var var_tags = sse_decode_list_String(deserializer);
+    var var_statusLabel = sse_decode_String(deserializer);
+    var var_totalEpisodes = sse_decode_u_32(deserializer);
+    var var_producer = sse_decode_opt_box_autoadd_producer_info_dto(
+      deserializer,
+    );
+    var var_upcoming = sse_decode_bool(deserializer);
+    var var_episodes = sse_decode_list_episode_ref_dto(deserializer);
+    return SeriesDetailDto(
+      id: var_id,
+      title: var_title,
+      coverUrl: var_coverUrl,
+      description: var_description,
+      tags: var_tags,
+      statusLabel: var_statusLabel,
+      totalEpisodes: var_totalEpisodes,
+      producer: var_producer,
+      upcoming: var_upcoming,
+      episodes: var_episodes,
+    );
+  }
+
+  @protected
+  StreamLadderDto sse_decode_stream_ladder_dto(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_renditions = sse_decode_list_stream_rendition_dto(deserializer);
+    var var_selectedIndex = sse_decode_CastedPrimitive_usize(deserializer);
+    return StreamLadderDto(
+      renditions: var_renditions,
+      selectedIndex: var_selectedIndex,
+    );
+  }
+
+  @protected
+  StreamRenditionDto sse_decode_stream_rendition_dto(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_url = sse_decode_String(deserializer);
+    var var_quality = sse_decode_String(deserializer);
+    var var_key = sse_decode_String(deserializer);
+    var var_backupUrl = sse_decode_opt_String(deserializer);
+    return StreamRenditionDto(
+      url: var_url,
+      quality: var_quality,
+      key: var_key,
+      backupUrl: var_backupUrl,
+    );
+  }
+
+  @protected
+  TopicChipDto sse_decode_topic_chip_dto(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_id = sse_decode_String(deserializer);
+    var var_label = sse_decode_String(deserializer);
+    return TopicChipDto(id: var_id, label: var_label);
+  }
+
+  @protected
+  int sse_decode_u_32(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return deserializer.buffer.getUint32();
+  }
+
+  @protected
+  BigInt sse_decode_u_64(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return deserializer.buffer.getBigUint64();
   }
 
   @protected
@@ -198,21 +2386,295 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
-  int sse_decode_i_32(SseDeserializer deserializer) {
+  BigInt sse_decode_usize(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
-    return deserializer.buffer.getInt32();
+    return deserializer.buffer.getBigUint64();
   }
 
   @protected
-  bool sse_decode_bool(SseDeserializer deserializer) {
+  void sse_encode_AnyhowException(
+    AnyhowException self,
+    SseSerializer serializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
-    return deserializer.buffer.getUint8() != 0;
+    sse_encode_String(self.message, serializer);
+  }
+
+  @protected
+  void sse_encode_CastedPrimitive_i_64(int self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_64(sseEncodeCastedPrimitiveI64(self), serializer);
+  }
+
+  @protected
+  void sse_encode_CastedPrimitive_u_64(int self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_u_64(sseEncodeCastedPrimitiveU64(self), serializer);
+  }
+
+  @protected
+  void sse_encode_CastedPrimitive_usize(int self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_usize(sseEncodeCastedPrimitiveU64(self), serializer);
   }
 
   @protected
   void sse_encode_String(String self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_list_prim_u_8_strict(utf8.encoder.convert(self), serializer);
+  }
+
+  @protected
+  void sse_encode_account_profile_dto(
+    AccountProfileDto self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.userId, serializer);
+    sse_encode_String(self.name, serializer);
+    sse_encode_String(self.avatarUrl, serializer);
+  }
+
+  @protected
+  void sse_encode_active_stream_dto(
+    ActiveStreamDto self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.token, serializer);
+    sse_encode_String(self.localUrl, serializer);
+    sse_encode_String(self.quality, serializer);
+  }
+
+  @protected
+  void sse_encode_bool(bool self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    serializer.buffer.putUint8(self ? 1 : 0);
+  }
+
+  @protected
+  void sse_encode_box_autoadd_cloud_progress_dto(
+    CloudProgressDto self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_cloud_progress_dto(self, serializer);
+  }
+
+  @protected
+  void sse_encode_box_autoadd_producer_info_dto(
+    ProducerInfoDto self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_producer_info_dto(self, serializer);
+  }
+
+  @protected
+  void sse_encode_box_autoadd_u_32(int self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_u_32(self, serializer);
+  }
+
+  @protected
+  void sse_encode_catalog_page_dto(
+    CatalogPageDto self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_list_series_card_dto(self.items, serializer);
+    sse_encode_i_32(self.page, serializer);
+    sse_encode_opt_String(self.nextCursor, serializer);
+    sse_encode_bool(self.hasMore, serializer);
+  }
+
+  @protected
+  void sse_encode_category_tab_dto(
+    CategoryTabDto self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.id, serializer);
+    sse_encode_String(self.label, serializer);
+    sse_encode_list_topic_chip_dto(self.topics, serializer);
+  }
+
+  @protected
+  void sse_encode_cloud_progress_dto(
+    CloudProgressDto self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.seriesId, serializer);
+    sse_encode_String(self.episodeId, serializer);
+    sse_encode_u_32(self.vidIndex, serializer);
+    sse_encode_CastedPrimitive_u_64(self.currentPlayMs, serializer);
+    sse_encode_CastedPrimitive_u_64(self.totalMs, serializer);
+    sse_encode_f_64(self.progressRate, serializer);
+    sse_encode_CastedPrimitive_i_64(self.readTimestampMs, serializer);
+  }
+
+  @protected
+  void sse_encode_comment_dto(CommentDto self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.id, serializer);
+    sse_encode_String(self.userName, serializer);
+    sse_encode_String(self.text, serializer);
+    sse_encode_CastedPrimitive_u_64(self.likes, serializer);
+    sse_encode_CastedPrimitive_i_64(self.createdAtMs, serializer);
+  }
+
+  @protected
+  void sse_encode_comment_page_dto(
+    CommentPageDto self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_list_comment_dto(self.comments, serializer);
+    sse_encode_opt_String(self.nextCursor, serializer);
+    sse_encode_bool(self.atEnd, serializer);
+  }
+
+  @protected
+  void sse_encode_danmaku_dto(DanmakuDto self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.id, serializer);
+    sse_encode_String(self.text, serializer);
+    sse_encode_CastedPrimitive_u_64(self.atMs, serializer);
+    sse_encode_opt_String(self.color, serializer);
+  }
+
+  @protected
+  void sse_encode_danmaku_window_dto(
+    DanmakuWindowDto self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_list_danmaku_dto(self.items, serializer);
+    sse_encode_opt_String(self.nextCursor, serializer);
+    sse_encode_bool(self.atEnd, serializer);
+  }
+
+  @protected
+  void sse_encode_diagnostics_dto(
+    DiagnosticsDto self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.deviceId, serializer);
+    sse_encode_String(self.appVersion, serializer);
+    sse_encode_CastedPrimitive_u_64(self.cacheBytes, serializer);
+    sse_encode_u_32(self.activeStreams, serializer);
+  }
+
+  @protected
+  void sse_encode_engine_init_dto(
+    EngineInitDto self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.deviceId, serializer);
+    sse_encode_String(self.installId, serializer);
+    sse_encode_String(self.cacheDir, serializer);
+  }
+
+  @protected
+  void sse_encode_episode_ref_dto(
+    EpisodeRefDto self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.id, serializer);
+    sse_encode_u_32(self.number, serializer);
+    sse_encode_String(self.title, serializer);
+    sse_encode_opt_CastedPrimitive_u_64(self.durationMs, serializer);
+  }
+
+  @protected
+  void sse_encode_f_64(double self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    serializer.buffer.putFloat64(self);
+  }
+
+  @protected
+  void sse_encode_i_32(int self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    serializer.buffer.putInt32(self);
+  }
+
+  @protected
+  void sse_encode_i_64(PlatformInt64 self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    serializer.buffer.putPlatformInt64(self);
+  }
+
+  @protected
+  void sse_encode_list_String(List<String> self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_String(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_list_category_tab_dto(
+    List<CategoryTabDto> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_category_tab_dto(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_list_cloud_progress_dto(
+    List<CloudProgressDto> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_cloud_progress_dto(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_list_comment_dto(
+    List<CommentDto> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_comment_dto(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_list_danmaku_dto(
+    List<DanmakuDto> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_danmaku_dto(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_list_episode_ref_dto(
+    List<EpisodeRefDto> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_episode_ref_dto(item, serializer);
+    }
   }
 
   @protected
@@ -223,6 +2685,224 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_i_32(self.length, serializer);
     serializer.buffer.putUint8List(self);
+  }
+
+  @protected
+  void sse_encode_list_related_work_dto(
+    List<RelatedWorkDto> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_related_work_dto(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_list_series_card_dto(
+    List<SeriesCardDto> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_series_card_dto(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_list_stream_rendition_dto(
+    List<StreamRenditionDto> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_stream_rendition_dto(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_list_topic_chip_dto(
+    List<TopicChipDto> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_topic_chip_dto(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_opt_CastedPrimitive_u_64(
+    int? self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_CastedPrimitive_u_64(self, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_opt_String(String? self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_String(self, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_opt_box_autoadd_producer_info_dto(
+    ProducerInfoDto? self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_producer_info_dto(self, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_opt_box_autoadd_u_32(int? self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_u_32(self, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_phone_input_session_dto(
+    PhoneInputSessionDto self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.token, serializer);
+    sse_encode_String(self.url, serializer);
+  }
+
+  @protected
+  void sse_encode_producer_info_dto(
+    ProducerInfoDto self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.id, serializer);
+    sse_encode_String(self.name, serializer);
+  }
+
+  @protected
+  void sse_encode_qr_session_dto(QrSessionDto self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.sessionToken, serializer);
+    sse_encode_String(self.qrUrl, serializer);
+    sse_encode_String(self.appAuthUrl, serializer);
+    sse_encode_CastedPrimitive_i_64(self.expiresAtMs, serializer);
+  }
+
+  @protected
+  void sse_encode_qr_status_dto(QrStatusDto self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.state, serializer);
+    sse_encode_opt_String(self.credentialsJson, serializer);
+  }
+
+  @protected
+  void sse_encode_related_work_dto(
+    RelatedWorkDto self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_series_card_dto(self.series, serializer);
+    sse_encode_opt_box_autoadd_u_32(self.seasonNumber, serializer);
+    sse_encode_bool(self.upcoming, serializer);
+  }
+
+  @protected
+  void sse_encode_series_card_dto(
+    SeriesCardDto self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.id, serializer);
+    sse_encode_String(self.title, serializer);
+    sse_encode_String(self.coverUrl, serializer);
+    sse_encode_String(self.badge, serializer);
+    sse_encode_list_String(self.tags, serializer);
+    sse_encode_u_32(self.episodeCount, serializer);
+    sse_encode_opt_String(self.score, serializer);
+    sse_encode_opt_String(self.firstEpisodeId, serializer);
+    sse_encode_opt_String(self.synopsis, serializer);
+    sse_encode_bool(self.upcoming, serializer);
+  }
+
+  @protected
+  void sse_encode_series_detail_dto(
+    SeriesDetailDto self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.id, serializer);
+    sse_encode_String(self.title, serializer);
+    sse_encode_String(self.coverUrl, serializer);
+    sse_encode_String(self.description, serializer);
+    sse_encode_list_String(self.tags, serializer);
+    sse_encode_String(self.statusLabel, serializer);
+    sse_encode_u_32(self.totalEpisodes, serializer);
+    sse_encode_opt_box_autoadd_producer_info_dto(self.producer, serializer);
+    sse_encode_bool(self.upcoming, serializer);
+    sse_encode_list_episode_ref_dto(self.episodes, serializer);
+  }
+
+  @protected
+  void sse_encode_stream_ladder_dto(
+    StreamLadderDto self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_list_stream_rendition_dto(self.renditions, serializer);
+    sse_encode_CastedPrimitive_usize(self.selectedIndex, serializer);
+  }
+
+  @protected
+  void sse_encode_stream_rendition_dto(
+    StreamRenditionDto self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.url, serializer);
+    sse_encode_String(self.quality, serializer);
+    sse_encode_String(self.key, serializer);
+    sse_encode_opt_String(self.backupUrl, serializer);
+  }
+
+  @protected
+  void sse_encode_topic_chip_dto(TopicChipDto self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.id, serializer);
+    sse_encode_String(self.label, serializer);
+  }
+
+  @protected
+  void sse_encode_u_32(int self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    serializer.buffer.putUint32(self);
+  }
+
+  @protected
+  void sse_encode_u_64(BigInt self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    serializer.buffer.putBigUint64(self);
   }
 
   @protected
@@ -237,14 +2917,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
-  void sse_encode_i_32(int self, SseSerializer serializer) {
+  void sse_encode_usize(BigInt self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
-    serializer.buffer.putInt32(self);
-  }
-
-  @protected
-  void sse_encode_bool(bool self, SseSerializer serializer) {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    serializer.buffer.putUint8(self ? 1 : 0);
+    serializer.buffer.putBigUint64(self);
   }
 }

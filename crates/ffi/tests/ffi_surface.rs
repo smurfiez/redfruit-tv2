@@ -1,101 +1,434 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! Offline FFI surface tests: the seam is object-safe, dispatchable and redacts.
+//! Offline FFI surface tests.
+//!
+//! The crate exposes one typed function per `EngineApi` method. These tests
+//! install a fake engine through the seam and prove every typed function is
+//! actually dispatchable — there is no JSON dispatcher and no generic
+//! `call(method, args)` left on the boundary.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
-use redfruit_ffi::api::call;
 use redfruit_ffi::dto::*;
 use redfruit_ffi::engine::{set_engine_for_testing, BoxFuture, EngineApi};
 
-/// Minimal fake engine: answers only what this test asks for.
+/// Deterministic fake engine: answers every method, records the call order and
+/// can be told to fail one method so error propagation stays covered.
 #[derive(Debug, Default)]
 struct FakeEngine {
-    home_calls: std::sync::atomic::AtomicUsize,
+    calls: Mutex<Vec<&'static str>>,
+    fail: Option<&'static str>,
 }
 
-macro_rules! unimplemented_methods {
-    ($($name:ident($($arg:ident: $ty:ty),* $(,)?) -> $ret:ty;)*) => {
-        $(fn $name(&self $(, $arg: $ty)*) -> BoxFuture<'_, anyhow::Result<$ret>> {
-            $(let _ = $arg;)*
-            Box::pin(async move { anyhow::bail!(concat!("not used by this test: ", stringify!($name))) })
-        })*
-    };
+impl FakeEngine {
+    fn gate(&self, name: &'static str) -> anyhow::Result<()> {
+        self.calls.lock().expect("call log").push(name);
+        match self.fail {
+            Some(failing) if failing == name => anyhow::bail!("{name} is configured to fail"),
+            _ => Ok(()),
+        }
+    }
+
+    fn called(&self) -> Vec<&'static str> {
+        self.calls.lock().expect("call log").clone()
+    }
+}
+
+fn card(id: &str, title: &str) -> SeriesCardDto {
+    SeriesCardDto {
+        id: id.into(),
+        title: title.into(),
+        cover_url: format!("https://cdn.test/{id}.jpg"),
+        badge: "热播".into(),
+        tags: vec!["都市".into()],
+        episode_count: 3,
+        first_episode_id: Some(format!("{id}-e1")),
+        ..Default::default()
+    }
+}
+
+fn page(items: Vec<SeriesCardDto>, page: i32) -> CatalogPageDto {
+    CatalogPageDto {
+        items,
+        page,
+        next_cursor: None,
+        has_more: false,
+    }
+}
+
+/// Boilerplate remover: records the method name, then runs the body.
+macro_rules! method {
+    ($self:ident, $name:literal, || $body:expr) => {{
+        let gate = $self.gate($name);
+        Box::pin(async move {
+            gate?;
+            Ok($body)
+        })
+    }};
+    ($self:ident, $name:literal, |$($arg:ident),*| $body:expr) => {{
+        $(let _ = $arg;)*
+        let gate = $self.gate($name);
+        Box::pin(async move {
+            gate?;
+            Ok($body)
+        })
+    }};
 }
 
 impl EngineApi for FakeEngine {
     fn init(
         &self,
         cache_dir: String,
-        _stored: Option<String>,
+        stored: Option<String>,
     ) -> BoxFuture<'_, anyhow::Result<EngineInitDto>> {
-        Box::pin(async move {
-            Ok(EngineInitDto {
-                device_id: "333".into(),
-                install_id: "444".into(),
-                cache_dir,
-            })
+        method!(self, "init", |cache_dir, stored| EngineInitDto {
+            device_id: "333".into(),
+            install_id: "444".into(),
+            cache_dir,
         })
     }
 
     fn home_feed(
         &self,
-        page: i32,
-        _cursor: Option<String>,
+        page_number: i32,
+        cursor: Option<String>,
     ) -> BoxFuture<'_, anyhow::Result<CatalogPageDto>> {
-        self.home_calls
-            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        Box::pin(async move {
-            Ok(CatalogPageDto {
-                items: vec![SeriesCardDto {
-                    id: "1004".into(),
-                    title: "Fake Drama".into(),
-                    ..Default::default()
-                }],
-                page,
-                next_cursor: None,
-                has_more: false,
-            })
+        method!(self, "home_feed", |page_number, cursor| page(
+            vec![card("1004", "Fake Drama")],
+            page_number
+        ))
+    }
+
+    fn discover_categories(&self) -> BoxFuture<'_, anyhow::Result<Vec<CategoryTabDto>>> {
+        method!(self, "discover_categories", || vec![CategoryTabDto {
+            id: "7".into(),
+            label: "Drama".into(),
+            topics: vec![TopicChipDto {
+                id: "t1".into(),
+                label: "Romance".into(),
+            }],
+        }])
+    }
+
+    fn discover_feed(
+        &self,
+        category_id: String,
+        topic_id: Option<String>,
+        page_number: i32,
+        cursor: Option<String>,
+    ) -> BoxFuture<'_, anyhow::Result<CatalogPageDto>> {
+        method!(self, "discover_feed", |category_id, topic_id, page_number, cursor| page(
+            vec![card(&category_id, "Category Pick")],
+            page_number
+        ))
+    }
+
+    fn search(
+        &self,
+        query: String,
+        page_number: i32,
+    ) -> BoxFuture<'_, anyhow::Result<CatalogPageDto>> {
+        method!(self, "search", |query, page_number| page(
+            vec![card("s1", &query)],
+            page_number
+        ))
+    }
+
+    fn suggest(&self, query: String) -> BoxFuture<'_, anyhow::Result<Vec<String>>> {
+        method!(self, "suggest", |query| vec![query])
+    }
+
+    fn ranking(
+        &self,
+        board: String,
+        page_number: i32,
+    ) -> BoxFuture<'_, anyhow::Result<CatalogPageDto>> {
+        method!(self, "ranking", |board, page_number| page(
+            vec![card("r1", &board)],
+            page_number
+        ))
+    }
+
+    fn series_detail(&self, series_id: String) -> BoxFuture<'_, anyhow::Result<SeriesDetailDto>> {
+        method!(self, "series_detail", |series_id| SeriesDetailDto {
+            id: series_id.clone(),
+            title: "Fake Drama".into(),
+            total_episodes: 2,
+            episodes: vec![
+                EpisodeRefDto {
+                    id: format!("{series_id}-e1"),
+                    number: 1,
+                    title: "One".into(),
+                    duration_ms: Some(60_000),
+                },
+                EpisodeRefDto {
+                    id: format!("{series_id}-e2"),
+                    number: 2,
+                    title: "Two".into(),
+                    duration_ms: Some(60_000),
+                },
+            ],
+            ..Default::default()
         })
     }
 
-    fn qr_poll(&self, _session_token: String) -> BoxFuture<'_, anyhow::Result<QrStatusDto>> {
-        Box::pin(async move {
-            Ok(QrStatusDto {
-                state: "authorized".into(),
-                credentials_json: Some("super-secret-cookie".into()),
-            })
+    fn related_works(
+        &self,
+        series_id: String,
+    ) -> BoxFuture<'_, anyhow::Result<Vec<RelatedWorkDto>>> {
+        method!(self, "related_works", |series_id| vec![RelatedWorkDto {
+            series: card(&series_id, "Season Two"),
+            season_number: Some(2),
+            upcoming: false,
+        }])
+    }
+
+    fn producer_works(
+        &self,
+        producer_id: String,
+        producer_name: String,
+        page_number: i32,
+    ) -> BoxFuture<'_, anyhow::Result<CatalogPageDto>> {
+        method!(self, "producer_works", |producer_id, producer_name, page_number| page(
+            vec![card(&producer_id, &producer_name)],
+            page_number
+        ))
+    }
+
+    fn resolve_stream(
+        &self,
+        video_id: String,
+        supports_hevc: bool,
+        max_height: u32,
+        speculative: bool,
+    ) -> BoxFuture<'_, anyhow::Result<StreamLadderDto>> {
+        method!(
+            self,
+            "resolve_stream",
+            |video_id, supports_hevc, max_height, speculative| StreamLadderDto {
+                renditions: vec![StreamRenditionDto {
+                    url: format!("https://cdn.test/{video_id}.mp4"),
+                    quality: format!("{max_height}p"),
+                    key: "00ff".into(),
+                    backup_url: None,
+                }],
+                selected_index: 0,
+            }
+        )
+    }
+
+    fn start_stream_proxy(
+        &self,
+        video_id: String,
+        max_quality: i32,
+        supports_hevc: bool,
+        max_height: u32,
+    ) -> BoxFuture<'_, anyhow::Result<ActiveStreamDto>> {
+        method!(
+            self,
+            "start_stream_proxy",
+            |video_id, max_quality, supports_hevc, max_height| ActiveStreamDto {
+                token: format!("token-{video_id}"),
+                local_url: "http://127.0.0.1:9/stream".into(),
+                quality: format!("{max_quality}p"),
+            }
+        )
+    }
+
+    fn prewarm_stream_proxy(
+        &self,
+        video_id: String,
+        max_quality: i32,
+        supports_hevc: bool,
+        max_height: u32,
+    ) -> BoxFuture<'_, anyhow::Result<()>> {
+        method!(
+            self,
+            "prewarm_stream_proxy",
+            |video_id, max_quality, supports_hevc, max_height| ()
+        )
+    }
+
+    fn stop_stream_proxy(&self, token: String) -> BoxFuture<'_, anyhow::Result<()>> {
+        method!(self, "stop_stream_proxy", |token| ())
+    }
+
+    fn image_proxy_url(&self, raw_https_url: String) -> BoxFuture<'_, anyhow::Result<String>> {
+        method!(self, "image_proxy_url", |raw_https_url| format!(
+            "http://127.0.0.1:9/img?u={raw_https_url}"
+        ))
+    }
+
+    fn start_phone_input(
+        &self,
+        lan_ipv4: String,
+    ) -> BoxFuture<'_, anyhow::Result<PhoneInputSessionDto>> {
+        method!(self, "start_phone_input", |lan_ipv4| PhoneInputSessionDto {
+            token: "phone-token".into(),
+            url: format!("http://{lan_ipv4}:8080/"),
         })
     }
-    unimplemented_methods! {
-        discover_categories() -> Vec<CategoryTabDto>;
-        discover_feed(category_id: String, topic_id: Option<String>, page: i32, cursor: Option<String>) -> CatalogPageDto;
-        search(query: String, page: i32) -> CatalogPageDto;
-        suggest(query: String) -> Vec<String>;
-        ranking(board: String, page: i32) -> CatalogPageDto;
-        series_detail(series_id: String) -> SeriesDetailDto;
-        related_works(series_id: String) -> Vec<RelatedWorkDto>;
-        producer_works(producer_id: String, producer_name: String, page: i32) -> CatalogPageDto;
-        resolve_stream(video_id: String, supports_hevc: bool, max_height: u32, speculative: bool) -> StreamLadderDto;
-        start_stream_proxy(video_id: String, max_quality: i32, supports_hevc: bool, max_height: u32) -> ActiveStreamDto;
-        prewarm_stream_proxy(video_id: String, max_quality: i32, supports_hevc: bool, max_height: u32) -> ();
-        stop_stream_proxy(token: String) -> ();
-        image_proxy_url(raw_https_url: String) -> String;
-        start_phone_input(lan_ipv4: String) -> PhoneInputSessionDto;
-        poll_phone_input(token: String) -> Option<String>;
-        stop_phone_input() -> ();
-        comments(series_id: String, episode_id: String, cursor: Option<String>) -> CommentPageDto;
-        timed_danmaku(series_id: String, episode_id: String, start_ms: u64, duration_ms: u64, cursor: Option<String>) -> DanmakuWindowDto;
-        qr_begin() -> QrSessionDto;
-        account_profile(credentials_json: String) -> AccountProfileDto;
-        cloud_favorites(credentials_json: String) -> Vec<SeriesCardDto>;
-        cloud_history(credentials_json: String) -> Vec<CloudProgressDto>;
-        cloud_reservations(credentials_json: String, online: bool) -> Vec<SeriesCardDto>;
-        set_cloud_favorite(credentials_json: String, series_id: String, add: bool) -> ();
-        reserve_upcoming(credentials_json: String, series_id: String) -> ();
-        upload_cloud_progress(credentials_json: String, progress: CloudProgressDto, episode_count: u32) -> ();
-        reset_device_identity() -> String;
-        diagnostics_snapshot() -> DiagnosticsDto;
-        clear_image_cache() -> u64;
+
+    fn poll_phone_input(&self, token: String) -> BoxFuture<'_, anyhow::Result<Option<String>>> {
+        method!(self, "poll_phone_input", |token| Some(format!(
+            "typed-{token}"
+        )))
+    }
+
+    fn stop_phone_input(&self) -> BoxFuture<'_, anyhow::Result<()>> {
+        method!(self, "stop_phone_input", || ())
+    }
+
+    fn comments(
+        &self,
+        series_id: String,
+        episode_id: String,
+        cursor: Option<String>,
+    ) -> BoxFuture<'_, anyhow::Result<CommentPageDto>> {
+        method!(self, "comments", |series_id, episode_id, cursor| CommentPageDto {
+            comments: vec![CommentDto {
+                id: format!("{series_id}-{episode_id}-c1"),
+                user_name: "Fan".into(),
+                text: "great".into(),
+                likes: 3,
+                created_at_ms: 1_700_000_000_000,
+            }],
+            next_cursor: None,
+            at_end: true,
+        })
+    }
+
+    fn timed_danmaku(
+        &self,
+        series_id: String,
+        episode_id: String,
+        start_ms: u64,
+        duration_ms: u64,
+        cursor: Option<String>,
+    ) -> BoxFuture<'_, anyhow::Result<DanmakuWindowDto>> {
+        method!(
+            self,
+            "timed_danmaku",
+            |series_id, episode_id, start_ms, duration_ms, cursor| DanmakuWindowDto {
+                items: vec![DanmakuDto {
+                    id: format!("{series_id}-{episode_id}-d1"),
+                    text: "lol".into(),
+                    at_ms: start_ms,
+                    color: Some("#00ff00".into()),
+                }],
+                next_cursor: Some("9000".into()),
+                at_end: false,
+            }
+        )
+    }
+
+    fn qr_begin(&self) -> BoxFuture<'_, anyhow::Result<QrSessionDto>> {
+        method!(self, "qr_begin", || QrSessionDto {
+            session_token: "session".into(),
+            qr_url: "https://passport.test/qr".into(),
+            app_auth_url: "snssdk1128://auth".into(),
+            expires_at_ms: 1_700_000_000_000,
+        })
+    }
+
+    fn qr_poll(&self, session_token: String) -> BoxFuture<'_, anyhow::Result<QrStatusDto>> {
+        method!(self, "qr_poll", |session_token| QrStatusDto {
+            state: "authorized".into(),
+            credentials_json: Some(format!("cookie={session_token}")),
+        })
+    }
+
+    fn account_profile(
+        &self,
+        credentials_json: String,
+    ) -> BoxFuture<'_, anyhow::Result<AccountProfileDto>> {
+        method!(self, "account_profile", |credentials_json| AccountProfileDto {
+            user_id: "u1".into(),
+            name: "Viewer".into(),
+            avatar_url: "https://cdn.test/avatar.jpg".into(),
+        })
+    }
+
+    fn cloud_favorites(
+        &self,
+        credentials_json: String,
+    ) -> BoxFuture<'_, anyhow::Result<Vec<SeriesCardDto>>> {
+        method!(self, "cloud_favorites", |credentials_json| vec![card(
+            "f1", "Favourite"
+        )])
+    }
+
+    fn cloud_history(
+        &self,
+        credentials_json: String,
+    ) -> BoxFuture<'_, anyhow::Result<Vec<CloudProgressDto>>> {
+        method!(self, "cloud_history", |credentials_json| vec![
+            CloudProgressDto {
+                series_id: "h1".into(),
+                episode_id: "h1-e1".into(),
+                vid_index: 1,
+                current_play_ms: 1_000,
+                total_ms: 2_000,
+                progress_rate: 0.5,
+                read_timestamp_ms: 1_700_000_000_000,
+            }
+        ])
+    }
+
+    fn cloud_reservations(
+        &self,
+        credentials_json: String,
+        online: bool,
+    ) -> BoxFuture<'_, anyhow::Result<Vec<SeriesCardDto>>> {
+        method!(self, "cloud_reservations", |credentials_json, online| vec![card(
+            "v1", "Upcoming"
+        )])
+    }
+
+    fn set_cloud_favorite(
+        &self,
+        credentials_json: String,
+        series_id: String,
+        add: bool,
+    ) -> BoxFuture<'_, anyhow::Result<()>> {
+        method!(self, "set_cloud_favorite", |credentials_json, series_id, add| ())
+    }
+
+    fn reserve_upcoming(
+        &self,
+        credentials_json: String,
+        series_id: String,
+    ) -> BoxFuture<'_, anyhow::Result<()>> {
+        method!(self, "reserve_upcoming", |credentials_json, series_id| ())
+    }
+
+    fn upload_cloud_progress(
+        &self,
+        credentials_json: String,
+        progress: CloudProgressDto,
+        episode_count: u32,
+    ) -> BoxFuture<'_, anyhow::Result<()>> {
+        method!(
+            self,
+            "upload_cloud_progress",
+            |credentials_json, progress, episode_count| ()
+        )
+    }
+
+    fn reset_device_identity(&self) -> BoxFuture<'_, anyhow::Result<String>> {
+        method!(self, "reset_device_identity", || "777".into())
+    }
+
+    fn diagnostics_snapshot(&self) -> BoxFuture<'_, anyhow::Result<DiagnosticsDto>> {
+        method!(self, "diagnostics_snapshot", || DiagnosticsDto {
+            device_id: "333".into(),
+            app_version: "0.1.0".into(),
+            cache_bytes: 4_096,
+            active_streams: 1,
+        })
+    }
+
+    fn clear_image_cache(&self) -> BoxFuture<'_, anyhow::Result<u64>> {
+        method!(self, "clear_image_cache", || 42u64)
     }
 }
 
@@ -114,23 +447,219 @@ fn install_fake() -> Arc<FakeEngine> {
     fake
 }
 
+/// Every typed FFI function must reach the engine seam, return its typed value
+/// and leave the call log in the same order the Dart seam uses.
 #[tokio::test]
-async fn engine_seam_dispatches_home_feed_json() {
+async fn every_typed_ffi_function_dispatches_through_the_seam() {
+    use redfruit_ffi::api;
+
     let _guard = seam().await;
-    install_fake();
-    let body = call("home_feed".into(), r#"{"page":2}"#.into())
+    let fake = install_fake();
+
+    let init = api::init("/tmp/cache".into(), None).await.expect("init");
+    assert_eq!(init.cache_dir, "/tmp/cache");
+    assert_eq!(init.device_id, "333");
+
+    let feed = api::home_feed(2, None).await.expect("home_feed");
+    assert_eq!(feed.page, 2);
+    assert_eq!(feed.items[0].title, "Fake Drama");
+
+    let tabs = api::discover_categories().await.expect("discover_categories");
+    assert_eq!(tabs[0].topics[0].label, "Romance");
+
+    let discover = api::discover_feed("7".into(), None, 1, None)
         .await
-        .expect("home_feed dispatch");
-    let page: CatalogPageDto = serde_json::from_str(&body).expect("decode CatalogPageDto");
-    assert_eq!(page.page, 2);
-    assert_eq!(page.items.len(), 1);
-    assert_eq!(page.items[0].title, "Fake Drama");
+        .expect("discover_feed");
+    assert_eq!(discover.items[0].title, "Category Pick");
+
+    let searched = api::search("drama".into(), 1).await.expect("search");
+    assert_eq!(searched.items[0].title, "drama");
+
+    let suggestions = api::suggest("dr".into()).await.expect("suggest");
+    assert_eq!(suggestions, vec!["dr".to_string()]);
+
+    let ranked = api::ranking("hot".into(), 1).await.expect("ranking");
+    assert_eq!(ranked.items[0].title, "hot");
+
+    let detail = api::series_detail("s1".into()).await.expect("series_detail");
+    assert_eq!(detail.episodes.len(), 2);
+    assert_eq!(detail.episodes[1].id, "s1-e2");
+
+    let related = api::related_works("s1".into()).await.expect("related_works");
+    assert_eq!(related[0].season_number, Some(2));
+
+    let produced = api::producer_works("p1".into(), "Studio".into(), 1)
+        .await
+        .expect("producer_works");
+    assert_eq!(produced.items[0].title, "Studio");
+
+    let ladder = api::resolve_stream("v1".into(), true, 1080, false)
+        .await
+        .expect("resolve_stream");
+    assert_eq!(ladder.renditions[0].quality, "1080p");
+
+    let stream = api::start_stream_proxy("v1".into(), 720, true, 1080)
+        .await
+        .expect("start_stream_proxy");
+    assert_eq!(stream.token, "token-v1");
+    assert_eq!(stream.local_url, "http://127.0.0.1:9/stream");
+
+    api::prewarm_stream_proxy("v2".into(), 720, true, 1080)
+        .await
+        .expect("prewarm_stream_proxy");
+    api::stop_stream_proxy("token-v1".into())
+        .await
+        .expect("stop_stream_proxy");
+
+    let proxied = api::image_proxy_url("https://cdn.test/a.jpg".into())
+        .await
+        .expect("image_proxy_url");
+    assert!(proxied.contains("https://cdn.test/a.jpg"));
+
+    let phone = api::start_phone_input("192.168.1.5".into())
+        .await
+        .expect("start_phone_input");
+    assert_eq!(phone.url, "http://192.168.1.5:8080/");
+    let typed = api::poll_phone_input("phone-token".into())
+        .await
+        .expect("poll_phone_input");
+    assert_eq!(typed, Some("typed-phone-token".to_string()));
+    api::stop_phone_input().await.expect("stop_phone_input");
+
+    let comments = api::comments("s1".into(), "e1".into(), None)
+        .await
+        .expect("comments");
+    assert_eq!(comments.comments[0].user_name, "Fan");
+
+    let danmaku = api::timed_danmaku("s1".into(), "e1".into(), 5_000, 10_000, None)
+        .await
+        .expect("timed_danmaku");
+    assert_eq!(danmaku.items[0].at_ms, 5_000);
+    assert_eq!(danmaku.next_cursor.as_deref(), Some("9000"));
+
+    let session = api::qr_begin().await.expect("qr_begin");
+    assert_eq!(session.session_token, "session");
+
+    let status = api::qr_poll("session".into()).await.expect("qr_poll");
+    assert_eq!(status.state, "authorized");
+
+    let profile = api::account_profile("cookie=abc".into())
+        .await
+        .expect("account_profile");
+    assert_eq!(profile.user_id, "u1");
+
+    let favorites = api::cloud_favorites("cookie=abc".into())
+        .await
+        .expect("cloud_favorites");
+    assert_eq!(favorites[0].id, "f1");
+
+    let history = api::cloud_history("cookie=abc".into())
+        .await
+        .expect("cloud_history");
+    assert_eq!(history[0].vid_index, 1);
+
+    let reservations = api::cloud_reservations("cookie=abc".into(), true)
+        .await
+        .expect("cloud_reservations");
+    assert_eq!(reservations[0].title, "Upcoming");
+
+    api::set_cloud_favorite("cookie=abc".into(), "f1".into(), true)
+        .await
+        .expect("set_cloud_favorite");
+    api::reserve_upcoming("cookie=abc".into(), "v1".into())
+        .await
+        .expect("reserve_upcoming");
+    api::upload_cloud_progress(
+        "cookie=abc".into(),
+        CloudProgressDto {
+            series_id: "h1".into(),
+            episode_id: "h1-e1".into(),
+            vid_index: 1,
+            current_play_ms: 1_000,
+            total_ms: 2_000,
+            progress_rate: 0.5,
+            read_timestamp_ms: 1_700_000_000_000,
+        },
+        12,
+    )
+    .await
+    .expect("upload_cloud_progress");
+
+    let device = api::reset_device_identity()
+        .await
+        .expect("reset_device_identity");
+    assert_eq!(device, "777");
+
+    let diagnostics = api::diagnostics_snapshot()
+        .await
+        .expect("diagnostics_snapshot");
+    assert_eq!(diagnostics.active_streams, 1);
+
+    let cleared = api::clear_image_cache().await.expect("clear_image_cache");
+    assert_eq!(cleared, 42);
+
+    assert_eq!(
+        fake.called(),
+        vec![
+            "init",
+            "home_feed",
+            "discover_categories",
+            "discover_feed",
+            "search",
+            "suggest",
+            "ranking",
+            "series_detail",
+            "related_works",
+            "producer_works",
+            "resolve_stream",
+            "start_stream_proxy",
+            "prewarm_stream_proxy",
+            "stop_stream_proxy",
+            "image_proxy_url",
+            "start_phone_input",
+            "poll_phone_input",
+            "stop_phone_input",
+            "comments",
+            "timed_danmaku",
+            "qr_begin",
+            "qr_poll",
+            "account_profile",
+            "cloud_favorites",
+            "cloud_history",
+            "cloud_reservations",
+            "set_cloud_favorite",
+            "reserve_upcoming",
+            "upload_cloud_progress",
+            "reset_device_identity",
+            "diagnostics_snapshot",
+            "clear_image_cache",
+        ],
+        "every EngineApi method must be reachable through a typed FFI function"
+    );
+}
+
+/// Engine failures cross the boundary as errors, never as fabricated data.
+#[tokio::test]
+async fn typed_ffi_propagates_engine_errors() {
+    use redfruit_ffi::api;
+
+    let _guard = seam().await;
+    let fake = Arc::new(FakeEngine {
+        calls: Mutex::new(Vec::new()),
+        fail: Some("clear_image_cache"),
+    });
+    set_engine_for_testing(fake.clone());
+
+    let error = api::clear_image_cache()
+        .await
+        .expect_err("a failing engine must surface as an error");
+    assert!(error.to_string().contains("configured to fail"));
+    assert_eq!(fake.called(), vec!["clear_image_cache"]);
 }
 
 #[tokio::test]
 async fn qr_poll_credentials_never_appear_in_debug() {
     let _guard = seam().await;
-    install_fake();
     let status = QrStatusDto {
         state: "authorized".into(),
         credentials_json: Some("super-secret-cookie".into()),
@@ -138,16 +667,6 @@ async fn qr_poll_credentials_never_appear_in_debug() {
     let rendered = format!("{status:?}");
     assert!(rendered.contains("[redacted]"));
     assert!(!rendered.contains("super-secret-cookie"));
-}
-
-#[tokio::test]
-async fn unknown_method_is_a_clean_error() {
-    let _guard = seam().await;
-    install_fake();
-    let error = call("teleport".into(), "{}".into())
-        .await
-        .expect_err("unknown method must fail");
-    assert!(error.contains("unsupported engine method"));
 }
 
 #[tokio::test]
@@ -159,21 +678,24 @@ async fn ping_round_trips() {
 // RealEngine: the live adapter, exercised against a local mock upstream.
 // ---------------------------------------------------------------------------
 
-use wiremock::matchers::{method, path};
+use wiremock::matchers::{method as http_method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 #[tokio::test]
 async fn real_engine_fetches_and_parses_catalog_and_detail() {
     let _guard = seam().await;
     let server = MockServer::start().await;
-    Mock::given(method("GET"))
+    Mock::given(http_method("GET"))
         .and(path("/reading/bookapi/bookmall/tab/v1/"))
         .respond_with(ResponseTemplate::new(200).set_body_string(
-            r#"{"items":[{"id":"1004","title":"Live Drama","cover_url":"https://cdn.test/c.jpg"}]}"#,
+            r#"{"code":0,"data":{"tab_item":[{"tab_type":16,"session_id":"sess-live",
+              "cell_data":[{"cell_data":[{"video_data":[
+                {"series_id":"1004","series_title":"Live Drama","series_cover":"https://cdn.test/c.jpg"}
+              ]}]}]}]}}"#,
         ))
         .mount(&server)
         .await;
-    Mock::given(method("GET"))
+    Mock::given(http_method("GET"))
         .and(path("/reading/bookapi/multi-detail/v1/"))
         .respond_with(ResponseTemplate::new(200).set_body_string(
             r#"{"id":"1004","title":"Live Drama","total_episodes":1,"episodes":[{"id":"e1","number":1,"title":"One"}]}"#,
@@ -201,19 +723,17 @@ async fn real_engine_reports_unwired_operations_explicitly() {
         .await
         .expect_err("a credentials blob without a cookie cannot reach the account API");
     assert!(error.to_string().contains("no cookie"), "got: {error}");
-
 }
 
 /// The discover/suggest/ranking/comment surfaces parse real upstream shapes.
 #[tokio::test]
 async fn real_engine_parses_discover_suggest_ranking_and_comments() {
-    use wiremock::matchers::{method, path, query_param};
-    use wiremock::{Mock, MockServer, ResponseTemplate};
+    use wiremock::matchers::query_param;
 
     let _guard = seam().await;
     let server = MockServer::start().await;
 
-    Mock::given(method("GET"))
+    Mock::given(http_method("GET"))
         .and(path("/reading/distribution/category/landpage/v/"))
         .and(query_param("category_id", "7"))
         .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
@@ -224,7 +744,7 @@ async fn real_engine_parses_discover_suggest_ranking_and_comments() {
         })))
         .mount(&server)
         .await;
-    Mock::given(method("GET"))
+    Mock::given(http_method("GET"))
         .and(path("/reading/distribution/category/landpage/v/"))
         .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
             "data": {"categories": [{
@@ -234,7 +754,7 @@ async fn real_engine_parses_discover_suggest_ranking_and_comments() {
         })))
         .mount(&server)
         .await;
-    Mock::given(method("GET"))
+    Mock::given(http_method("GET"))
         .and(path("/reading/bookapi/search/suggest/v1/"))
         .and(query_param("query", "dr"))
         .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
@@ -242,14 +762,15 @@ async fn real_engine_parses_discover_suggest_ranking_and_comments() {
         })))
         .mount(&server)
         .await;
-    Mock::given(method("GET"))
+    Mock::given(http_method("GET"))
         .and(path("/reading/bookapi/rank/list/v1/"))
         .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
-            "data": {"list": [{"id": "s2", "title": "Ranked One"}]}
+            "code": 0,
+            "data": {"kind": "hot-drama", "list": [{"series_id": "2002", "series_title": "Ranked One"}]}
         })))
         .mount(&server)
         .await;
-    Mock::given(method("GET"))
+    Mock::given(http_method("GET"))
         .and(path("/reading/bookapi/comment/list/v1/"))
         .and(query_param("comment_source", "601"))
         .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
@@ -259,7 +780,7 @@ async fn real_engine_parses_discover_suggest_ranking_and_comments() {
         })))
         .mount(&server)
         .await;
-    Mock::given(method("GET"))
+    Mock::given(http_method("GET"))
         .and(path("/reading/bookapi/comment/list/v1/"))
         .and(query_param("comment_source", "4"))
         .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
@@ -289,7 +810,10 @@ async fn real_engine_parses_discover_suggest_ranking_and_comments() {
     let terms = engine.suggest("dr".into()).await.expect("suggest");
     assert_eq!(vec!["drama".to_string(), "dragon".to_string()], terms);
 
-    let ranked = engine.ranking("hot_drama".into(), 1).await.expect("ranking");
+    let ranked = engine
+        .ranking("hot_drama".into(), 1)
+        .await
+        .expect("ranking");
     assert_eq!("Ranked One", ranked.items[0].title);
 
     let comments = engine
@@ -318,64 +842,4 @@ async fn real_engine_diagnostics_are_offline_safe() {
     let snapshot = engine.diagnostics_snapshot().await.expect("diagnostics");
     assert_eq!(snapshot.app_version, env!("CARGO_PKG_VERSION"));
     assert_eq!(snapshot.active_streams, 0);
-}
-
-#[tokio::test]
-async fn every_engine_method_is_dispatchable() {
-    let _guard = seam().await;
-    let methods = [
-        "init",
-        "home_feed",
-        "discover_categories",
-        "discover_feed",
-        "search",
-        "suggest",
-        "ranking",
-        "series_detail",
-        "related_works",
-        "producer_works",
-        "resolve_stream",
-        "start_stream_proxy",
-        "prewarm_stream_proxy",
-        "stop_stream_proxy",
-        "image_proxy_url",
-        "start_phone_input",
-        "poll_phone_input",
-        "stop_phone_input",
-        "comments",
-        "timed_danmaku",
-        "qr_begin",
-        "qr_poll",
-        "account_profile",
-        "cloud_favorites",
-        "cloud_history",
-        "cloud_reservations",
-        "set_cloud_favorite",
-        "reserve_upcoming",
-        "upload_cloud_progress",
-        "reset_device_identity",
-        "diagnostics_snapshot",
-        "clear_image_cache",
-    ];
-
-    for method in methods {
-        // `upload_cloud_progress` validates its nested DTO before dispatch, so it
-        // needs a well-formed payload to reach the engine at all.
-        let args = if method == "upload_cloud_progress" {
-            r#"{"progress":{"series_id":"1","episode_id":"2","vid_index":1,
-                 "current_play_ms":0,"total_ms":0,"progress_rate":0.0,
-                 "read_timestamp_ms":0},"episode_count":1}"#
-                .to_string()
-        } else {
-            "{}".to_string()
-        };
-        // Another test may have registered a fake engine on this shared seam, so
-        // either outcome is fine; what matters is that every method dispatches.
-        if let Err(error) = call(method.to_string(), args).await {
-            assert!(
-                !error.contains("unsupported engine method"),
-                "{method} has no dispatch arm: {error}"
-            );
-        }
-    }
 }

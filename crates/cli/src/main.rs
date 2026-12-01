@@ -240,8 +240,11 @@ fn resolve_stream(
         block_on(scope.sign_and_fetch(&client, &url, Some(&payload))).map_err(|e| e.to_string())?;
     let value: serde_json::Value =
         serde_json::from_str(&body).map_err(|e| format!("invalid model: {e}"))?;
+    let data = value
+        .get("data")
+        .ok_or_else(|| "ladder response has no data".to_string())?;
     let video_model =
-        model(&value, video_id).ok_or_else(|| "no video model in response".to_string())?;
+        model(data, video_id).ok_or_else(|| "no video model in response".to_string())?;
     let rows = candidates_for(&video_model, prefer_hevc);
     pick(&rows, max_quality as i32).map_err(|e| e.to_string())
 }

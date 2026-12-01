@@ -27,7 +27,7 @@ use std::cell::RefCell;
 
 pub fn hex_decode(s: &str) -> Vec<u8> {
     let b = s.as_bytes();
-    assert!(b.len() % 2 == 0, "hex length must be even");
+    assert!(b.len().is_multiple_of(2), "hex length must be even");
     let mut out = Vec::with_capacity(b.len() / 2);
     let mut i = 0;
     while i < b.len() {
@@ -329,6 +329,13 @@ pub struct Signer {
     mobile_v5: bool,
     process_started: i64,
     device_token: String,
+    /// Pre-PR#122 `v04.10.03` Medusa envelope shape (Kotlin `Signer.kt`
+    /// `medusaV5`, commit 101dc55; `SIGNING_V5.md` "Medusa device envelope
+    /// completeness", 2026-11-25). The reviewed envelope uses 36 populated
+    /// `env.device` fields, `4480000000000000` flags and the 25-character
+    /// `f16`/`f5` process token; the earlier wire shape used 14 `env.device`
+    /// fields, eight zero flag bytes, the bare process nonce and no `f16`.
+    legacy_envelope: bool,
 }
 
 impl Signer {
@@ -359,7 +366,16 @@ impl Signer {
             mobile_v5,
             process_started,
             device_token,
+            legacy_envelope: false,
         }
+    }
+
+    /// Selects the pre-PR#122 `medusaV5` envelope shape (14 `env.device`
+    /// fields, eight zero flag bytes, bare process nonce, no `f16`/`f19`).
+    /// Used by the `signing-v5-playback-312.json` wire oracle.
+    pub fn with_legacy_envelope(mut self) -> Self {
+        self.legacy_envelope = true;
+        self
     }
 
     fn rand(&self) -> i32 {
@@ -508,8 +524,8 @@ impl Signer {
         while at < data.len() {
             let mut a = i64_at(&data, at, true);
             let mut b = i64_at(&data, at + 8, true);
-            for i in 0..34 {
-                b = table[i] ^ a.wrapping_add(b.rotate_right(8));
+            for entry in table.iter().take(34) {
+                b = *entry ^ a.wrapping_add(b.rotate_right(8));
                 a = b ^ a.rotate_right(61);
             }
             output.extend_from_slice(&le64(a));
@@ -595,7 +611,7 @@ impl Signer {
                 ^ ((i + 3) as i32);
             encoded[i + 3] = ((!temp) + encoded[i + 3]) & 255;
         }
-        encoded[n - 1] = encoded[n - 1] ^ encoded[n - 2];
+        encoded[n - 1] ^= encoded[n - 2];
         let sum: i32 = encoded[1..].iter().sum();
         encoded[0] = ((encoded[0] ^ encoded[1]) + sum) & 255;
         encoded.iter().map(|x| *x as u8).collect()
@@ -668,7 +684,7 @@ impl Signer {
         let hash = sm3(&[sign_key.clone(), le32(r).to_vec(), sign_key.clone()].concat());
         let d1 = ((r as u32) >> 16) & 0xff;
         let seed = le32(
-            (!(((d1 << 11) | ((r as u32) >> 24)) ^ (d1 >> 5) ^ d1)) as u32 as i32,
+            (!(((d1 << 11) | ((r as u32) >> 24)) ^ (d1 >> 5) ^ d1)) as i32,
         );
         let mut transformed = [hex_decode("4001000000000000"), Self::xmxor(&message, &hash)].concat();
         transformed.reverse();
@@ -709,67 +725,106 @@ impl Signer {
         let query = sm3(url.split_once('?').map(|x| x.1).unwrap_or(url).as_bytes());
         let body_md5 = body.map(md5).unwrap_or([0u8; 16]);
         let f13 = self.hash_f13(&query, &body_md5, ts);
-        let flags = hex_decode("4480000000000000");
+        // PR #122 raised the outer and message flags from eight zero bytes to
+        // 4480000000000000; `SIGNING_V5.md` records the change.
+        let flags = if self.legacy_envelope {
+            hex_decode("0000000000000000")
+        } else {
+            hex_decode("4480000000000000")
+        };
         let version = get("version_name");
         let brand = dev_get(who, "device_brand")
             .filter(|s| !s.is_empty())
             .unwrap_or("HONOR")
             .to_string();
         let dtype = get("device_type");
-        let env_launch = (self.rand_f64() * 21.0) as i32 + 100;
-        let env_pid = (self.rand_f64() * 2000.0) as i32 + 10001;
-        let mobile_fields = vec![
-            p_s(1, 1),
-            p_s(2, 2),
-            p_str(3, "8662"),
-            p_str(4, &get("device_id")),
-            p_str(5, &self.device_token),
-            p_str(6, "!noperm!"),
-            p_s(7, -888888),
-            p_s(8, -888888),
-            p_s(9, 3),
-            p_s(10, -888888),
-            p_str(11, "!notset!"),
-            p_str(12, "Asia/Shanghai,8"),
-            p_str(13, "zh_CN"),
-            p_s(14, 4),
-            PField { tag: 16, value: PVal::Float(0f32) },
-            PField { tag: 17, value: PVal::Float(0f32) },
-            PField { tag: 18, value: PVal::Float(0f32) },
-            PField { tag: 19, value: PVal::Float(0f32) },
-            PField { tag: 20, value: PVal::Float(0f32) },
-            PField { tag: 21, value: PVal::Float(0f32) },
-            p_str(22, &get("os_version")),
-            p_s(23, 41),
-            p_s(24, 36),
-            p_s(25, self.process_started),
-            p_s(26, self.process_started),
-            p_s(27, self.process_started),
-            p_s(28, (self.clock)()),
-            p_s(29, -1),
-            p_str(30, &dtype),
-            p_str(31, &brand),
-            p_str(32, &dtype),
-            p_str(33, &dtype),
-            p_str(34, &brand),
-            p_str(35, &brand),
-            p_str(36, &brand),
-            p_s(38, 31),
-        ];
-        let device_info = proto(&mobile_fields);
-        let env = proto(&[
-            p_s(1, env_launch as i64),
-            p_s(2, 247235599),
-            p_s(3, 247235596),
-            p_s(5, 7),
-            p_str(6, "v04.10.03.04-bugfix"),
-            p_s(7, env_pid as i64),
-            p_str(8, &get("channel")),
-            p_bytes(12, device_info),
-            p_bytes(13, proto(&[p_s(1, ts as i64), p_s(2, -2), p_s(4, 200)])),
-            p_str(14, &version),
-        ]);
-        let message = proto(&[
+        let counter_block = if self.legacy_envelope {
+            proto(&[p_s(1, 1), p_s(2, 1), p_s(3, 1), p_s(5, 1)])
+        } else {
+            proto(&[p_s(1, 305), p_s(2, 4), p_s(3, 694367), p_s(5, 1621072674)])
+        };
+        let env = if self.legacy_envelope {
+            // Kotlin `Signer.kt` `medusaV5` (commit 101dc55) before PR #122:
+            // 14 `env` fields and 14 `env.device` fields, `f5` is the bare
+            // process nonce and `f13`/`f16` are absent.
+            let device = proto(&[
+                p_s(1, 1),
+                p_s(2, 2),
+                p_str(3, "8662"),
+                p_str(4, &get("device_id")),
+                p_str(5, &self.process_nonce),
+                p_str(6, "!noperm!"),
+                p_str(12, "Asia/Shanghai,8"),
+                p_str(13, "zh_CN"),
+                p_str(22, &get("os_version")),
+                p_s(25, self.process_started),
+                p_str(30, &dtype),
+                p_str(31, &brand),
+                p_str(32, &dtype),
+                p_str(34, &brand),
+            ]);
+            proto(&[
+                p_str(6, "v04.10.03.04-bugfix"),
+                p_str(8, &get("channel")),
+                p_bytes(12, device),
+                p_str(14, &version),
+            ])
+        } else {
+            let env_launch = (self.rand_f64() * 21.0) as i32 + 100;
+            let env_pid = (self.rand_f64() * 2000.0) as i32 + 10001;
+            let mobile_fields = vec![
+                p_s(1, 1),
+                p_s(2, 2),
+                p_str(3, "8662"),
+                p_str(4, &get("device_id")),
+                p_str(5, &self.device_token),
+                p_str(6, "!noperm!"),
+                p_s(7, -888888),
+                p_s(8, -888888),
+                p_s(9, 3),
+                p_s(10, -888888),
+                p_str(11, "!notset!"),
+                p_str(12, "Asia/Shanghai,8"),
+                p_str(13, "zh_CN"),
+                p_s(14, 4),
+                PField { tag: 16, value: PVal::Float(0f32) },
+                PField { tag: 17, value: PVal::Float(0f32) },
+                PField { tag: 18, value: PVal::Float(0f32) },
+                PField { tag: 19, value: PVal::Float(0f32) },
+                PField { tag: 20, value: PVal::Float(0f32) },
+                PField { tag: 21, value: PVal::Float(0f32) },
+                p_str(22, &get("os_version")),
+                p_s(23, 41),
+                p_s(24, 36),
+                p_s(25, self.process_started),
+                p_s(26, self.process_started),
+                p_s(27, self.process_started),
+                p_s(28, (self.clock)()),
+                p_s(29, -1),
+                p_str(30, &dtype),
+                p_str(31, &brand),
+                p_str(32, &dtype),
+                p_str(33, &dtype),
+                p_str(34, &brand),
+                p_str(35, &brand),
+                p_str(36, &brand),
+                p_s(38, 31),
+            ];
+            let device_info = proto(&mobile_fields);
+            proto(&[
+                p_s(1, env_launch as i64),
+                p_s(2, 247235599),
+                p_s(3, 247235596),
+                p_s(5, 7),
+                p_str(6, "v04.10.03.04-bugfix"),
+                p_s(7, env_pid as i64),
+                p_str(8, &get("channel")),
+                p_bytes(12, device_info),
+                p_bytes(13, proto(&[p_s(1, ts as i64), p_s(2, -2), p_s(4, 200)])),
+                p_str(14, &version),
+            ])
+        };
+        let mut message_fields: Vec<PField> = vec![
             p_bytes(1, hex_decode(V5_MAGIC_HEX)),
             p_s(2, 5),
             p_s(3, Self::unsigned(self.rand())),
@@ -783,11 +838,12 @@ impl Signer {
             p_s(12, ts as i64),
             p_bytes(13, f13.to_vec()),
             p_bytes(14, query[..6].to_vec()),
-            p_bytes(
-                15,
-                proto(&[p_s(1, 305), p_s(2, 4), p_s(3, 694367), p_s(5, 1621072674)]),
-            ),
-            p_str(16, &self.device_token),
+            p_bytes(15, counter_block),
+        ];
+        if !self.legacy_envelope {
+            message_fields.push(p_str(16, &self.device_token));
+        }
+        message_fields.extend([
             p_s(17, ts as i64),
             p_str(20, "none"),
             p_s(21, V5_FIELD21),
@@ -797,12 +853,13 @@ impl Signer {
                 r#"{"cmr":16777216,"cmr2":16777216,"un_h":11,"vpn":0,"kd":0,"dyn":"","do":1,"tk":true}"#,
             ),
         ]);
+        let message = proto(&message_fields);
         let nonce = self.rand();
         let key = hex_decode(V5_SIGNKEY_HEX);
         let hash = sm3(&[key.clone(), le32(nonce).to_vec(), key.clone()].concat());
         let high = ((nonce as u32) >> 16) & 0xff;
         let seed = le32(
-            (!(((high << 11) | ((nonce as u32) >> 24)) ^ (high >> 5) ^ high)) as u32 as i32,
+            (!(((high << 11) | ((nonce as u32) >> 24)) ^ (high >> 5) ^ high)) as i32,
         );
         let mut transformed = [flags.clone(), Self::xmxor(&message, &hash)].concat();
         transformed.reverse();

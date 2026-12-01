@@ -6,6 +6,9 @@ pub mod image_proxy;
 pub mod phone_input;
 pub mod stream_proxy;
 
-pub use image_proxy::fetch_image;
-pub use phone_input::{router as phone_router, SSDP_DESCRIPTION};
-pub use stream_proxy::{router as stream_router, StreamState};
+pub use image_proxy::{fetch_image, ImageCache, Image};
+pub use phone_input::{
+    router as phone_router, start_phone_input, validate_lan_ipv4, PhoneInputSession,
+    SSDP_DESCRIPTION,
+};
+pub use stream_proxy::{router as stream_router, StreamSlots, StreamState};

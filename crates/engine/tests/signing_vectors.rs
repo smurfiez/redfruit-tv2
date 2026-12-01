@@ -57,7 +57,13 @@ fn v5_carrier_matches_all_four_timestamp_variants() {
 }
 
 // --- signing-v5-playback-312.json + envelope.json: exact x-medusa ----------
-fn check_playback_fixture(name: &str) {
+//
+// `signing-v5-playback-312.json` predates PR #122 and therefore carries the
+// earlier `medusaV5` envelope: 14 `env.device` fields, eight zero flag bytes,
+// the bare process nonce and no `f16` (Kotlin `SIGNING_V5.md`, "Medusa device
+// envelope completeness", 2026-11-25). `signing-v5-playback-envelope.json` is
+// the same request resealed with the reviewed 36-field envelope.
+fn check_playback_fixture(name: &str, legacy_envelope: bool) {
     let fx = load(name);
     let order = fx["queryOrder"].as_array().unwrap();
     let vals = fx["identity"].as_object().unwrap();
@@ -69,12 +75,21 @@ fn check_playback_fixture(name: &str) {
         })
         .collect();
     let body = b64_decode(fx["body"].as_str().unwrap());
-    let signer = V5Signer::new(
-        Box::new(|| 1_800_000_000_000),
-        identity.clone(),
-        Box::new(|| 0.5),
-        "synthetic".to_string(),
-    );
+    let signer = if legacy_envelope {
+        V5Signer::new_legacy(
+            Box::new(|| 1_800_000_000_000),
+            identity.clone(),
+            Box::new(|| 0.5),
+            "synthetic".to_string(),
+        )
+    } else {
+        V5Signer::new(
+            Box::new(|| 1_800_000_000_000),
+            identity.clone(),
+            Box::new(|| 0.5),
+            "synthetic".to_string(),
+        )
+    };
     let req = signer.sign_playback("https://example.test/model", &identity, Some(&body), 1_800_000_000_000);
     assert_eq!(fx["url"].as_str().unwrap(), req.url, "{name} url");
     let expected = fx["headers"].as_object().unwrap();
@@ -93,19 +108,15 @@ fn check_playback_fixture(name: &str) {
     }
 }
 
-// NOTE: signing-v5-playback-312.json is a legacy pre-PR#122 reseal whose x-medusa
-// check word (0x1806cc01) is inconsistent with the standard check formula and is
-// NOT produced by the Kotlin Signer (SignerV5Test only asserts envelope.json). It is
-// kept as a documented non-oracle artifact and ignored rather than faked.
 #[test]
-#[ignore = "legacy non-oracle reseal; not produced by Kotlin Signer commit 101dc55"]
 fn v5_playback_312_matches_exact_medusa() {
-    check_playback_fixture("signing-v5-playback-312.json");
+    // Wire field 21 = 312 must survive byte-for-byte in the legacy envelope.
+    check_playback_fixture("signing-v5-playback-312.json", true);
 }
 
 #[test]
 fn v5_playback_envelope_matches_exact_medusa() {
-    check_playback_fixture("signing-v5-playback-envelope.json");
+    check_playback_fixture("signing-v5-playback-envelope.json", false);
 }
 
 // --- signing.json: every row hash/gorgon/helios/medusa byte-for-byte --------
