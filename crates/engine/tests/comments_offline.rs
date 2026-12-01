@@ -2,64 +2,94 @@
 //! Offline comments + timed danmaku tests.
 
 #[test]
-fn app_comments_validates_series_episode_match_and_cursor_advance() {
-    let series = "s1";
-    let episode = "e1";
-    let body = r#"{"common":{"group_id":"e1"},"expand":{"book_id":"s1"},"comments":[{"id":"c1","author":"u1","content":"hi","floor":1}]}"#;
-    let page = redfruit_engine::social::comments::app_comments(series, episode, body, 1).unwrap();
-    assert_eq!(page.comments.len(), 1);
-    assert_eq!(page.comments[0].id, "c1");
+fn app_comments_parses_rows_filters_status_and_reports_cursor() {
+    let body = r#"{
+        "common":{"group_id":"e1"},
+        "expand":{"book_id":"s1"},
+        "cursor":"c2",
+        "has_more":true,
+        "comments":[
+            {"id":"c1","user":{"nickname":"Fan"},"content":"great show","floor":1,
+             "likes":7,"create_time":1700000000,"status":1},
+            {"id":"c2","user_name":"Spam","content":"removed","status":0}
+        ]
+    }"#;
+    let page = redfruit_engine::social::comments::app_comments("s1", "e1", body, 1).unwrap();
+    assert_eq!(1, page.comments.len(), "status != 1 rows must be dropped");
+    let first = &page.comments[0];
+    assert_eq!("c1", first.id);
+    assert_eq!("Fan", first.author);
+    assert_eq!("great show", first.content);
+    assert_eq!(1, first.floor);
+    assert_eq!(7, first.likes);
+    assert_eq!(1_700_000_000_000, first.created_at_ms, "seconds become millis");
+    assert_eq!(Some("c2".to_string()), page.next_cursor);
     assert!(page.has_more);
-
-    let next = redfruit_engine::social::comments::app_comments(series, episode, body, 2).unwrap();
-    assert!(next.comments.is_empty());
-    assert!(!next.has_more);
 }
 
 #[test]
 fn app_comments_rejects_mismatched_series_or_episode() {
-    let body = r#"{"common":{"group_id":"wrong_ep"},"expand":{"book_id":"s1"}}"#;
-    let res = redfruit_engine::social::comments::app_comments("s1", "e1", body, 1);
-    assert!(res.is_err());
+    let body = r#"{"common":{"group_id":"wrong_ep"},"expand":{"book_id":"s1"},"comments":[]}"#;
+    assert!(redfruit_engine::social::comments::app_comments("s1", "e1", body, 1).is_err());
 
-    let body2 = r#"{"common":{"group_id":"e1"},"expand":{"book_id":"wrong_series"}}"#;
-    let res2 = redfruit_engine::social::comments::app_comments("s1", "e1", body2, 1);
-    assert!(res2.is_err());
+    let body2 = r#"{"common":{"group_id":"e1"},"expand":{"book_id":"wrong_series"},"comments":[]}"#;
+    assert!(redfruit_engine::social::comments::app_comments("s1", "e1", body2, 1).is_err());
+}
+
+#[test]
+fn app_comments_without_a_comment_array_is_an_error() {
+    let body = r#"{"common":{"group_id":"e1"},"expand":{"book_id":"s1"}}"#;
+    let error = redfruit_engine::social::comments::app_comments("s1", "e1", body, 1).unwrap_err();
+    assert!(
+        error.to_string().contains("no comment array"),
+        "unexpected: {error}"
+    );
 }
 
 #[test]
 fn timed_danmaku_sets_at_end_when_next_reaches_duration() {
-    let series = "s1";
-    let episode = "e1";
-    let duration_ms: u64 = 5000;
-    let body = serde_json::json!({
-        "common": { "group_id": "e1" },
-        "danmaku": [
-            { "time_ms": 1000, "text": "hi", "color": "ffffff", "author": "u1" }
+    let body = r##"{
+        "common":{"group_id":"e1"},
+        "extra":{"next_query_danmaku_list_time":4000},
+        "danmaku":[
+            {"id":"d1","time_ms":1500,"content":"nice","color":"#ff0000","user_name":"Fan"}
         ]
-    }).to_string();
-    let start_ms: u64 = 1000;
-    let win = redfruit_engine::social::comments::timed_danmaku(series, episode, start_ms, duration_ms, &body, 1).unwrap();
-    assert!(!win.at_end);
-    assert_eq!(win.next_query_ms, duration_ms - 1);
+    }"##;
+    let window =
+        redfruit_engine::social::comments::timed_danmaku("s1", "e1", 1000, 5000, body, 1).unwrap();
+    assert_eq!(1, window.items.len());
+    assert_eq!(1500, window.items[0].time_ms);
+    assert_eq!("#ff0000", window.items[0].color);
+    assert_eq!(4000, window.next_query_ms);
+    assert!(!window.at_end);
 
-    let next = redfruit_engine::social::comments::timed_danmaku(series, episode, duration_ms, duration_ms, &body, 2);
-    assert!(next.is_err()); // start_ms >= duration_ms
+    let last = r#"{
+        "common":{"group_id":"e1"},
+        "extra":{"next_query_danmaku_list_time":5000},
+        "danmaku":[]
+    }"#;
+    let window =
+        redfruit_engine::social::comments::timed_danmaku("s1", "e1", 4000, 5000, last, 2).unwrap();
+    assert!(window.at_end);
+    assert_eq!(5000, window.next_query_ms);
 }
 
 #[test]
 fn timed_danmaku_rejects_start_at_or_past_duration() {
-    let body = r#"{"common":{"group_id":"e1"}}"#;
-    let res = redfruit_engine::social::comments::timed_danmaku("s1", "e1", 5000, 5000, body, 1);
-    assert!(res.is_err());
-    let res2 = redfruit_engine::social::comments::timed_danmaku("s1", "e1", 6000, 5000, body, 1);
-    assert!(res2.is_err());
+    let body = r#"{"common":{"group_id":"e1"},"danmaku":[]}"#;
+    assert!(redfruit_engine::social::comments::timed_danmaku("s1", "e1", 5000, 5000, body, 1).is_err());
+    assert!(redfruit_engine::social::comments::timed_danmaku("s1", "e1", 6000, 5000, body, 1).is_err());
 }
 
 #[test]
-fn public_comments_fallback_parses_html() {
-    let body = "<html><body>stub</body></html>";
-    let page = redfruit_engine::social::comments::public_comments_fallback("s1", "e1", body).unwrap();
-    assert!(page.comments.is_empty());
+fn public_comments_fallback_extracts_ssr_blocks() {
+    let body = r#"<html><body>
+        <li class="comment"><span>first take</span></li>
+        <li class="comment"><span>second take</span></li>
+    </body></html>"#;
+    let page =
+        redfruit_engine::social::comments::public_comments_fallback("s1", "e1", body).unwrap();
+    assert_eq!(2, page.comments.len());
+    assert_eq!("first take", page.comments[0].content);
     assert!(!page.has_more);
 }

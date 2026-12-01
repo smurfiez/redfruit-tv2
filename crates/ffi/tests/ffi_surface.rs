@@ -202,11 +202,113 @@ async fn real_engine_reports_unwired_operations_explicitly() {
         .expect_err("a credentials blob without a cookie cannot reach the account API");
     assert!(error.to_string().contains("no cookie"), "got: {error}");
 
-    let error = engine
-        .ranking("hot_drama".into(), 1)
+}
+
+/// The discover/suggest/ranking/comment surfaces parse real upstream shapes.
+#[tokio::test]
+async fn real_engine_parses_discover_suggest_ranking_and_comments() {
+    use wiremock::matchers::{method, path, query_param};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    let _guard = seam().await;
+    let server = MockServer::start().await;
+
+    Mock::given(method("GET"))
+        .and(path("/reading/distribution/category/landpage/v/"))
+        .and(query_param("category_id", "7"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "data": {
+                "items": [{"id": "s9", "title": "Category Pick", "episode_count": 3}],
+                "has_more": true
+            }
+        })))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/reading/distribution/category/landpage/v/"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "data": {"categories": [{
+                "id": "7", "name": "Drama",
+                "topics": [{"id": "t1", "name": "Romance"}]
+            }]}
+        })))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/reading/bookapi/search/suggest/v1/"))
+        .and(query_param("query", "dr"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "data": {"suggest_words": ["drama", "dragon", "drama"]}
+        })))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/reading/bookapi/rank/list/v1/"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "data": {"list": [{"id": "s2", "title": "Ranked One"}]}
+        })))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/reading/bookapi/comment/list/v1/"))
+        .and(query_param("comment_source", "601"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "common": {"group_id": "e1"},
+            "extra": {"next_query_danmaku_list_time": 9000},
+            "danmaku": [{"id": "d1", "time_ms": 1200, "content": "lol", "color": "#00ff00"}]
+        })))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/reading/bookapi/comment/list/v1/"))
+        .and(query_param("comment_source", "4"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "common": {"group_id": "e1"},
+            "expand": {"book_id": "s1"},
+            "cursor": "next",
+            "comments": [{"id": "c1", "user_name": "Fan", "content": "great", "likes": 3}]
+        })))
+        .mount(&server)
+        .await;
+
+    std::env::set_var("REDFRUIT_API_BASE", server.uri());
+    let engine = redfruit_ffi::real_engine::RealEngine::new().expect("engine");
+
+    let tabs = engine.discover_categories().await.expect("categories");
+    assert_eq!(1, tabs.len());
+    assert_eq!("Drama", tabs[0].label);
+    assert_eq!("Romance", tabs[0].topics[0].label);
+
+    let page = engine
+        .discover_feed("7".into(), None, 1, None)
         .await
-        .expect_err("ranking has no card parser yet");
-    assert!(error.to_string().contains("not wired"), "got: {error}");
+        .expect("discover feed");
+    assert_eq!("Category Pick", page.items[0].title);
+    assert!(page.has_more);
+
+    let terms = engine.suggest("dr".into()).await.expect("suggest");
+    assert_eq!(vec!["drama".to_string(), "dragon".to_string()], terms);
+
+    let ranked = engine.ranking("hot_drama".into(), 1).await.expect("ranking");
+    assert_eq!("Ranked One", ranked.items[0].title);
+
+    let comments = engine
+        .comments("s1".into(), "e1".into(), None)
+        .await
+        .expect("comments");
+    assert_eq!(1, comments.comments.len());
+    assert_eq!("Fan", comments.comments[0].user_name);
+    assert_eq!(3, comments.comments[0].likes);
+    assert!(!comments.at_end);
+
+    let danmaku = engine
+        .timed_danmaku("s1".into(), "e1".into(), 1000, 10000, None)
+        .await
+        .expect("danmaku");
+    assert_eq!("lol", danmaku.items[0].text);
+    assert_eq!(1200, danmaku.items[0].at_ms);
+    assert_eq!(Some("9000".to_string()), danmaku.next_cursor);
+    assert!(!danmaku.at_end);
 }
 
 #[tokio::test]

@@ -10,7 +10,11 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, RwLock};
 
 use anyhow::{bail, Context};
+use redfruit_engine::catalog::home::{categories_from, discover_page};
+use redfruit_engine::catalog::ranking::ranking_page;
+use redfruit_engine::catalog::suggest::suggest_from;
 use redfruit_engine::catalog::{detail_merge, home_feed, search_feed};
+use redfruit_engine::social::comments::{app_comments, timed_danmaku};
 use redfruit_engine::crypto::media_crypto::{prepare, Prepared};
 use redfruit_engine::error::EngineError;
 use redfruit_engine::http::{build_http_client, HttpClient};
@@ -166,9 +170,6 @@ fn engine_error_to_anyhow(error: EngineError) -> anyhow::Error {
     anyhow::anyhow!(error)
 }
 
-fn unwired(method: &str) -> anyhow::Error {
-    anyhow::anyhow!("{method} is not wired to a live transport yet")
-}
 
 fn to_card(dto: redfruit_engine::catalog::SeriesCard) -> SeriesCardDto {
     SeriesCardDto {
@@ -336,6 +337,33 @@ impl RealEngine {
             token,
             server,
         })
+    }
+
+    /// Category/topic landpage path, shared by `discover_categories` and
+    /// `discover_feed`.
+    const LANDPAGE: &'static str = "/reading/distribution/category/landpage/v/";
+
+    /// Fetch the SSR player page and parse its comment blocks.
+    async fn ssr_comments(
+        &self,
+        series_id: &str,
+        episode_id: &str,
+    ) -> anyhow::Result<redfruit_engine::social::comments::CommentPage> {
+        let base = std::env::var("REDFRUIT_WEB_BASE")
+            .unwrap_or_else(|_| "https://hongguoduanju.com".to_string());
+        let url = format!(
+            "{}/player/{}/{}",
+            base.trim_end_matches('/'),
+            urlencode(series_id),
+            urlencode(episode_id)
+        );
+        let response = self.client.get(&url).send().await?;
+        if !response.status().is_success() {
+            bail!("ssr comment page answered {}", response.status());
+        }
+        let html = response.text().await?;
+        redfruit_engine::social::comments::public_comments_fallback(series_id, episode_id, &html)
+            .map_err(engine_error_to_anyhow)
     }
 
     /// Account cookie from the credentials blob the QR flow handed out.
@@ -592,25 +620,81 @@ impl EngineApi for RealEngine {
     }
 
     fn discover_categories(&self) -> BoxFuture<'_, anyhow::Result<Vec<CategoryTabDto>>> {
-        Box::pin(async move { Err(unwired("discover_categories")) })
+        Box::pin(async move {
+            let path = format!("{}?aid=8662", Self::LANDPAGE);
+            let body = self.get(&self.url(&path)).await?;
+            let tabs = categories_from(&body).map_err(engine_error_to_anyhow)?;
+            Ok(tabs
+                .into_iter()
+                .map(|tab| CategoryTabDto {
+                    id: tab.id,
+                    label: tab.label,
+                    topics: tab
+                        .topics
+                        .into_iter()
+                        .map(|topic| TopicChipDto {
+                            id: topic.id,
+                            label: topic.label,
+                        })
+                        .collect(),
+                })
+                .collect())
+        })
     }
 
     fn discover_feed(
         &self,
-        _category_id: String,
-        _topic_id: Option<String>,
-        _page: i32,
-        _cursor: Option<String>,
+        category_id: String,
+        topic_id: Option<String>,
+        page: i32,
+        cursor: Option<String>,
     ) -> BoxFuture<'_, anyhow::Result<CatalogPageDto>> {
-        Box::pin(async move { Err(unwired("discover_feed")) })
+        Box::pin(async move {
+            let mut path = format!(
+                "{}?aid=8662&category_id={}&page={}",
+                Self::LANDPAGE,
+                urlencode(&category_id),
+                page
+            );
+            if let Some(topic_id) = topic_id.as_deref() {
+                path.push_str(&format!("&topic_id={}", urlencode(topic_id)));
+            }
+            if let Some(cursor) = cursor.as_deref() {
+                path.push_str(&format!("&cursor={}", urlencode(cursor)));
+            }
+            let body = self.get(&self.url(&path)).await?;
+            discover_page(&body, page)
+                .map(to_page)
+                .map_err(engine_error_to_anyhow)
+        })
     }
 
-    fn suggest(&self, _query: String) -> BoxFuture<'_, anyhow::Result<Vec<String>>> {
-        Box::pin(async move { Err(unwired("suggest")) })
+    fn suggest(&self, query: String) -> BoxFuture<'_, anyhow::Result<Vec<String>>> {
+        Box::pin(async move {
+            if query.trim().is_empty() {
+                return Ok(Vec::new());
+            }
+            let path = format!(
+                "/reading/bookapi/search/suggest/v1/?query={}&aid=8662",
+                urlencode(&query)
+            );
+            let body = self.get(&self.url(&path)).await?;
+            suggest_from(&body).map_err(engine_error_to_anyhow)
+        })
     }
 
-    fn ranking(&self, _board: String, _page: i32) -> BoxFuture<'_, anyhow::Result<CatalogPageDto>> {
-        Box::pin(async move { Err(unwired("ranking")) })
+    fn ranking(&self, board: String, page: i32) -> BoxFuture<'_, anyhow::Result<CatalogPageDto>> {
+        Box::pin(async move {
+            let path = format!(
+                "/reading/bookapi/rank/list/v1/?board={}&page={}&aid=8662",
+                urlencode(&board),
+                page
+            );
+            let body = self.get(&self.url(&path)).await?;
+            ranking_page(&body, page)
+                .map(to_page)
+                .map_err(engine_error_to_anyhow)
+        })
     }
 
     fn start_stream_proxy(
@@ -727,22 +811,82 @@ impl EngineApi for RealEngine {
 
     fn comments(
         &self,
-        _series_id: String,
-        _episode_id: String,
-        _cursor: Option<String>,
+        series_id: String,
+        episode_id: String,
+        cursor: Option<String>,
     ) -> BoxFuture<'_, anyhow::Result<CommentPageDto>> {
-        Box::pin(async move { Err(unwired("comments")) })
+        Box::pin(async move {
+            let mut path = format!(
+                "/reading/bookapi/comment/list/v1/?comment_source=4&server_channel=18&group_type=30&comment_type=4&sort=1&count=20&aid=8662&book_id={}&group_id={}",
+                urlencode(&series_id),
+                urlencode(&episode_id)
+            );
+            if let Some(cursor) = cursor.as_deref() {
+                path.push_str(&format!("&cursor={}", urlencode(cursor)));
+            }
+
+            let page = match self.get(&self.url(&path)).await {
+                Ok(body) => app_comments(&series_id, &episode_id, &body, 1)
+                    .map_err(engine_error_to_anyhow),
+                // The app-comment endpoint is anonymous but not always reachable;
+                // the SSR player page carries the same thread.
+                Err(primary) => match self.ssr_comments(&series_id, &episode_id).await {
+                    Ok(page) => Ok(page),
+                    Err(_) => Err(primary),
+                },
+            }?;
+            Ok(CommentPageDto {
+                comments: page
+                    .comments
+                    .into_iter()
+                    .map(|comment| CommentDto {
+                        id: comment.id,
+                        user_name: comment.author,
+                        text: comment.content,
+                        likes: comment.likes,
+                        created_at_ms: comment.created_at_ms,
+                    })
+                    .collect(),
+                next_cursor: page.next_cursor,
+                at_end: !page.has_more,
+            })
+        })
     }
 
     fn timed_danmaku(
         &self,
-        _series_id: String,
-        _episode_id: String,
-        _start_ms: u64,
-        _duration_ms: u64,
+        series_id: String,
+        episode_id: String,
+        start_ms: u64,
+        duration_ms: u64,
         _cursor: Option<String>,
     ) -> BoxFuture<'_, anyhow::Result<DanmakuWindowDto>> {
-        Box::pin(async move { Err(unwired("timed_danmaku")) })
+        Box::pin(async move {
+            let path = format!(
+                "/reading/bookapi/comment/list/v1/?comment_source=601&server_channel=1000&group_type=30&comment_type=20&sort=1&count=90&aid=8662&book_id={}&group_id={}&start_ms={}",
+                urlencode(&series_id),
+                urlencode(&episode_id),
+                start_ms
+            );
+            let body = self.get(&self.url(&path)).await?;
+            let window = timed_danmaku(&series_id, &episode_id, start_ms, duration_ms, &body, 1)
+                .map_err(engine_error_to_anyhow)?;
+            Ok(DanmakuWindowDto {
+                items: window
+                    .items
+                    .into_iter()
+                    .map(|item| DanmakuDto {
+                        id: item.id,
+                        text: item.text,
+                        at_ms: item.time_ms,
+                        color: Some(item.color),
+                    })
+                    .collect(),
+                // The danmaku cursor is a wall-clock position, not an opaque token.
+                next_cursor: Some(window.next_query_ms.to_string()),
+                at_end: window.at_end,
+            })
+        })
     }
 
     fn account_profile(
