@@ -269,7 +269,7 @@ class _DiscoverScreenState extends ConsumerState<DiscoverScreen> {
               imageUrl: card.coverUrl,
               title: card.title,
               badge: card.badge.isEmpty ? null : card.badge,
-              onSelect: () => context.go('/detail/${card.id}'),
+              onSelect: () => context.push('/detail/${card.id}'),
               onFocused: () => _controller.onCardFocused(index, columns),
             );
           },

@@ -331,7 +331,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
               subtitle: card.score,
               badge: card.badge.isEmpty ? null : card.badge,
               focusNode: index == 0 ? _firstResult : null,
-              onSelect: () => context.go('/detail/${card.id}'),
+              onSelect: () => context.push('/detail/${card.id}'),
             );
           },
         );

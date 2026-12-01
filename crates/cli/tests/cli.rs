@@ -107,7 +107,7 @@ async fn home_fetches_and_prints_cards() {
 async fn search_fetches_and_prints_cards() {
     let server = MockServer::start().await;
     Mock::given(method("GET"))
-        .and(path("/reading/bookapi/search/page/v1/"))
+        .and(path("/reading/bookapi/search/tab/v"))
         .respond_with(ResponseTemplate::new(200).set_body_string(SEARCH_BODY))
         .mount(&server)
         .await;

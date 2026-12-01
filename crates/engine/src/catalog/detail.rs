@@ -68,6 +68,14 @@ fn normalize_envelope(j: Value) -> Value {
     }) else {
         return j;
     };
+    // Only the App shape is rewritten; a canonical body must pass through
+    // untouched, otherwise `episodes` / producer rows at the root are lost.
+    let looks_like_app_book = book.as_object().is_some_and(|book| {
+        book.contains_key("book_name") || book.contains_key("original_book_name")
+    });
+    if !looks_like_app_book {
+        return j;
+    }
     let Some(book) = book.as_object() else {
         return j;
     };
@@ -84,7 +92,13 @@ fn normalize_envelope(j: Value) -> Value {
     alias(&mut out, "series_id", &["book_id", "id"]);
     alias(&mut out, "series_name", &["book_name", "original_book_name"]);
     alias(&mut out, "series_cover", &["thumb_url", "bookshelf_thumb_url"]);
-    alias(&mut out, "synopsis", &["abstract", "description", "book_abstract"]);
+    // `card_from` reads the synopsis from `series_intro`, so the App `abstract`
+    // has to land there — aliasing a `synopsis` key would be dead.
+    alias(
+        &mut out,
+        "series_intro",
+        &["abstract", "book_abstract_v2", "description", "book_abstract"],
+    );
     alias(&mut out, "episode_cnt", &["chapter_number", "serial_count", "video_cnt"]);
     // `tags` arrives as a comma-joined string; the card parser wants a list.
     if !out.contains_key("category_list") {
@@ -105,6 +119,13 @@ fn normalize_envelope(j: Value) -> Value {
         "code".to_string(),
         j.get("code").cloned().unwrap_or(Value::from(0)),
     );
+    // The same `data` rows are the credit source (`Producers.parse`): the row
+    // whose `book_id` matches the series carries `media_id` (studio) and `author`
+    // (name). Keep the array alongside the inlined book; `field` reads the root
+    // first, so nothing else changes.
+    if data.is_array() {
+        out.insert("data".to_string(), data.clone());
+    }
     Value::Object(out)
 }
 
@@ -152,6 +173,54 @@ pub fn detail_merge(body: &str) -> Result<SeriesDetail, EngineError> {
         upcoming: card.upcoming,
         episodes,
     })
+}
+
+/// Parse the player's `video_detail` body into the ordered episode directory.
+///
+/// This is the missing half of the detail screen: `multi-detail` carries the
+/// metadata and only first/last chapter ids, while the player read carries the
+/// full `video_list` (`vid` / `vid_index` / `title` / `duration`).
+pub fn episodes_from_series(body: &str) -> Result<Vec<EpisodeRef>, EngineError> {
+    if body.trim().is_empty() {
+        return Err(EngineError::EmptyResponse);
+    }
+    let j: Value = serde_json::from_str(body.trim_start_matches('\u{feff}')).map_err(|_| {
+        EngineError::InvalidModel("series response is not recognisable JSON".into())
+    })?;
+    let code = int_of(&j, &["code", "Code"]).unwrap_or(0);
+    if code != 0 {
+        return Err(EngineError::UpstreamRejected {
+            code: code as i32,
+        });
+    }
+    let data = field(&j, "data").unwrap_or(&j);
+    let video = field(data, "video_data").unwrap_or(data);
+    let Some(rows) = field(video, "video_list").and_then(Value::as_array) else {
+        return Ok(Vec::new());
+    };
+    let mut episodes: Vec<EpisodeRef> = Vec::with_capacity(rows.len());
+    for row in rows {
+        let id = text_of(row, &["vid", "id"]).unwrap_or_default();
+        if id.is_empty() {
+            continue;
+        }
+        if row.get("disable_play").and_then(Value::as_bool) == Some(true) {
+            continue;
+        }
+        let number = int_of(row, &["vid_index", "number"]).unwrap_or(0) as u32;
+        episodes.push(EpisodeRef {
+            id,
+            number,
+            // The vendor repeats the series synopsis in every episode `title`,
+            // which is useless on a TV grid; fall back to a short label.
+            title: text_of(row, &["title"])
+                .filter(|title| !title.is_empty() && title.chars().count() <= 24)
+                .unwrap_or_else(|| format!("第{number}集")),
+            duration_ms: int_of(row, &["duration"]).map(|d| d as u64 * 1000),
+        });
+    }
+    episodes.sort_by_key(|episode| episode.number);
+    Ok(episodes)
 }
 
 /// Human status label.
@@ -266,11 +335,17 @@ fn producer_from(root: &Value, series_id: &str) -> Option<ProducerInfo> {
         }
     }
     let rows = field(root, "data").and_then(Value::as_array)?;
-    let row = rows.iter().find(|row| match text_of(row, &["book_id"]) {
-        Some(book_id) => book_id == series_id,
+    // The App envelope carries both `book_id` (the row the caller asked for) and
+    // a distinct `series_id`; either can identify the credit row.
+    let row = rows
+        .iter()
+        .find(|row| {
+            ["book_id", "series_id"]
+                .iter()
+                .any(|key| text_of(row, &[*key]).is_some_and(|id| id == series_id))
+        })
         // A single-row payload already identifies the series it describes.
-        None => rows.len() == 1,
-    })?;
+        .or_else(|| if rows.len() == 1 { rows.first() } else { None })?;
     let name = text_of(row, &["author"])?;
     let media = text_of(row, &["media_id"]).unwrap_or_default();
     Some(ProducerInfo {

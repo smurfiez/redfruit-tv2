@@ -254,7 +254,7 @@ class _EpisodeGridState extends State<EpisodeGrid> {
       return;
     }
     final suffix = _isResume(episode) ? '?startMs=${widget.resumePositionMs}' : '';
-    context.go('/player/${widget.seriesId}/${episode.id}$suffix');
+    context.push('/player/${widget.seriesId}/${episode.id}$suffix');
   }
 
   Future<void> _promptJump() async {

@@ -81,6 +81,8 @@ pub struct RealEngine {
     feed_cursor: tokio::sync::Mutex<FeedCursor>,
     /// `install_id` / `ttreq` / `store-region` cookie string from registration.
     catalog_cookie: RwLock<String>,
+    /// Anonymous guest identity the search endpoints validate, registered lazily.
+    guest: tokio::sync::Mutex<Option<BTreeMap<String, String>>>,
 }
 
 /// Paging state for the single-column feed.
@@ -130,6 +132,7 @@ impl RealEngine {
             feed_flow: tokio::sync::Mutex::new(None),
             feed_cursor: tokio::sync::Mutex::new(FeedCursor::default()),
             catalog_cookie: RwLock::new(String::new()),
+            guest: tokio::sync::Mutex::new(None),
         })
     }
 
@@ -198,6 +201,92 @@ impl RealEngine {
             return Err(engine_error_to_anyhow(EngineError::EmptyResponse));
         }
         Ok(fetch.text)
+    }
+
+    /// Sign and GET an already-complete parameter list.
+    ///
+    /// `device` must carry the identity (`device_id` / `iid` / `cdid`) when the
+    /// endpoint validates it — search is the strict one.
+    async fn signed_get_pairs(
+        &self,
+        path: &str,
+        pairs: &[(String, String)],
+        device: &BTreeMap<String, String>,
+    ) -> anyhow::Result<String> {
+        let device: Vec<(String, String)> =
+            device.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+        let base = format!("{}{}", self.api_base().trim_end_matches('/'), path);
+        let (url, headers) = {
+            let signer = vendor::signer(&device);
+            vendor::signed_get_pairs(&signer, &base, pairs, &device)
+        };
+        let fetch = RequestScope::foreground()
+            .sign_and_fetch_with(&self.client, &url, None, &headers)
+            .await
+            .map_err(engine_error_to_anyhow)?;
+        if fetch.text.trim().is_empty() {
+            return Err(engine_error_to_anyhow(EngineError::EmptyResponse));
+        }
+        Ok(fetch.text)
+    }
+
+    /// Sign and POST a catalog body (the player's `video_detail` read).
+    async fn signed_post_text(
+        &self,
+        path: &str,
+        pairs: &[(String, String)],
+        body: &str,
+        device: &BTreeMap<String, String>,
+    ) -> anyhow::Result<String> {
+        let device: Vec<(String, String)> =
+            device.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+        let base = format!("{}{}", self.api_base().trim_end_matches('/'), path);
+        let (url, headers) = {
+            let signer = vendor::signer(&device);
+            vendor::signed_post(&signer, &base, pairs, body, &device)
+        };
+        let fetch = RequestScope::foreground()
+            .sign_and_fetch_with(&self.client, &url, Some(body), &headers)
+            .await
+            .map_err(engine_error_to_anyhow)?;
+        if fetch.text.trim().is_empty() {
+            return Err(engine_error_to_anyhow(EngineError::EmptyResponse));
+        }
+        Ok(fetch.text)
+    }
+
+    /// The guest identity search/suggest require, registering once on first use.
+    async fn ensure_guest(&self) -> anyhow::Result<BTreeMap<String, String>> {
+        let mut slot = self.guest.lock().await;
+        if let Some(existing) = slot.as_ref() {
+            return Ok(existing.clone());
+        }
+        let registered = redfruit_engine::identity::register::register_new_with(&self.client)
+            .await
+            .map_err(engine_error_to_anyhow)?;
+        let mut map = BTreeMap::new();
+        map.insert("device_id".to_string(), registered.registered.device_id.clone());
+        map.insert("iid".to_string(), registered.registered.install_id.clone());
+        map.insert("cdid".to_string(), registered.identity.cdid.clone());
+        map.insert("openudid".to_string(), registered.identity.openudid.clone());
+        let cookie = registered
+            .registered
+            .cookies
+            .iter()
+            .filter(|(name, _)| {
+                matches!(
+                    name.as_str(),
+                    "install_id" | "ttreq" | "store-region" | "store-region-src"
+                )
+            })
+            .map(|(name, value)| format!("{name}={value}"))
+            .collect::<Vec<_>>()
+            .join("; ");
+        if !cookie.is_empty() {
+            *self.catalog_cookie.write().expect("cookie lock") = cookie;
+        }
+        *slot = Some(map.clone());
+        Ok(map)
     }
 
     async fn get(&self, url: &str) -> anyhow::Result<String> {
@@ -693,7 +782,7 @@ impl EngineApi for RealEngine {
                 .await
                 .map_err(engine_error_to_anyhow)?;
 
-            let parsed = if matches!(flow, Some(_)) {
+            let parsed = if flow.is_some() {
                 home_cell_feed(&body, page)
             } else {
                 home_feed(&body)
@@ -718,17 +807,19 @@ impl EngineApi for RealEngine {
 
     fn search(&self, query: String, page: i32) -> BoxFuture<'_, anyhow::Result<CatalogPageDto>> {
         Box::pin(async move {
-            // `/search/tab/v` is the App search endpoint; `/search/page/v1` is the
-            // web one and answers a blank 200 to a signed App request.
+            // `/search/tab/v` validates the guest identity and the full device
+            // fingerprint; without them it answers `100103 PARAM_INVALID`.
+            let guest = self.ensure_guest().await?;
+            let pairs = vendor::search_params(
+                &guest,
+                now_ms(),
+                &query,
+                20,
+                i64::from(page.max(1) - 1) * 20,
+                "11",
+            );
             let body = self
-                .signed_get_text(
-                    "/reading/bookapi/search/tab/v",
-                    &[
-                        ("query", query),
-                        ("offset", ((page.max(1) - 1) * 20).to_string()),
-                        ("tab_type", "11".to_string()),
-                    ],
-                )
+                .signed_get_pairs("/reading/bookapi/search/tab/v", &pairs, &guest)
                 .await?;
             search_feed(&body)
                 .map(to_page)
@@ -741,12 +832,38 @@ impl EngineApi for RealEngine {
             let body = self
                 .signed_get_text(
                     "/reading/bookapi/multi-detail/v1/",
-                    &[("book_id", series_id), ("book_type", "2".to_string())],
+                    &[("book_id", series_id.clone()), ("book_type", "2".to_string())],
                 )
                 .await?;
-            detail_merge(&body)
-                .map(to_detail)
-                .map_err(engine_error_to_anyhow)
+            let mut detail = detail_merge(&body).map_err(engine_error_to_anyhow)?;
+            // `multi-detail` carries the metadata but not the episode directory.
+            // The player's own read does, so fetch it when the list is empty.
+            if detail.episodes.is_empty() {
+                if let Ok(guest) = self.ensure_guest().await {
+                    let pairs = vendor::catalog_params(&guest, now_ms());
+                    let payload = vendor::series_body(&series_id);
+                    if let Ok(raw) = self
+                        .signed_post_text(
+                            "/novel/player/video_detail/v1/",
+                            &pairs,
+                            &payload,
+                            &guest,
+                        )
+                        .await
+                    {
+                        if let Ok(episodes) =
+                            redfruit_engine::catalog::detail::episodes_from_series(&raw)
+                        {
+                            if !episodes.is_empty() {
+                                detail.total_episodes =
+                                    detail.total_episodes.max(episodes.len() as u32);
+                                detail.episodes = episodes;
+                            }
+                        }
+                    }
+                }
+            }
+            Ok(to_detail(detail))
         })
     }
 
@@ -960,23 +1077,42 @@ impl EngineApi for RealEngine {
             if query.trim().is_empty() {
                 return Ok(Vec::new());
             }
-            let path = format!(
-                "/reading/bookapi/search/suggest/v1/?query={}&aid=8662",
-                urlencode(&query)
-            );
-            let body = self.get(&self.url(&path)).await?;
-            suggest_from(&body).map_err(engine_error_to_anyhow)
+            // Suggestions use `q` (not `query`) and the same guest identity, and
+            // an empty body simply means "no suggestions".
+            let guest = self.ensure_guest().await?;
+            let pairs = vendor::suggest_params(&guest, now_ms(), &query, 10);
+            let body = match self
+                .signed_get_pairs("/reading/bookapi/search/suggest/v1/", &pairs, &guest)
+                .await
+            {
+                Ok(body) => body,
+                Err(_) => return Ok(Vec::new()),
+            };
+            Ok(suggest_from(&body).unwrap_or_default())
         })
     }
 
     fn ranking(&self, board: String, page: i32) -> BoxFuture<'_, anyhow::Result<CatalogPageDto>> {
         Box::pin(async move {
-            let path = format!(
-                "/reading/bookapi/rank/list/v1/?board={}&page={}&aid=8662",
-                urlencode(&board),
-                page
+            // The ranking page is a bookmall cell read; `board` selects the
+            // content (`all` is the server default).
+            let guest = self.ensure_guest().await?;
+            let pairs = vendor::short_rank_params(
+                &guest,
+                now_ms(),
+                &board,
+                "",
+                i64::from(page.max(1) - 1) * 20,
+                &[],
+                "",
             );
-            let body = self.get(&self.url(&path)).await?;
+            let body = self
+                .signed_get_pairs(
+                    "/reading/bookapi/bookmall/cell/change/v1/",
+                    &pairs,
+                    &guest,
+                )
+                .await?;
             ranking_page(&body, page)
                 .map(to_page)
                 .map_err(engine_error_to_anyhow)

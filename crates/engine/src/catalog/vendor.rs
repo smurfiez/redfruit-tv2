@@ -71,6 +71,26 @@ pub fn catalog_params(device: &BTreeMap<String, String>, now_ms: i64) -> Vec<(St
             .unwrap_or(""),
     );
     push("cdid", device.get("cdid").map(String::as_str).unwrap_or(""));
+    // Fingerprint fields search/suggest validate but the feed ignores. Values
+    // mirror the live anonymous client; `host_abi` follows the identity when the
+    // device map knows it.
+    push(
+        "openudid",
+        device.get("openudid").map(String::as_str).unwrap_or(""),
+    );
+    push(
+        "host_abi",
+        device
+            .get("host_abi")
+            .map(String::as_str)
+            .unwrap_or("armeabi-v7a"),
+    );
+    params.push(("dragon_device_type".into(), "phone".into()));
+    params.push(("pv_player".into(), VERSION_CODE.into()));
+    params.push(("compliance_status".into(), "0".into()));
+    params.push(("need_personal_recommend".into(), "1".into()));
+    params.push(("player_so_load".into(), "1".into()));
+    params.push(("is_android_pad_screen".into(), "0".into()));
     params.push(("_rticket".to_string(), now_ms.max(0).to_string()));
     params
 }
@@ -138,6 +158,51 @@ pub fn encode_query(values: &[(String, String)]) -> String {
         .join("&")
 }
 
+/// Query for the search tab page (`SignedSearchPairsFor`).
+///
+/// Search is the one content endpoint that validates the registered identity, so
+/// `device` must carry `device_id` / `iid` / `cdid` — see
+/// [`crate::identity::register`]. `tab` is the vendor tab (`11` = short drama).
+pub fn search_params(
+    device: &BTreeMap<String, String>,
+    now_ms: i64,
+    query: &str,
+    count: i64,
+    offset: i64,
+    tab: &str,
+) -> Vec<(String, String)> {
+    let mut params = catalog_params(device, now_ms);
+    params.push(("query".into(), query.to_string()));
+    params.push(("tab_type".into(), tab.to_string()));
+    params.push(("count".into(), count.max(1).to_string()));
+    params.push(("offset".into(), offset.max(0).to_string()));
+    params.push(("use_correct".into(), "true".into()));
+    params.push(("bookshelf_search_plan".into(), "4".into()));
+    params.push(("search_source".into(), SEARCH_SOURCE_HOME.into()));
+    params.push(("tab_name".into(), "feed".into()));
+    params.push(("bookstore_tab".into(), "16".into()));
+    params.push(("user_is_login".into(), "0".into()));
+    params
+}
+
+/// Query for search suggestions (`SignedSuggestPairs`): `q`, not `query`.
+pub fn suggest_params(
+    device: &BTreeMap<String, String>,
+    now_ms: i64,
+    prefix: &str,
+    count: i64,
+) -> Vec<(String, String)> {
+    let mut params = catalog_params(device, now_ms);
+    params.push(("q".into(), prefix.to_string()));
+    params.push(("count".into(), count.max(1).to_string()));
+    params.push(("search_source".into(), SEARCH_SOURCE_HOME.into()));
+    params.push(("user_is_login".into(), "0".into()));
+    params
+}
+
+/// Search entered from the home page (first result screen).
+const SEARCH_SOURCE_HOME: &str = "1";
+
 /// Append `values` to `base` as a query string.
 pub fn with_query(base: &str, values: &[(String, String)]) -> String {
     let mut url = match reqwest::Url::parse(base) {
@@ -196,6 +261,103 @@ pub fn signer(device: &crate::crypto::DeviceMap) -> crate::crypto::Signer {
     )
 }
 
+/// The bookmall cell behind the short-drama ranking page.
+pub const SHORT_RANK_CELL: &str = "7470092475068071998";
+
+/// Query for one short-drama ranking page (`SignedShortRankPairs`).
+///
+/// `content` is a `RankContent` id the server publishes (`all` is its default);
+/// `board` is one of that content's boards, empty for the server default.
+pub fn short_rank_params(
+    device: &BTreeMap<String, String>,
+    now_ms: i64,
+    content: &str,
+    board: &str,
+    offset: i64,
+    seen: &[String],
+    session: &str,
+) -> Vec<(String, String)> {
+    let mut params = catalog_params(device, now_ms);
+    params.push(("cell_id".into(), SHORT_RANK_CELL.into()));
+    params.push(("tab_type".into(), "26".into()));
+    params.push((
+        "selected_items".into(),
+        if content.is_empty() { "all".into() } else { content.to_string() },
+    ));
+    if !board.is_empty() {
+        params.push(("sub_selected_items".into(), board.to_string()));
+    }
+    params.push(("offset".into(), offset.max(0).to_string()));
+    params.push(("limit".into(), "0".into()));
+    params.push(("client_req_type".into(), "2".into()));
+    params.push(("client_template".into(), "2".into()));
+    params.push((
+        "unlimited_selector_change_type".into(),
+        if offset > 0 { "2".into() } else { "1".into() },
+    ));
+    if !seen.is_empty() && content != "ranklist_celebrity" {
+        params.push(("filter_ids".into(), seen.join(",")));
+    }
+    if !session.is_empty() {
+        params.push(("session_id".into(), session.to_string()));
+    }
+    params.push(("user_is_login".into(), "0".into()));
+    params
+}
+
+/// Sign a catalog POST (the player's `video_detail` read).
+pub fn signed_post(
+    signer: &crate::crypto::Signer,
+    base: &str,
+    pairs: &[(String, String)],
+    body: &str,
+    device: &crate::crypto::DeviceMap,
+) -> (String, Vec<(String, String)>) {
+    let query: crate::crypto::DeviceMap = pairs
+        .iter()
+        .filter(|(key, _)| key != "_rticket")
+        .cloned()
+        .collect();
+    let (url, headers, _) = signer.sign(base, &query, Some(body.as_bytes()), Some(device), false);
+    (url, catalog_headers(&headers))
+}
+
+/// The JSON body of a `video_detail` read (`SeriesBody`).
+pub fn series_body(series_id: &str) -> String {
+    serde_json::json!({
+        "series_id": series_id,
+        "biz_param": {
+            "caller_scene": "single_col",
+            "detail_page_version": 0,
+            "from_video_id": "",
+            "need_all_video_definition": false,
+            "need_mp4_align": false,
+            "source": 4,
+            "video_id_type": 1,
+        }
+    })
+    .to_string()
+}
+
+/// Sign a catalog GET from an already-complete parameter list.
+///
+/// `_rticket` is dropped: the signer mints its own ticket together with `ts`, and
+/// sending two of them fails validation.
+pub fn signed_get_pairs(
+    signer: &crate::crypto::Signer,
+    base: &str,
+    pairs: &[(String, String)],
+    device: &crate::crypto::DeviceMap,
+) -> (String, Vec<(String, String)>) {
+    let query: crate::crypto::DeviceMap = pairs
+        .iter()
+        .filter(|(key, _)| key != "_rticket")
+        .cloned()
+        .collect();
+    let (url, headers, _) = signer.sign(base, &query, None, Some(device), false);
+    (url, catalog_headers(&headers))
+}
+
 /// Sign a catalog GET: returns the final URL (query included) and the headers.
 ///
 /// `base` must be the endpoint URL without a query string.
@@ -205,15 +367,18 @@ pub fn signed_get(
     values: &[(&str, String)],
     device: &crate::crypto::DeviceMap,
 ) -> (String, Vec<(String, String)>) {
-    let mut query: crate::crypto::DeviceMap = values
+    let mut pairs: Vec<(String, String)> = values
         .iter()
         .map(|(key, value)| ((*key).to_string(), value.clone()))
         .collect();
-    for (key, value) in catalog_params(&device.iter().cloned().collect(), now_ms()) {
-        query.push((key, value));
-    }
-    let (url, headers, _) = signer.sign(base, &query, None, Some(device), false);
-    (url, catalog_headers(&headers))
+    pairs.extend(catalog_params(
+        &device
+            .iter()
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect(),
+        now_ms(),
+    ));
+    signed_get_pairs(signer, base, &pairs, device)
 }
 
 /// Milliseconds since the Unix epoch.
@@ -236,6 +401,68 @@ fn process_nonce() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn search_params_carry_the_identity_and_fingerprint() {
+        let mut device = BTreeMap::new();
+        device.insert("device_id".into(), "1914665926949008".into());
+        device.insert("iid".into(), "1914665927461008".into());
+        device.insert("cdid".into(), "d16cc944".into());
+        device.insert("openudid".into(), "f1dca6ac9df3a159".into());
+        let params = search_params(&device, 1, "完美", 20, 20, "11");
+        let get = |key: &str| {
+            params
+                .iter()
+                .find(|(k, _)| k == key)
+                .map(|(_, v)| v.as_str())
+        };
+        // Without these the endpoint answers 100103 PARAM_INVALID.
+        assert_eq!(get("device_id"), Some("1914665926949008"));
+        assert_eq!(get("iid"), Some("1914665927461008"));
+        assert_eq!(get("cdid"), Some("d16cc944"));
+        assert_eq!(get("openudid"), Some("f1dca6ac9df3a159"));
+        assert_eq!(get("host_abi"), Some("armeabi-v7a"));
+        assert_eq!(get("compliance_status"), Some("0"));
+        assert_eq!(get("query"), Some("完美"));
+        assert_eq!(get("tab_type"), Some("11"));
+        assert_eq!(get("offset"), Some("20"));
+        assert_eq!(get("use_correct"), Some("true"));
+        assert_eq!(get("bookshelf_search_plan"), Some("4"));
+        assert_eq!(get("search_source"), Some("1"));
+        assert_eq!(get("tab_name"), Some("feed"));
+        assert_eq!(get("bookstore_tab"), Some("16"));
+        assert_eq!(get("user_is_login"), Some("0"));
+    }
+
+    #[test]
+    fn suggest_params_use_q_not_query() {
+        let params = suggest_params(&BTreeMap::new(), 1, "完", 10);
+        let keys: Vec<&str> = params.iter().map(|(k, _)| k.as_str()).collect();
+        assert!(keys.contains(&"q"));
+        assert!(!keys.contains(&"query"));
+    }
+
+    #[test]
+    fn short_rank_params_switch_change_type_after_the_first_page() {
+        let first = short_rank_params(&BTreeMap::new(), 1, "all", "", 0, &[], "");
+        let get = |params: &[(String, String)], key: &str| {
+            params
+                .iter()
+                .find(|(k, _)| k == key)
+                .map(|(_, v)| v.as_str().to_string())
+        };
+        assert_eq!(
+            get(&first, "unlimited_selector_change_type"),
+            Some("1".to_string())
+        );
+        assert_eq!(get(&first, "cell_id"), Some(SHORT_RANK_CELL.to_string()));
+        assert_eq!(get(&first, "selected_items"), Some("all".to_string()));
+        let later = short_rank_params(&BTreeMap::new(), 1, "all", "", 20, &[], "");
+        assert_eq!(
+            get(&later, "unlimited_selector_change_type"),
+            Some("2".to_string())
+        );
+    }
 
     #[test]
     fn tab_params_carry_the_vendor_device_set() {

@@ -201,7 +201,7 @@ class _RelatedDrawerState extends ConsumerState<RelatedDrawer> {
           work: work,
           reserved: _reserved.contains(work.series.id),
           signedIn: signedIn,
-          onOpen: () => context.go('/detail/${work.series.id}'),
+          onOpen: () => context.push('/detail/${work.series.id}'),
           onReserve: () => _reserve(work),
         );
       },

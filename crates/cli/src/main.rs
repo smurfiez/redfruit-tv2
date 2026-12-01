@@ -287,18 +287,38 @@ fn fetch_home(page: u32) -> Result<redfruit_engine::CatalogPage, String> {
 
 fn fetch_search(query: &str) -> Result<redfruit_engine::CatalogPage, String> {
     let client = build_http_client(8_000).map_err(|e| e.to_string())?;
-    let device: Vec<(String, String)> = Vec::new();
+    let mut device = std::collections::BTreeMap::new();
+    // Search validates the registered guest identity, but a mock upstream
+    // (`REDFRUIT_API_BASE`) answers anonymous requests and must stay offline.
+    if std::env::var("REDFRUIT_API_BASE").is_err() {
+        let registered =
+            block_on(redfruit_engine::identity::register::register_new_with(&client))
+                .map_err(|e| e.to_string())?;
+        device.insert(
+            "device_id".to_string(),
+            registered.registered.device_id.clone(),
+        );
+        device.insert("iid".to_string(), registered.registered.install_id.clone());
+        device.insert("cdid".to_string(), registered.identity.cdid.clone());
+        device.insert(
+            "openudid".to_string(),
+            registered.identity.openudid.clone(),
+        );
+    }
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0);
+    let pairs = vendor::search_params(&device, now, query, 20, 0, "11");
+    let device: Vec<(String, String)> = device.into_iter().collect();
     let base = format!(
         "{}/reading/bookapi/search/tab/v",
         upstream_base().trim_end_matches('/')
     );
-    let signer = vendor::signer(&device);
-    let (url, headers) = vendor::signed_get(
-        &signer,
-        &base,
-        &[("query", query.to_string()), ("tab_type", "11".to_string())],
-        &device,
-    );
+    let (url, headers) = {
+        let signer = vendor::signer(&device);
+        vendor::signed_get_pairs(&signer, &base, &pairs, &device)
+    };
     let fetch = block_on(RequestScope::foreground().sign_and_fetch_with(
         &client, &url, None, &headers,
     ))
@@ -325,7 +345,60 @@ fn fetch_detail(series_id: &str) -> Result<redfruit_engine::SeriesDetail, String
         &client, &url, None, &headers,
     ))
     .map_err(|e| e.to_string())?;
-    detail_merge(&fetch.text).map_err(|e| e.to_string())
+    let mut detail = detail_merge(&fetch.text).map_err(|e| e.to_string())?;
+    // The episode directory comes from the player read, not `multi-detail`.
+    // Skipped against a mock upstream so tests stay offline.
+    if detail.episodes.is_empty() && std::env::var("REDFRUIT_API_BASE").is_err() {
+        let registration = block_on(redfruit_engine::identity::register::register_new_with(
+            &client,
+        ))
+        .map_err(|e| e.to_string())?;
+        let mut guest = std::collections::BTreeMap::new();
+        guest.insert(
+            "device_id".to_string(),
+            registration.registered.device_id.clone(),
+        );
+        guest.insert(
+            "iid".to_string(),
+            registration.registered.install_id.clone(),
+        );
+        guest.insert("cdid".to_string(), registration.identity.cdid.clone());
+        guest.insert(
+            "openudid".to_string(),
+            registration.identity.openudid.clone(),
+        );
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as i64)
+            .unwrap_or(0);
+        let pairs = vendor::catalog_params(&guest, now);
+        let payload = vendor::series_body(series_id);
+        let series_base = format!(
+            "{}/novel/player/video_detail/v1/",
+            upstream_base().trim_end_matches('/')
+        );
+        let guest_vec: Vec<(String, String)> = guest.into_iter().collect();
+        let (series_url, series_headers) = {
+            let signer = vendor::signer(&guest_vec);
+            vendor::signed_post(&signer, &series_base, &pairs, &payload, &guest_vec)
+        };
+        if let Ok(series_fetch) = block_on(RequestScope::foreground().sign_and_fetch_with(
+            &client,
+            &series_url,
+            Some(&payload),
+            &series_headers,
+        )) {
+            if let Ok(episodes) =
+                redfruit_engine::catalog::detail::episodes_from_series(&series_fetch.text)
+            {
+                if !episodes.is_empty() {
+                    detail.total_episodes = detail.total_episodes.max(episodes.len() as u32);
+                    detail.episodes = episodes;
+                }
+            }
+        }
+    }
+    Ok(detail)
 }
 
 fn resolve_stream(

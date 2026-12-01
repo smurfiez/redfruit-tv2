@@ -181,7 +181,7 @@ class RankingScreen extends ConsumerWidget {
                       ref.read(rankingControllerProvider.notifier).loadMore(),
                     )
                   : null,
-              onSelect: () => context.go('/detail/${card.id}'),
+              onSelect: () => context.push('/detail/${card.id}'),
             );
           },
         );

@@ -204,7 +204,7 @@ class _ProducerDrawerState extends ConsumerState<ProducerDrawer> {
                     return _ProducerWorkRow(
                       key: ValueKey<String>('producer-work-${work.id}'),
                       work: work,
-                      onOpen: () => context.go('/detail/${work.id}'),
+                      onOpen: () => context.push('/detail/${work.id}'),
                     );
                   },
                 ),

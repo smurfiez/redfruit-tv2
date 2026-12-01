@@ -97,24 +97,24 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     unawaited(_controller.flushProgress());
     final resume = state.resume;
     if (resume != null) {
-      context.go(
+      context.push(
         '/player/${card.id}/${resume.episodeId}?startMs=${resume.positionMs}',
       );
       return;
     }
     final episodeId = card.firstEpisodeId;
     if (episodeId == null || episodeId.isEmpty) {
-      context.go('/detail/${card.id}');
+      context.push('/detail/${card.id}');
       return;
     }
-    context.go('/player/${card.id}/$episodeId');
+    context.push('/player/${card.id}/$episodeId');
   }
 
   void _openEpisodes() {
     final card = ref.read(homeControllerProvider).current;
     if (card == null) return;
     unawaited(_controller.flushProgress());
-    context.go('/detail/${card.id}');
+    context.push('/detail/${card.id}');
   }
 
   void _openRelated() {
@@ -125,7 +125,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     }
     if (related.items.isEmpty) return;
     unawaited(_controller.flushProgress());
-    context.go('/detail/${related.items.first.series.id}');
+    context.push('/detail/${related.items.first.series.id}');
   }
 
   void _onHeroActivate() {

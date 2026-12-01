@@ -109,14 +109,14 @@ class _DetailScreenState extends ConsumerState<DetailScreen> {
   void _playPrimary(DetailSnapshot state, SeriesDetailDto detail) {
     final resume = state.resume;
     if (resume != null) {
-      context.go(
+      context.push(
         '/player/${widget.seriesId}/${resume.episodeId}'
         '?startMs=${resume.positionMs}',
       );
       return;
     }
     if (detail.episodes.isEmpty) return;
-    context.go('/player/${widget.seriesId}/${detail.episodes.first.id}');
+    context.push('/player/${widget.seriesId}/${detail.episodes.first.id}');
   }
 
   Future<void> _showFullTitle() async {

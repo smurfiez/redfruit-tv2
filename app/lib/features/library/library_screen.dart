@@ -52,7 +52,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
   }
 
   void _openSeries(BuildContext context, String seriesId) =>
-      context.go('/detail/$seriesId');
+      context.push('/detail/$seriesId');
 
   void _openPlayer(
     BuildContext context, {
@@ -60,7 +60,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
     required String episodeId,
     required int startMs,
   }) =>
-      context.go(
+      context.push(
         playerRouteFor(
           seriesId: seriesId,
           episodeId: episodeId,

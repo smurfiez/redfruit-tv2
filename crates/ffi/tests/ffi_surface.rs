@@ -756,14 +756,14 @@ async fn real_engine_parses_discover_suggest_ranking_and_comments() {
         .await;
     Mock::given(http_method("GET"))
         .and(path("/reading/bookapi/search/suggest/v1/"))
-        .and(query_param("query", "dr"))
+        .and(query_param("q", "dr"))
         .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
             "data": {"suggest_words": ["drama", "dragon", "drama"]}
         })))
         .mount(&server)
         .await;
     Mock::given(http_method("GET"))
-        .and(path("/reading/bookapi/rank/list/v1/"))
+        .and(path("/reading/bookapi/bookmall/cell/change/v1/"))
         .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
             "code": 0,
             "data": {"kind": "hot-drama", "list": [{"series_id": "2002", "series_title": "Ranked One"}]}

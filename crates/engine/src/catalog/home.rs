@@ -127,7 +127,11 @@ pub fn card_from(v: &Value) -> SeriesCard {
         .max(0);
     let tags: Vec<String> = o
         .get("tags")
-        .or_else(|| o.get("category_list"))
+        // `tags` may arrive as a comma-joined string in the App envelope; only
+        // an array is a tag list, so a string must fall through to
+        // `category_list` instead of ending the search.
+        .filter(|tags| tags.is_array())
+        .or_else(|| o.get("category_list").filter(|tags| tags.is_array()))
         .and_then(Value::as_array)
         .map(|rows| {
             rows.iter()
