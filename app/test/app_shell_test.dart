@@ -15,6 +15,8 @@ import 'package:redfruit_tv/data/settings_store.dart';
 import 'package:redfruit_tv/design/glass_pill_bar.dart';
 import 'package:redfruit_tv/design/theme_tokens.dart';
 import 'package:redfruit_tv/di.dart';
+import 'package:redfruit_tv/features/discover/discover_screen.dart';
+import 'package:redfruit_tv/features/home/home_screen.dart';
 
 void main() {
   late AppDatabase database;
@@ -55,21 +57,32 @@ void main() {
     expect(find.byKey(const ValueKey<String>('nav-library')), findsOneWidget);
     expect(find.byKey(const ValueKey<String>('nav-account')), findsOneWidget);
     expect(find.byKey(const ValueKey<String>('nav-settings')), findsOneWidget);
-    // The Home route placeholder renders its path.
-    expect(find.text('/home'), findsOneWidget);
+    // The Home tab renders the real carousel screen.
+    expect(find.byType(HomeScreen), findsOneWidget);
   });
 
   testWidgets('D-pad right then select switches the route', (tester) async {
     await pumpApp(tester);
 
-    // Autofocus starts on the active tab; RIGHT moves to Discover.
+    // The Home carousel autofocuses its hero, so walk focus back up to the
+    // pill bar, then RIGHT moves to Discover and SELECT follows it.
+    Focus.of(
+      tester.element(
+        find.descendant(
+          of: find.byKey(const ValueKey<String>('nav-home')),
+          matching: find.byType(Text),
+        ),
+      ),
+    ).requestFocus();
+    await tester.pumpAndSettle();
+
     await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
     await tester.pumpAndSettle();
     await tester.sendKeyEvent(LogicalKeyboardKey.select);
     await tester.pumpAndSettle();
 
-    expect(find.text('/discover'), findsOneWidget);
-    expect(find.text('/home'), findsNothing);
+    expect(find.byType(DiscoverScreen), findsOneWidget);
+    expect(find.byType(HomeScreen), findsNothing);
   });
 
   testWidgets('down leaves the nav bar for the content region', (tester) async {

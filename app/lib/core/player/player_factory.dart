@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Backend selection and the process-wide player instance.
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'exo_player_controller.dart';
 import 'mpv_player_controller.dart';
 import 'player_controller.dart';
 
@@ -12,9 +14,9 @@ const String playerBackend =
 
 /// Builds the configured backend.
 ///
-/// The Media3 ExoPlayer backend is registered by the Android plugin in Task 14;
-/// until that plugin ships, the bundled libmpv backend serves every surface so
-/// Home preview is never a dead placeholder.
+/// Media3 ExoPlayer is the primary path shipped in the `exo` flavor; the
+/// bundled libmpv backend serves every non-Android surface (desktop previews
+/// and the `mpv` flavor) so a picture is never a dead placeholder.
 PlayerController createPlayerController() {
   if (playerBackend != 'exo' && playerBackend != 'mpv') {
     throw ArgumentError.value(
@@ -23,6 +25,8 @@ PlayerController createPlayerController() {
       'expected "exo" or "mpv"',
     );
   }
+  final android = !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
+  if (playerBackend == 'exo' && android) return ExoPlayerController();
   return MpvPlayerController();
 }
 

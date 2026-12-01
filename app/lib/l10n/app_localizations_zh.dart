@@ -142,4 +142,292 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get disclaimer => '本应用为非官方客户端，所有内容版权归原作者所有。';
+
+  @override
+  String get commonCancel => '取消';
+
+  @override
+  String get commonConfirm => '确定';
+
+  @override
+  String get commonOn => '开';
+
+  @override
+  String get commonOff => '关';
+
+  @override
+  String get commonLoading => '加载中…';
+
+  @override
+  String get commonLoadMore => '加载更多';
+
+  @override
+  String get commonEmpty => '暂无内容';
+
+  @override
+  String get commonSignIn => '登录';
+
+  @override
+  String get commonClear => '清除';
+
+  @override
+  String get commonClose => '关闭';
+
+  @override
+  String get commonRefresh => '刷新';
+
+  @override
+  String get homePlayEp1 => '播放第 1 集';
+
+  @override
+  String get homeUnfavorite => '取消收藏';
+
+  @override
+  String actionRelatedCount(int n) {
+    return '相关剧集（$n）';
+  }
+
+  @override
+  String get discoverFilters => '筛选';
+
+  @override
+  String get discoverAll => '全部';
+
+  @override
+  String get searchPlaceholder => '搜索剧名';
+
+  @override
+  String get searchRecent => '最近搜索';
+
+  @override
+  String get searchEmptyTitle => '没有找到相关内容';
+
+  @override
+  String get searchEmptyBody => '换个关键词试试';
+
+  @override
+  String get searchExploreHome => '去首页看看';
+
+  @override
+  String get searchSpace => '空格';
+
+  @override
+  String get searchBackspace => '删除';
+
+  @override
+  String get searchPhoneTitle => '用手机输入';
+
+  @override
+  String get searchPhoneHint => '在同一 Wi-Fi 下扫码，用手机键盘搜索';
+
+  @override
+  String get searchPhoneUnavailable => '未检测到局域网地址';
+
+  @override
+  String get rankingHot => '热播榜';
+
+  @override
+  String get rankingNew => '新剧榜';
+
+  @override
+  String get rankingSoaring => '飙升榜';
+
+  @override
+  String get rankingComic => '漫剧榜';
+
+  @override
+  String get rankingBoardAll => '综合榜';
+
+  @override
+  String get rankingBoardReal => '真人剧榜';
+
+  @override
+  String get rankingBoardComic => '漫剧榜';
+
+  @override
+  String get rankingBoardAi => 'AI 剧榜';
+
+  @override
+  String detailTotalEpisodes(int n) {
+    return '共 $n 集';
+  }
+
+  @override
+  String get detailSynopsis => '简介';
+
+  @override
+  String detailProducer(String name) {
+    return '出品方：$name';
+  }
+
+  @override
+  String get detailReserve => '预约';
+
+  @override
+  String get detailReserved => '已预约';
+
+  @override
+  String get detailSignInToReserve => '登录后可预约';
+
+  @override
+  String get detailUpcoming => '待上线';
+
+  @override
+  String get detailFullTitle => '完整标题';
+
+  @override
+  String get playerComments => '评论';
+
+  @override
+  String get playerDanmakuSettings => '弹幕设置';
+
+  @override
+  String get playerMoreSettings => '更多设置';
+
+  @override
+  String get playerBackToEpisodes => '返回选集';
+
+  @override
+  String get playerSwitchQuality => '切换清晰度';
+
+  @override
+  String get playerSleepTimer => '定时关闭';
+
+  @override
+  String get playerSleepOff => '关闭';
+
+  @override
+  String get playerAspect => '画面比例';
+
+  @override
+  String get playerRotation => '旋转';
+
+  @override
+  String get playerAutoDowngrade => '自动降低清晰度';
+
+  @override
+  String get playerPersistentProgress => '常驻进度条';
+
+  @override
+  String get playerCrossSeason => '跨季自动播放';
+
+  @override
+  String get playerDanmakuOpacity => '不透明度';
+
+  @override
+  String get playerDanmakuFontScale => '字号';
+
+  @override
+  String get playerDanmakuLanes => '最大轨道';
+
+  @override
+  String get accountSignInTitle => '扫码登录';
+
+  @override
+  String get accountSignOut => '退出登录';
+
+  @override
+  String get accountWaitingScan => '等待扫码…';
+
+  @override
+  String get accountScanned => '已扫码，请在手机上确认';
+
+  @override
+  String get accountExpired => '二维码已过期';
+
+  @override
+  String get accountRefreshQr => '刷新二维码';
+
+  @override
+  String get accountScanInstructions => '打开红果 App → 扫一扫';
+
+  @override
+  String get accountLogoutConfirm => '退出后本机的收藏和观看记录不会被删除。';
+
+  @override
+  String get libraryLocal => '本机';
+
+  @override
+  String get libraryAccountTab => '账户';
+
+  @override
+  String get libraryFavorites => '收藏';
+
+  @override
+  String get libraryWatchHistory => '观看记录';
+
+  @override
+  String get libraryCloudHistory => '云端记录';
+
+  @override
+  String get libraryReservations => '预约';
+
+  @override
+  String get libraryOnline => '已上线';
+
+  @override
+  String get libraryUpcoming => '待上线';
+
+  @override
+  String get librarySignInPrompt => '登录后可同步云端收藏与观看记录';
+
+  @override
+  String get libraryResumeBadge => '续看';
+
+  @override
+  String get libraryEmpty => '还没有内容';
+
+  @override
+  String get settingsLanguage => '语言';
+
+  @override
+  String get settingsStorageCache => '存储与缓存';
+
+  @override
+  String get settingsAbout => '关于';
+
+  @override
+  String get settingsFollowSystem => '跟随系统';
+
+  @override
+  String get settingsChinese => '中文';
+
+  @override
+  String get settingsEnglish => 'English';
+
+  @override
+  String get diagnosticsApiLevel => '系统版本';
+
+  @override
+  String get diagnosticsCpuAbi => 'CPU 架构';
+
+  @override
+  String get diagnosticsPlayerBackend => '播放器内核';
+
+  @override
+  String get diagnosticsDecoders => '硬件解码器';
+
+  @override
+  String get diagnosticsIdentity => '设备标识';
+
+  @override
+  String get diagnosticsReregister => '重新注册标识';
+
+  @override
+  String get diagnosticsImageCache => '图片缓存';
+
+  @override
+  String get diagnosticsClearCache => '清除缓存';
+
+  @override
+  String get diagnosticsHealthProbe => '运行健康检查';
+
+  @override
+  String get diagnosticsLogs => '日志';
+
+  @override
+  String get diagnosticsNotDetected => '未检测到';
+
+  @override
+  String get aboutVersion => '版本';
 }

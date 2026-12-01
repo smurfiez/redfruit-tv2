@@ -361,6 +361,570 @@ abstract class AppLocalizations {
   /// In zh, this message translates to:
   /// **'本应用为非官方客户端，所有内容版权归原作者所有。'**
   String get disclaimer;
+
+  /// No description provided for @commonCancel.
+  ///
+  /// In zh, this message translates to:
+  /// **'取消'**
+  String get commonCancel;
+
+  /// No description provided for @commonConfirm.
+  ///
+  /// In zh, this message translates to:
+  /// **'确定'**
+  String get commonConfirm;
+
+  /// No description provided for @commonOn.
+  ///
+  /// In zh, this message translates to:
+  /// **'开'**
+  String get commonOn;
+
+  /// No description provided for @commonOff.
+  ///
+  /// In zh, this message translates to:
+  /// **'关'**
+  String get commonOff;
+
+  /// No description provided for @commonLoading.
+  ///
+  /// In zh, this message translates to:
+  /// **'加载中…'**
+  String get commonLoading;
+
+  /// No description provided for @commonLoadMore.
+  ///
+  /// In zh, this message translates to:
+  /// **'加载更多'**
+  String get commonLoadMore;
+
+  /// No description provided for @commonEmpty.
+  ///
+  /// In zh, this message translates to:
+  /// **'暂无内容'**
+  String get commonEmpty;
+
+  /// No description provided for @commonSignIn.
+  ///
+  /// In zh, this message translates to:
+  /// **'登录'**
+  String get commonSignIn;
+
+  /// No description provided for @commonClear.
+  ///
+  /// In zh, this message translates to:
+  /// **'清除'**
+  String get commonClear;
+
+  /// No description provided for @commonClose.
+  ///
+  /// In zh, this message translates to:
+  /// **'关闭'**
+  String get commonClose;
+
+  /// No description provided for @commonRefresh.
+  ///
+  /// In zh, this message translates to:
+  /// **'刷新'**
+  String get commonRefresh;
+
+  /// No description provided for @homePlayEp1.
+  ///
+  /// In zh, this message translates to:
+  /// **'播放第 1 集'**
+  String get homePlayEp1;
+
+  /// No description provided for @homeUnfavorite.
+  ///
+  /// In zh, this message translates to:
+  /// **'取消收藏'**
+  String get homeUnfavorite;
+
+  /// No description provided for @actionRelatedCount.
+  ///
+  /// In zh, this message translates to:
+  /// **'相关剧集（{n}）'**
+  String actionRelatedCount(int n);
+
+  /// No description provided for @discoverFilters.
+  ///
+  /// In zh, this message translates to:
+  /// **'筛选'**
+  String get discoverFilters;
+
+  /// No description provided for @discoverAll.
+  ///
+  /// In zh, this message translates to:
+  /// **'全部'**
+  String get discoverAll;
+
+  /// No description provided for @searchPlaceholder.
+  ///
+  /// In zh, this message translates to:
+  /// **'搜索剧名'**
+  String get searchPlaceholder;
+
+  /// No description provided for @searchRecent.
+  ///
+  /// In zh, this message translates to:
+  /// **'最近搜索'**
+  String get searchRecent;
+
+  /// No description provided for @searchEmptyTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'没有找到相关内容'**
+  String get searchEmptyTitle;
+
+  /// No description provided for @searchEmptyBody.
+  ///
+  /// In zh, this message translates to:
+  /// **'换个关键词试试'**
+  String get searchEmptyBody;
+
+  /// No description provided for @searchExploreHome.
+  ///
+  /// In zh, this message translates to:
+  /// **'去首页看看'**
+  String get searchExploreHome;
+
+  /// No description provided for @searchSpace.
+  ///
+  /// In zh, this message translates to:
+  /// **'空格'**
+  String get searchSpace;
+
+  /// No description provided for @searchBackspace.
+  ///
+  /// In zh, this message translates to:
+  /// **'删除'**
+  String get searchBackspace;
+
+  /// No description provided for @searchPhoneTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'用手机输入'**
+  String get searchPhoneTitle;
+
+  /// No description provided for @searchPhoneHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'在同一 Wi-Fi 下扫码，用手机键盘搜索'**
+  String get searchPhoneHint;
+
+  /// No description provided for @searchPhoneUnavailable.
+  ///
+  /// In zh, this message translates to:
+  /// **'未检测到局域网地址'**
+  String get searchPhoneUnavailable;
+
+  /// No description provided for @rankingHot.
+  ///
+  /// In zh, this message translates to:
+  /// **'热播榜'**
+  String get rankingHot;
+
+  /// No description provided for @rankingNew.
+  ///
+  /// In zh, this message translates to:
+  /// **'新剧榜'**
+  String get rankingNew;
+
+  /// No description provided for @rankingSoaring.
+  ///
+  /// In zh, this message translates to:
+  /// **'飙升榜'**
+  String get rankingSoaring;
+
+  /// No description provided for @rankingComic.
+  ///
+  /// In zh, this message translates to:
+  /// **'漫剧榜'**
+  String get rankingComic;
+
+  /// No description provided for @rankingBoardAll.
+  ///
+  /// In zh, this message translates to:
+  /// **'综合榜'**
+  String get rankingBoardAll;
+
+  /// No description provided for @rankingBoardReal.
+  ///
+  /// In zh, this message translates to:
+  /// **'真人剧榜'**
+  String get rankingBoardReal;
+
+  /// No description provided for @rankingBoardComic.
+  ///
+  /// In zh, this message translates to:
+  /// **'漫剧榜'**
+  String get rankingBoardComic;
+
+  /// No description provided for @rankingBoardAi.
+  ///
+  /// In zh, this message translates to:
+  /// **'AI 剧榜'**
+  String get rankingBoardAi;
+
+  /// No description provided for @detailTotalEpisodes.
+  ///
+  /// In zh, this message translates to:
+  /// **'共 {n} 集'**
+  String detailTotalEpisodes(int n);
+
+  /// No description provided for @detailSynopsis.
+  ///
+  /// In zh, this message translates to:
+  /// **'简介'**
+  String get detailSynopsis;
+
+  /// No description provided for @detailProducer.
+  ///
+  /// In zh, this message translates to:
+  /// **'出品方：{name}'**
+  String detailProducer(String name);
+
+  /// No description provided for @detailReserve.
+  ///
+  /// In zh, this message translates to:
+  /// **'预约'**
+  String get detailReserve;
+
+  /// No description provided for @detailReserved.
+  ///
+  /// In zh, this message translates to:
+  /// **'已预约'**
+  String get detailReserved;
+
+  /// No description provided for @detailSignInToReserve.
+  ///
+  /// In zh, this message translates to:
+  /// **'登录后可预约'**
+  String get detailSignInToReserve;
+
+  /// No description provided for @detailUpcoming.
+  ///
+  /// In zh, this message translates to:
+  /// **'待上线'**
+  String get detailUpcoming;
+
+  /// No description provided for @detailFullTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'完整标题'**
+  String get detailFullTitle;
+
+  /// No description provided for @playerComments.
+  ///
+  /// In zh, this message translates to:
+  /// **'评论'**
+  String get playerComments;
+
+  /// No description provided for @playerDanmakuSettings.
+  ///
+  /// In zh, this message translates to:
+  /// **'弹幕设置'**
+  String get playerDanmakuSettings;
+
+  /// No description provided for @playerMoreSettings.
+  ///
+  /// In zh, this message translates to:
+  /// **'更多设置'**
+  String get playerMoreSettings;
+
+  /// No description provided for @playerBackToEpisodes.
+  ///
+  /// In zh, this message translates to:
+  /// **'返回选集'**
+  String get playerBackToEpisodes;
+
+  /// No description provided for @playerSwitchQuality.
+  ///
+  /// In zh, this message translates to:
+  /// **'切换清晰度'**
+  String get playerSwitchQuality;
+
+  /// No description provided for @playerSleepTimer.
+  ///
+  /// In zh, this message translates to:
+  /// **'定时关闭'**
+  String get playerSleepTimer;
+
+  /// No description provided for @playerSleepOff.
+  ///
+  /// In zh, this message translates to:
+  /// **'关闭'**
+  String get playerSleepOff;
+
+  /// No description provided for @playerAspect.
+  ///
+  /// In zh, this message translates to:
+  /// **'画面比例'**
+  String get playerAspect;
+
+  /// No description provided for @playerRotation.
+  ///
+  /// In zh, this message translates to:
+  /// **'旋转'**
+  String get playerRotation;
+
+  /// No description provided for @playerAutoDowngrade.
+  ///
+  /// In zh, this message translates to:
+  /// **'自动降低清晰度'**
+  String get playerAutoDowngrade;
+
+  /// No description provided for @playerPersistentProgress.
+  ///
+  /// In zh, this message translates to:
+  /// **'常驻进度条'**
+  String get playerPersistentProgress;
+
+  /// No description provided for @playerCrossSeason.
+  ///
+  /// In zh, this message translates to:
+  /// **'跨季自动播放'**
+  String get playerCrossSeason;
+
+  /// No description provided for @playerDanmakuOpacity.
+  ///
+  /// In zh, this message translates to:
+  /// **'不透明度'**
+  String get playerDanmakuOpacity;
+
+  /// No description provided for @playerDanmakuFontScale.
+  ///
+  /// In zh, this message translates to:
+  /// **'字号'**
+  String get playerDanmakuFontScale;
+
+  /// No description provided for @playerDanmakuLanes.
+  ///
+  /// In zh, this message translates to:
+  /// **'最大轨道'**
+  String get playerDanmakuLanes;
+
+  /// No description provided for @accountSignInTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'扫码登录'**
+  String get accountSignInTitle;
+
+  /// No description provided for @accountSignOut.
+  ///
+  /// In zh, this message translates to:
+  /// **'退出登录'**
+  String get accountSignOut;
+
+  /// No description provided for @accountWaitingScan.
+  ///
+  /// In zh, this message translates to:
+  /// **'等待扫码…'**
+  String get accountWaitingScan;
+
+  /// No description provided for @accountScanned.
+  ///
+  /// In zh, this message translates to:
+  /// **'已扫码，请在手机上确认'**
+  String get accountScanned;
+
+  /// No description provided for @accountExpired.
+  ///
+  /// In zh, this message translates to:
+  /// **'二维码已过期'**
+  String get accountExpired;
+
+  /// No description provided for @accountRefreshQr.
+  ///
+  /// In zh, this message translates to:
+  /// **'刷新二维码'**
+  String get accountRefreshQr;
+
+  /// No description provided for @accountScanInstructions.
+  ///
+  /// In zh, this message translates to:
+  /// **'打开红果 App → 扫一扫'**
+  String get accountScanInstructions;
+
+  /// No description provided for @accountLogoutConfirm.
+  ///
+  /// In zh, this message translates to:
+  /// **'退出后本机的收藏和观看记录不会被删除。'**
+  String get accountLogoutConfirm;
+
+  /// No description provided for @libraryLocal.
+  ///
+  /// In zh, this message translates to:
+  /// **'本机'**
+  String get libraryLocal;
+
+  /// No description provided for @libraryAccountTab.
+  ///
+  /// In zh, this message translates to:
+  /// **'账户'**
+  String get libraryAccountTab;
+
+  /// No description provided for @libraryFavorites.
+  ///
+  /// In zh, this message translates to:
+  /// **'收藏'**
+  String get libraryFavorites;
+
+  /// No description provided for @libraryWatchHistory.
+  ///
+  /// In zh, this message translates to:
+  /// **'观看记录'**
+  String get libraryWatchHistory;
+
+  /// No description provided for @libraryCloudHistory.
+  ///
+  /// In zh, this message translates to:
+  /// **'云端记录'**
+  String get libraryCloudHistory;
+
+  /// No description provided for @libraryReservations.
+  ///
+  /// In zh, this message translates to:
+  /// **'预约'**
+  String get libraryReservations;
+
+  /// No description provided for @libraryOnline.
+  ///
+  /// In zh, this message translates to:
+  /// **'已上线'**
+  String get libraryOnline;
+
+  /// No description provided for @libraryUpcoming.
+  ///
+  /// In zh, this message translates to:
+  /// **'待上线'**
+  String get libraryUpcoming;
+
+  /// No description provided for @librarySignInPrompt.
+  ///
+  /// In zh, this message translates to:
+  /// **'登录后可同步云端收藏与观看记录'**
+  String get librarySignInPrompt;
+
+  /// No description provided for @libraryResumeBadge.
+  ///
+  /// In zh, this message translates to:
+  /// **'续看'**
+  String get libraryResumeBadge;
+
+  /// No description provided for @libraryEmpty.
+  ///
+  /// In zh, this message translates to:
+  /// **'还没有内容'**
+  String get libraryEmpty;
+
+  /// No description provided for @settingsLanguage.
+  ///
+  /// In zh, this message translates to:
+  /// **'语言'**
+  String get settingsLanguage;
+
+  /// No description provided for @settingsStorageCache.
+  ///
+  /// In zh, this message translates to:
+  /// **'存储与缓存'**
+  String get settingsStorageCache;
+
+  /// No description provided for @settingsAbout.
+  ///
+  /// In zh, this message translates to:
+  /// **'关于'**
+  String get settingsAbout;
+
+  /// No description provided for @settingsFollowSystem.
+  ///
+  /// In zh, this message translates to:
+  /// **'跟随系统'**
+  String get settingsFollowSystem;
+
+  /// No description provided for @settingsChinese.
+  ///
+  /// In zh, this message translates to:
+  /// **'中文'**
+  String get settingsChinese;
+
+  /// No description provided for @settingsEnglish.
+  ///
+  /// In zh, this message translates to:
+  /// **'English'**
+  String get settingsEnglish;
+
+  /// No description provided for @diagnosticsApiLevel.
+  ///
+  /// In zh, this message translates to:
+  /// **'系统版本'**
+  String get diagnosticsApiLevel;
+
+  /// No description provided for @diagnosticsCpuAbi.
+  ///
+  /// In zh, this message translates to:
+  /// **'CPU 架构'**
+  String get diagnosticsCpuAbi;
+
+  /// No description provided for @diagnosticsPlayerBackend.
+  ///
+  /// In zh, this message translates to:
+  /// **'播放器内核'**
+  String get diagnosticsPlayerBackend;
+
+  /// No description provided for @diagnosticsDecoders.
+  ///
+  /// In zh, this message translates to:
+  /// **'硬件解码器'**
+  String get diagnosticsDecoders;
+
+  /// No description provided for @diagnosticsIdentity.
+  ///
+  /// In zh, this message translates to:
+  /// **'设备标识'**
+  String get diagnosticsIdentity;
+
+  /// No description provided for @diagnosticsReregister.
+  ///
+  /// In zh, this message translates to:
+  /// **'重新注册标识'**
+  String get diagnosticsReregister;
+
+  /// No description provided for @diagnosticsImageCache.
+  ///
+  /// In zh, this message translates to:
+  /// **'图片缓存'**
+  String get diagnosticsImageCache;
+
+  /// No description provided for @diagnosticsClearCache.
+  ///
+  /// In zh, this message translates to:
+  /// **'清除缓存'**
+  String get diagnosticsClearCache;
+
+  /// No description provided for @diagnosticsHealthProbe.
+  ///
+  /// In zh, this message translates to:
+  /// **'运行健康检查'**
+  String get diagnosticsHealthProbe;
+
+  /// No description provided for @diagnosticsLogs.
+  ///
+  /// In zh, this message translates to:
+  /// **'日志'**
+  String get diagnosticsLogs;
+
+  /// No description provided for @diagnosticsNotDetected.
+  ///
+  /// In zh, this message translates to:
+  /// **'未检测到'**
+  String get diagnosticsNotDetected;
+
+  /// No description provided for @aboutVersion.
+  ///
+  /// In zh, this message translates to:
+  /// **'版本'**
+  String get aboutVersion;
 }
 
 class _AppLocalizationsDelegate

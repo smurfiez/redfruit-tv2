@@ -1,0 +1,788 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Series detail screen: hero, grouped episodes, related and producer drawers.
+
+import 'dart:math' as math;
+import 'dart:ui' as ui;
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+
+import '../../core/bridge.dart';
+import '../../core/focus/remote_key_handler.dart';
+import '../../core/focus/tv_focus_scope.dart';
+import '../../core/session.dart';
+import '../../design/liquid_glass.dart';
+import '../../design/theme_tokens.dart';
+import '../../di.dart';
+import '../../l10n/app_localizations.dart';
+import 'detail_controller.dart';
+import 'episode_grid.dart';
+import 'producer_drawer.dart';
+import 'related_drawer.dart';
+
+/// One right-edge drawer; only one can be open at a time.
+enum _DetailDrawer { related, producer }
+
+/// Series detail: hero metadata, resume CTA, grouped episodes and glass drawers.
+class DetailScreen extends ConsumerStatefulWidget {
+  const DetailScreen({super.key, required this.seriesId});
+
+  final String seriesId;
+
+  @override
+  ConsumerState<DetailScreen> createState() => _DetailScreenState();
+}
+
+class _DetailScreenState extends ConsumerState<DetailScreen> {
+  final FocusNode _titleNode = FocusNode(debugLabel: 'detail-title');
+  final FocusNode _favoriteNode = FocusNode(debugLabel: 'detail-favorite');
+  final FocusNode _reserveNode = FocusNode(debugLabel: 'detail-reserve');
+  final FocusNode _relatedNode = FocusNode(debugLabel: 'detail-related');
+  final FocusNode _producerNode = FocusNode(debugLabel: 'detail-producer');
+
+  _DetailDrawer? _drawer;
+  bool _titleFocused = false;
+  bool _synopsisFocused = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      ref.read(detailControllerProvider(widget.seriesId).notifier).load();
+    });
+  }
+
+  @override
+  void dispose() {
+    _titleNode.dispose();
+    _favoriteNode.dispose();
+    _reserveNode.dispose();
+    _relatedNode.dispose();
+    _producerNode.dispose();
+    super.dispose();
+  }
+
+  // ---------------------------------------------------------------------------
+  // Behaviour
+  // ---------------------------------------------------------------------------
+
+  void _reload() {
+    ref.read(detailControllerProvider(widget.seriesId).notifier).reload();
+  }
+
+  void _toggleFavorite() {
+    ref
+        .read(detailControllerProvider(widget.seriesId).notifier)
+        .toggleFavorite();
+  }
+
+  Future<void> _reserve() async {
+    if (!ref.read(sessionProvider).signedIn) {
+      context.go('/account');
+      return;
+    }
+    await ref.read(detailControllerProvider(widget.seriesId).notifier).reserve();
+  }
+
+  void _openDrawer(_DetailDrawer drawer) {
+    setState(() => _drawer = drawer);
+  }
+
+  void _closeDrawer() {
+    final closed = _drawer;
+    if (closed == null) return;
+    setState(() => _drawer = null);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      switch (closed) {
+        case _DetailDrawer.related:
+          _relatedNode.requestFocus();
+        case _DetailDrawer.producer:
+          _producerNode.requestFocus();
+      }
+    });
+  }
+
+  void _playPrimary(DetailSnapshot state, SeriesDetailDto detail) {
+    final resume = state.resume;
+    if (resume != null) {
+      context.go(
+        '/player/${widget.seriesId}/${resume.episodeId}'
+        '?startMs=${resume.positionMs}',
+      );
+      return;
+    }
+    if (detail.episodes.isEmpty) return;
+    context.go('/player/${widget.seriesId}/${detail.episodes.first.id}');
+  }
+
+  Future<void> _showFullTitle() async {
+    final detail = ref.read(detailControllerProvider(widget.seriesId)).detail;
+    if (detail == null) return;
+    await showDialog<void>(
+      context: context,
+      builder: (BuildContext dialogContext) => _FullTitleDialog(title: detail.title),
+    );
+    if (!mounted) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _titleNode.requestFocus();
+    });
+  }
+
+  KeyEventResult _onRouteKey(FocusNode node, KeyEvent event) {
+    if (event is! KeyDownEvent) return KeyEventResult.ignored;
+    if (_drawer != null &&
+        remoteActionFor(event.logicalKey) == RemoteAction.back) {
+      _closeDrawer();
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Build
+  // ---------------------------------------------------------------------------
+
+  @override
+  Widget build(BuildContext context) {
+    final state = ref.watch(detailControllerProvider(widget.seriesId));
+    final tokens = RedfruitTokens.of(context);
+
+    return Scaffold(
+      backgroundColor: tokens.bgBase,
+      body: Focus(
+        canRequestFocus: false,
+        skipTraversal: true,
+        onKeyEvent: _onRouteKey,
+        child: LayoutBuilder(
+          builder: (BuildContext context, BoxConstraints constraints) {
+            final baseHero = math.max(340.0, constraints.maxHeight * 0.44);
+            final heroHeight =
+                state.synopsisExpanded ? baseHero + 160 : baseHero;
+            return Stack(
+              children: <Widget>[
+                Positioned.fill(child: _buildBody(state, heroHeight)),
+                if (_drawer != null)
+                  Positioned.fill(
+                    child: _buildDrawerLayer(constraints, state),
+                  ),
+              ],
+            );
+          },
+        ),
+      ),
+    );
+  }
+
+  Widget _buildBody(DetailSnapshot state, double heroHeight) {
+    if (state.detail == null) {
+      if (state.loading) return const _DetailSkeleton();
+      return _DetailError(onRetry: _reload);
+    }
+    final detail = state.detail!;
+    return SingleChildScrollView(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          SizedBox(
+            height: heroHeight,
+            child: _buildHero(state, detail),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(24, 2, 24, 24),
+            child: EpisodeGrid(
+              seriesId: widget.seriesId,
+              episodes: detail.episodes,
+              resumeEpisodeId: state.resume?.episodeId,
+              resumeEpisodeNumber: state.resume?.episodeNumber,
+              resumePositionMs: state.resume?.positionMs ?? 0,
+              showJumpToEpisode: true,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildHero(DetailSnapshot state, SeriesDetailDto detail) {
+    final tokens = RedfruitTokens.of(context);
+
+    return Stack(
+      fit: StackFit.expand,
+      children: <Widget>[
+        _HeroBackdrop(coverUrl: detail.coverUrl),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(28, 14, 32, 14),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              _HeroPoster(coverUrl: detail.coverUrl),
+              const SizedBox(width: 28),
+              Expanded(
+                child: SingleChildScrollView(
+                  physics: const NeverScrollableScrollPhysics(),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      _buildTitle(detail, tokens),
+                      const SizedBox(height: 8),
+                      _buildMetaPills(detail, tokens),
+                      const SizedBox(height: 10),
+                      _buildSynopsis(state, detail, tokens),
+                      const SizedBox(height: 12),
+                      _buildActions(state, detail),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildTitle(SeriesDetailDto detail, RedfruitTokens tokens) {
+    final l10n = AppLocalizations.of(context);
+    return Focus(
+      key: const ValueKey<String>('detail-title'),
+      focusNode: _titleNode,
+      onKeyEvent: (FocusNode node, KeyEvent event) {
+        if (event is! KeyDownEvent) return KeyEventResult.ignored;
+        if (remoteActionFor(event.logicalKey) == RemoteAction.menu) {
+          _showFullTitle();
+          return KeyEventResult.handled;
+        }
+        return KeyEventResult.ignored;
+      },
+      onFocusChange: (bool focused) {
+        setState(() => _titleFocused = focused);
+        if (focused) ensureFocusVisible(context, alignment: 0.2);
+      },
+      child: GestureDetector(
+        onTap: _showFullTitle,
+        onLongPress: _showFullTitle,
+        child: AnimatedContainer(
+          duration: MediaQuery.disableAnimationsOf(context)
+              ? Duration.zero
+              : const Duration(milliseconds: 150),
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+          decoration: BoxDecoration(
+            color: _titleFocused ? tokens.bgGrouped : Colors.transparent,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(
+              color: _titleFocused ? tokens.focusRim : Colors.transparent,
+              width: 2,
+            ),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              Flexible(
+                child: Text(
+                  detail.title,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 30,
+                    fontWeight: FontWeight.w600,
+                    height: 1.2,
+                    color: tokens.labelPrimary,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Semantics(
+                label: l10n.actionViewFullTitle,
+                child: Icon(
+                  Icons.open_in_full_rounded,
+                  size: 16,
+                  color: _titleFocused ? tokens.labelPrimary : tokens.labelTertiary,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildMetaPills(SeriesDetailDto detail, RedfruitTokens tokens) {
+    final l10n = AppLocalizations.of(context);
+    final producer = detail.producer;
+    return Wrap(
+      spacing: 8,
+      runSpacing: 6,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: <Widget>[
+        DetailMetaPill(label: detail.statusLabel),
+        DetailMetaPill(label: l10n.detailTotalEpisodes(detail.totalEpisodes)),
+        for (final tag in detail.tags) DetailMetaPill(label: tag),
+        if (producer != null)
+          DetailPill(
+            key: const ValueKey<String>('detail-producer'),
+            label: l10n.detailProducer(producer.name),
+            icon: Icons.apartment_outlined,
+            compact: true,
+            focusNode: _producerNode,
+            onActivate: () => _openDrawer(_DetailDrawer.producer),
+          ),
+      ],
+    );
+  }
+
+  Widget _buildSynopsis(
+    DetailSnapshot state,
+    SeriesDetailDto detail,
+    RedfruitTokens tokens,
+  ) {
+    final l10n = AppLocalizations.of(context);
+    final expanded = state.synopsisExpanded;
+    return Focus(
+      key: const ValueKey<String>('detail-synopsis'),
+      onKeyEvent: (FocusNode node, KeyEvent event) {
+        if (event is! KeyDownEvent) return KeyEventResult.ignored;
+        if (remoteActionFor(event.logicalKey) == RemoteAction.activate) {
+          ref
+              .read(detailControllerProvider(widget.seriesId).notifier)
+              .toggleSynopsis();
+          return KeyEventResult.handled;
+        }
+        return KeyEventResult.ignored;
+      },
+      onFocusChange: (bool focused) {
+        setState(() => _synopsisFocused = focused);
+        if (focused) ensureFocusVisible(context, alignment: 0.3);
+      },
+      child: GestureDetector(
+        onTap: () => ref
+            .read(detailControllerProvider(widget.seriesId).notifier)
+            .toggleSynopsis(),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(
+              color: _synopsisFocused ? tokens.focusRim : Colors.transparent,
+              width: 2,
+            ),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              Text(
+                l10n.detailSynopsis,
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                  letterSpacing: 0.6,
+                  color: _synopsisFocused
+                      ? tokens.labelPrimary
+                      : tokens.labelTertiary,
+                ),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                detail.description,
+                maxLines: expanded ? null : 3,
+                overflow: expanded ? TextOverflow.visible : TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 15,
+                  height: 1.3,
+                  color: tokens.labelSecondary,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildActions(DetailSnapshot state, SeriesDetailDto detail) {
+    final l10n = AppLocalizations.of(context);
+    final signedIn = ref.watch(sessionProvider).signedIn;
+    final resume = state.resume;
+    final canPlay = detail.episodes.isNotEmpty || resume != null;
+    final reserveLabel = state.reserved
+        ? l10n.detailReserved
+        : (signedIn ? l10n.detailReserve : l10n.detailSignInToReserve);
+
+    return Wrap(
+      spacing: 10,
+      runSpacing: 10,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: <Widget>[
+        if (canPlay)
+          DetailPill(
+            key: const ValueKey<String>('detail-primary'),
+            label: resume == null
+                ? l10n.homePlayEp1
+                : l10n.actionContinueEp(resume.episodeNumber),
+            icon: Icons.play_arrow_rounded,
+            accent: true,
+            autofocus: true,
+            onActivate: () => _playPrimary(state, detail),
+          ),
+        DetailPill(
+          key: const ValueKey<String>('detail-favorite'),
+          label: state.favorite ? l10n.homeUnfavorite : l10n.actionFavorite,
+          icon: state.favorite ? Icons.favorite : Icons.favorite_border,
+          focusNode: _favoriteNode,
+          onActivate: _toggleFavorite,
+        ),
+        if (detail.upcoming)
+          DetailPill(
+            key: const ValueKey<String>('detail-reserve'),
+            label: reserveLabel,
+            icon: Icons.notifications_none_rounded,
+            focusNode: _reserveNode,
+            onActivate: _reserve,
+          ),
+        DetailPill(
+          key: const ValueKey<String>('detail-related'),
+          label: l10n.actionRelatedCount(state.relatedCount),
+          icon: Icons.layers_outlined,
+          focusNode: _relatedNode,
+          onActivate: () => _openDrawer(_DetailDrawer.related),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildDrawerLayer(BoxConstraints constraints, DetailSnapshot state) {
+    final producer = state.detail?.producer;
+    final drawer = _drawer;
+    return Stack(
+      children: <Widget>[
+        Positioned.fill(
+          child: GestureDetector(
+            onTap: _closeDrawer,
+            child: const ColoredBox(color: Color(0x73000000)),
+          ),
+        ),
+        Positioned(
+          top: 12,
+          right: 12,
+          bottom: 12,
+          child: SizedBox(
+            width: math.min(460.0, constraints.maxWidth - 80),
+            child: switch (drawer) {
+              _DetailDrawer.related => RelatedDrawer(
+                  seriesId: widget.seriesId,
+                  onClose: _closeDrawer,
+                ),
+              _DetailDrawer.producer => producer == null
+                  ? const SizedBox.shrink()
+                  : ProducerDrawer(
+                      producerId: producer.id,
+                      producerName: producer.name,
+                      onClose: _closeDrawer,
+                    ),
+              null => const SizedBox.shrink(),
+            },
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// Scrollable modal with the complete, untruncated title.
+class _FullTitleDialog extends StatelessWidget {
+  const _FullTitleDialog({required this.title});
+
+  final String title;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = RedfruitTokens.of(context);
+    final l10n = AppLocalizations.of(context);
+    return Dialog(
+      key: const ValueKey<String>('detail-full-title-dialog'),
+      backgroundColor: tokens.bgElevated,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 640, maxHeight: 420),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(24, 20, 24, 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              Text(
+                l10n.detailFullTitle,
+                style: TextStyle(
+                  fontSize: 20,
+                  fontWeight: FontWeight.w600,
+                  color: tokens.labelPrimary,
+                ),
+              ),
+              const SizedBox(height: 12),
+              Flexible(
+                child: SingleChildScrollView(
+                  child: Text(
+                    title,
+                    style: TextStyle(
+                      fontSize: 22,
+                      fontWeight: FontWeight.w400,
+                      height: 1.35,
+                      color: tokens.labelSecondary,
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
+              Align(
+                alignment: Alignment.centerRight,
+                child: DetailPill(
+                  key: const ValueKey<String>('detail-full-title-close'),
+                  label: l10n.commonClose,
+                  autofocus: true,
+                  onActivate: () => Navigator.of(context).pop(),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Full-bleed blurred poster under a theme scrim.
+///
+/// The blur is applied to the poster image itself — never to the backdrop — so
+/// [`LiquidGlassSurface`] stays the only backdrop-blurring surface on screen.
+class _HeroBackdrop extends ConsumerWidget {
+  const _HeroBackdrop({required this.coverUrl});
+
+  final String coverUrl;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final tokens = RedfruitTokens.of(context);
+    return ClipRect(
+      child: Stack(
+        fit: StackFit.expand,
+        children: <Widget>[
+          FutureBuilder<String>(
+            future: ref
+                .read(bridgeProvider)
+                .imageProxyUrl(rawHttpsUrl: coverUrl),
+            builder: (BuildContext context, AsyncSnapshot<String> snapshot) {
+              final url = snapshot.data;
+              if (url == null || url.isEmpty) {
+                return const ColoredBox(color: Color(0xFF1E2028));
+              }
+              return ImageFiltered(
+                imageFilter: ui.ImageFilter.blur(sigmaX: 42, sigmaY: 42),
+                child: Image.network(
+                  url,
+                  fit: BoxFit.cover,
+                  cacheWidth: 240,
+                  errorBuilder: (BuildContext _, Object _, StackTrace? _) =>
+                      const ColoredBox(color: Color(0xFF1E2028)),
+                ),
+              );
+            },
+          ),
+          DecoratedBox(
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.centerLeft,
+                end: Alignment.centerRight,
+                colors: <Color>[
+                  tokens.bgBase.withValues(alpha: 0.94),
+                  tokens.bgBase.withValues(alpha: 0.76),
+                  tokens.bgBase.withValues(alpha: 0.32),
+                ],
+              ),
+            ),
+          ),
+          DecoratedBox(
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: <Color>[
+                  tokens.bgBase.withValues(alpha: 0.45),
+                  Colors.transparent,
+                  tokens.bgBase,
+                ],
+                stops: const <double>[0, 0.55, 1],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// 2:3 poster at exactly 200x300 dp, loaded through the Rust image proxy.
+class _HeroPoster extends ConsumerWidget {
+  const _HeroPoster({required this.coverUrl});
+
+  final String coverUrl;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final tokens = RedfruitTokens.of(context);
+    return SizedBox(
+      width: 200,
+      height: 300,
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: tokens.bgElevated,
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: tokens.separator),
+          boxShadow: const <BoxShadow>[
+            BoxShadow(
+              color: Color(0x66000000),
+              blurRadius: 24,
+              offset: Offset(0, 12),
+            ),
+          ],
+        ),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(15),
+          child: FutureBuilder<String>(
+            future: ref
+                .read(bridgeProvider)
+                .imageProxyUrl(rawHttpsUrl: coverUrl),
+            builder: (BuildContext context, AsyncSnapshot<String> snapshot) {
+              final url = snapshot.data;
+              if (url == null || url.isEmpty) return const _PosterSkeleton();
+              return Image.network(
+                url,
+                fit: BoxFit.cover,
+                cacheWidth: 400,
+                cacheHeight: 600,
+                errorBuilder: (BuildContext _, Object _, StackTrace? _) =>
+                    const _PosterSkeleton(),
+                loadingBuilder: (
+                  BuildContext _,
+                  Widget child,
+                  ImageChunkEvent? progress,
+                ) =>
+                    progress == null ? child : const _PosterSkeleton(),
+              );
+            },
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _PosterSkeleton extends StatelessWidget {
+  const _PosterSkeleton();
+
+  @override
+  Widget build(BuildContext context) => const ColoredBox(
+        color: Color(0xFF1E2028),
+        child: SizedBox.expand(),
+      );
+}
+
+/// Calm, animation-free placeholder so `pumpAndSettle` never spins forever.
+class _DetailSkeleton extends StatelessWidget {
+  const _DetailSkeleton();
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = RedfruitTokens.of(context);
+    Widget bar(double width, double height) => Container(
+          width: width,
+          height: height,
+          decoration: BoxDecoration(
+            color: tokens.bgGrouped,
+            borderRadius: BorderRadius.circular(8),
+          ),
+        );
+    return SingleChildScrollView(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(28, 24, 32, 24),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            Container(
+              width: 200,
+              height: 300,
+              decoration: BoxDecoration(
+                color: tokens.bgGrouped,
+                borderRadius: BorderRadius.circular(16),
+              ),
+            ),
+            const SizedBox(width: 28),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  bar(420, 32),
+                  const SizedBox(height: 14),
+                  bar(560, 18),
+                  const SizedBox(height: 24),
+                  bar(700, 14),
+                  const SizedBox(height: 8),
+                  bar(680, 14),
+                  const SizedBox(height: 8),
+                  bar(420, 14),
+                  const SizedBox(height: 26),
+                  bar(220, 44),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _DetailError extends StatelessWidget {
+  const _DetailError({required this.onRetry});
+
+  final VoidCallback onRetry;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = RedfruitTokens.of(context);
+    final l10n = AppLocalizations.of(context);
+    return Center(
+      child: LiquidGlassSurface(
+        borderRadius: const BorderRadius.all(Radius.circular(24)),
+        padding: const EdgeInsets.fromLTRB(28, 22, 28, 22),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            Text(
+              l10n.errorTitle,
+              style: TextStyle(
+                fontSize: 22,
+                fontWeight: FontWeight.w600,
+                color: tokens.labelPrimary,
+              ),
+            ),
+            const SizedBox(height: 14),
+            DetailPill(
+              key: const ValueKey<String>('detail-error-retry'),
+              label: l10n.errorRetry,
+              icon: Icons.refresh_rounded,
+              accent: true,
+              autofocus: true,
+              onActivate: onRetry,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}

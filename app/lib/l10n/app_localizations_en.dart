@@ -143,4 +143,295 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get disclaimer =>
       'This is an unofficial client. All content remains the property of its rights holders.';
+
+  @override
+  String get commonCancel => 'Cancel';
+
+  @override
+  String get commonConfirm => 'Confirm';
+
+  @override
+  String get commonOn => 'On';
+
+  @override
+  String get commonOff => 'Off';
+
+  @override
+  String get commonLoading => 'Loading…';
+
+  @override
+  String get commonLoadMore => 'Load more';
+
+  @override
+  String get commonEmpty => 'Nothing here';
+
+  @override
+  String get commonSignIn => 'Sign in';
+
+  @override
+  String get commonClear => 'Clear';
+
+  @override
+  String get commonClose => 'Close';
+
+  @override
+  String get commonRefresh => 'Refresh';
+
+  @override
+  String get homePlayEp1 => 'Play Ep 1';
+
+  @override
+  String get homeUnfavorite => 'Remove Favorite';
+
+  @override
+  String actionRelatedCount(int n) {
+    return 'Related ($n)';
+  }
+
+  @override
+  String get discoverFilters => 'Filters';
+
+  @override
+  String get discoverAll => 'All';
+
+  @override
+  String get searchPlaceholder => 'Search dramas';
+
+  @override
+  String get searchRecent => 'Recent searches';
+
+  @override
+  String get searchEmptyTitle => 'No results found';
+
+  @override
+  String get searchEmptyBody => 'Try a different keyword';
+
+  @override
+  String get searchExploreHome => 'Explore Home';
+
+  @override
+  String get searchSpace => 'Space';
+
+  @override
+  String get searchBackspace => 'Backspace';
+
+  @override
+  String get searchPhoneTitle => 'Type on your phone';
+
+  @override
+  String get searchPhoneHint =>
+      'Scan on the same Wi-Fi to use your phone keyboard';
+
+  @override
+  String get searchPhoneUnavailable => 'No local network address detected';
+
+  @override
+  String get rankingHot => 'Hot Drama';
+
+  @override
+  String get rankingNew => 'New Drama';
+
+  @override
+  String get rankingSoaring => 'Soaring';
+
+  @override
+  String get rankingComic => 'Comic Drama';
+
+  @override
+  String get rankingBoardAll => 'Overall';
+
+  @override
+  String get rankingBoardReal => 'Live Action';
+
+  @override
+  String get rankingBoardComic => 'Comic Drama';
+
+  @override
+  String get rankingBoardAi => 'AI Drama';
+
+  @override
+  String detailTotalEpisodes(int n) {
+    return '$n episodes';
+  }
+
+  @override
+  String get detailSynopsis => 'Synopsis';
+
+  @override
+  String detailProducer(String name) {
+    return 'Producer: $name';
+  }
+
+  @override
+  String get detailReserve => 'Reserve';
+
+  @override
+  String get detailReserved => 'Reserved';
+
+  @override
+  String get detailSignInToReserve => 'Sign in to Reserve';
+
+  @override
+  String get detailUpcoming => 'Upcoming';
+
+  @override
+  String get detailFullTitle => 'Full Title';
+
+  @override
+  String get playerComments => 'Comments';
+
+  @override
+  String get playerDanmakuSettings => 'Danmaku Settings';
+
+  @override
+  String get playerMoreSettings => 'More Settings';
+
+  @override
+  String get playerBackToEpisodes => 'Back to Episodes';
+
+  @override
+  String get playerSwitchQuality => 'Switch Quality';
+
+  @override
+  String get playerSleepTimer => 'Sleep Timer';
+
+  @override
+  String get playerSleepOff => 'Off';
+
+  @override
+  String get playerAspect => 'Aspect';
+
+  @override
+  String get playerRotation => 'Rotation';
+
+  @override
+  String get playerAutoDowngrade => 'Auto-Downgrade Quality';
+
+  @override
+  String get playerPersistentProgress => 'Persistent Progress Strip';
+
+  @override
+  String get playerCrossSeason => 'Cross-Season Auto-Play';
+
+  @override
+  String get playerDanmakuOpacity => 'Opacity';
+
+  @override
+  String get playerDanmakuFontScale => 'Font Size';
+
+  @override
+  String get playerDanmakuLanes => 'Max Lanes';
+
+  @override
+  String get accountSignInTitle => 'Sign in with QR';
+
+  @override
+  String get accountSignOut => 'Sign Out';
+
+  @override
+  String get accountWaitingScan => 'Waiting for scan…';
+
+  @override
+  String get accountScanned => 'Scanned — confirm on phone';
+
+  @override
+  String get accountExpired => 'QR Expired';
+
+  @override
+  String get accountRefreshQr => 'Refresh QR';
+
+  @override
+  String get accountScanInstructions => 'Open Hongguo App → Scan';
+
+  @override
+  String get accountLogoutConfirm =>
+      'Your local favorites and watch history on this TV will not be deleted.';
+
+  @override
+  String get libraryLocal => 'Local';
+
+  @override
+  String get libraryAccountTab => 'Account';
+
+  @override
+  String get libraryFavorites => 'Favorites';
+
+  @override
+  String get libraryWatchHistory => 'Watch History';
+
+  @override
+  String get libraryCloudHistory => 'Cloud History';
+
+  @override
+  String get libraryReservations => 'Reservations';
+
+  @override
+  String get libraryOnline => 'Online';
+
+  @override
+  String get libraryUpcoming => 'Upcoming';
+
+  @override
+  String get librarySignInPrompt =>
+      'Sign in to sync cloud favorites and watch history';
+
+  @override
+  String get libraryResumeBadge => 'Resume';
+
+  @override
+  String get libraryEmpty => 'Nothing here yet';
+
+  @override
+  String get settingsLanguage => 'Language';
+
+  @override
+  String get settingsStorageCache => 'Storage & Cache';
+
+  @override
+  String get settingsAbout => 'About';
+
+  @override
+  String get settingsFollowSystem => 'Follow System';
+
+  @override
+  String get settingsChinese => '中文';
+
+  @override
+  String get settingsEnglish => 'English';
+
+  @override
+  String get diagnosticsApiLevel => 'Android API';
+
+  @override
+  String get diagnosticsCpuAbi => 'CPU ABI';
+
+  @override
+  String get diagnosticsPlayerBackend => 'Player Backend';
+
+  @override
+  String get diagnosticsDecoders => 'Hardware Decoders';
+
+  @override
+  String get diagnosticsIdentity => 'Device Identity';
+
+  @override
+  String get diagnosticsReregister => 'Re-register Identity';
+
+  @override
+  String get diagnosticsImageCache => 'Image Cache';
+
+  @override
+  String get diagnosticsClearCache => 'Clear Cache';
+
+  @override
+  String get diagnosticsHealthProbe => 'Run Health Probe';
+
+  @override
+  String get diagnosticsLogs => 'Logs';
+
+  @override
+  String get diagnosticsNotDetected => 'Not detected';
+
+  @override
+  String get aboutVersion => 'Version';
 }

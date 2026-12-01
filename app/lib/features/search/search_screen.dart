@@ -1,0 +1,499 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Search screen: D-pad keyboard + LAN phone input on the left, results right.
+
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+
+import '../../core/bridge.dart';
+import '../../core/focus/remote_key_handler.dart';
+import '../../design/theme_tokens.dart';
+import '../../design/tv_focus_card.dart';
+import '../../l10n/app_localizations.dart';
+import 'phone_input_card.dart';
+import 'search_controller.dart';
+import 'tv_keyboard.dart';
+
+/// Missing l10n key: the autocomplete strip has no dedicated message yet.
+const String _suggestionsLabel = 'Suggestions';
+
+/// Two-column search surface: input on the left, posters on the right.
+class SearchScreen extends ConsumerStatefulWidget {
+  const SearchScreen({super.key});
+
+  @override
+  ConsumerState<SearchScreen> createState() => _SearchScreenState();
+}
+
+class _SearchScreenState extends ConsumerState<SearchScreen> {
+  static const ValueKey<String> _resultsKey = ValueKey<String>(
+    'search-results',
+  );
+
+  /// The card that receives focus after a successful submit.
+  final FocusNode _firstResult = FocusNode(debugLabel: 'search-first-result');
+
+  /// Bumped on every keystroke so a late response never steals focus.
+  int _typingEpoch = 0;
+
+  /// True once focus left the input column, e.g. onto a suggestion chip.
+  bool _userMovedFocus = false;
+
+  SearchQueryController get _controller =>
+      ref.read(searchControllerProvider.notifier);
+
+  @override
+  void dispose() {
+    _firstResult.dispose();
+    super.dispose();
+  }
+
+  void _onChar(String char) {
+    _typingEpoch++;
+    _controller.appendChar(char);
+  }
+
+  void _onBackspace() {
+    _typingEpoch++;
+    _controller.backspace();
+  }
+
+  void _onClear() {
+    _typingEpoch++;
+    _controller.clearQuery();
+  }
+
+  Future<void> _submit({String? query}) async {
+    final int epoch = _typingEpoch;
+    await _controller.submit(query: query);
+    if (!mounted) return;
+    _focusFirstResult(epoch);
+  }
+
+  void _onPhoneAnswer(String answer) {
+    final String trimmed = answer.trim();
+    if (trimmed.isEmpty) return;
+    _typingEpoch++;
+    unawaited(_submit(query: trimmed));
+  }
+
+  /// Moves focus to the first poster, but never while the user keeps typing and
+  /// never after they deliberately focused something else.
+  void _focusFirstResult(int epoch) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      if (_typingEpoch != epoch || _userMovedFocus) return;
+      final SearchState state = ref.read(searchControllerProvider);
+      if (state.loading || state.error != null || state.results.isEmpty) return;
+      if (_firstResult.context == null) return;
+      _firstResult.requestFocus();
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final RedfruitTokens tokens = RedfruitTokens.of(context);
+    final AppLocalizations l10n = AppLocalizations.of(context);
+    final SearchState state = ref.watch(searchControllerProvider);
+
+    return Scaffold(
+      backgroundColor: tokens.bgBase,
+      body: SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              Expanded(flex: 38, child: _inputColumn(l10n, tokens, state)),
+              const SizedBox(width: 20),
+              Expanded(flex: 62, child: _resultColumn(l10n, tokens, state)),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  // ---------------------------------------------------------------------------
+  // Left column
+  // ---------------------------------------------------------------------------
+
+  Widget _inputColumn(
+    AppLocalizations l10n,
+    RedfruitTokens tokens,
+    SearchState state,
+  ) {
+    return Focus(
+      // A passive scope: it exists only to observe whether focus is still in
+      // the typing column, so a submit never yanks the remote away from the
+      // user mid-edit.
+      canRequestFocus: false,
+      onFocusChange: (bool hasFocus) => _userMovedFocus = !hasFocus,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          _searchBox(l10n, tokens, state),
+          const SizedBox(height: 14),
+          TvKeyboard(
+            onChar: _onChar,
+            onBackspace: _onBackspace,
+            onClear: _onClear,
+            onSubmit: () => unawaited(_submit()),
+          ),
+          const Spacer(),
+          PhoneInputCard(onQuery: _onPhoneAnswer),
+        ],
+      ),
+    );
+  }
+
+  Widget _searchBox(
+    AppLocalizations l10n,
+    RedfruitTokens tokens,
+    SearchState state,
+  ) {
+    final bool empty = state.query.isEmpty;
+    return Container(
+      height: 56,
+      padding: const EdgeInsets.only(left: 16, right: 8),
+      decoration: BoxDecoration(
+        color: tokens.bgElevated,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: tokens.separator),
+      ),
+      child: Row(
+        children: <Widget>[
+          Icon(Icons.search_rounded, size: 20, color: tokens.labelSecondary),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              empty ? l10n.searchPlaceholder : state.query,
+              key: const ValueKey<String>('search-query'),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 18,
+                fontWeight: FontWeight.w500,
+                color: empty ? tokens.labelTertiary : tokens.labelPrimary,
+              ),
+            ),
+          ),
+          _PillButton(
+            key: const ValueKey<String>('search-clear'),
+            icon: Icons.close_rounded,
+            onSelect: _onClear,
+            circular: true,
+          ),
+        ],
+      ),
+    );
+  }
+
+  // ---------------------------------------------------------------------------
+  // Right column
+  // ---------------------------------------------------------------------------
+
+  Widget _resultColumn(
+    AppLocalizations l10n,
+    RedfruitTokens tokens,
+    SearchState state,
+  ) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        _chipStrip(l10n, tokens, state),
+        const SizedBox(height: 12),
+        Expanded(child: _resultBody(l10n, tokens, state)),
+      ],
+    );
+  }
+
+  Widget _chipStrip(
+    AppLocalizations l10n,
+    RedfruitTokens tokens,
+    SearchState state,
+  ) {
+    final bool showRecent = state.query.trim().isEmpty;
+    final List<String> items = showRecent ? state.recent : state.suggestions;
+    final String title = showRecent ? l10n.searchRecent : _suggestionsLabel;
+    final String prefix = showRecent ? 'search-recent' : 'search-suggestion';
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        Text(
+          title,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(
+            fontSize: 13,
+            fontWeight: FontWeight.w500,
+            color: tokens.labelTertiary,
+          ),
+        ),
+        const SizedBox(height: 8),
+        SizedBox(
+          height: 40,
+          child: items.isEmpty
+              ? const SizedBox.shrink()
+              : ListView.separated(
+                  scrollDirection: Axis.horizontal,
+                  itemCount: items.length,
+                  separatorBuilder: (context, index) =>
+                      const SizedBox(width: 8),
+                  itemBuilder: (BuildContext context, int index) {
+                    final String term = items[index];
+                    return _PillButton(
+                      key: ValueKey<String>('$prefix-$index'),
+                      label: term,
+                      accent: !showRecent,
+                      onSelect: () {
+                        _typingEpoch++;
+                        unawaited(_submit(query: term));
+                      },
+                    );
+                  },
+                ),
+        ),
+      ],
+    );
+  }
+
+  Widget _resultBody(
+    AppLocalizations l10n,
+    RedfruitTokens tokens,
+    SearchState state,
+  ) {
+    if (state.error != null) {
+      return _MessageCard(
+        icon: Icons.wifi_off_rounded,
+        title: l10n.errorTitle,
+        actionKey: const ValueKey<String>('search-retry'),
+        actionLabel: l10n.errorRetry,
+        onAction: () => unawaited(_controller.retry()),
+      );
+    }
+    if (state.loading) {
+      return _MessageCard(
+        icon: Icons.search_rounded,
+        title: l10n.commonLoading,
+        body: null,
+      );
+    }
+    if (state.isEmptyResult) {
+      return _MessageCard(
+        icon: Icons.search_off_rounded,
+        title: l10n.searchEmptyTitle,
+        body: l10n.searchEmptyBody,
+        actionKey: const ValueKey<String>('search-explore-home'),
+        actionLabel: l10n.searchExploreHome,
+        onAction: () => context.go('/home'),
+      );
+    }
+    if (state.results.isEmpty) {
+      return const SizedBox.shrink();
+    }
+    return _resultGrid(state.results);
+  }
+
+  Widget _resultGrid(List<SeriesCardDto> items) {
+    return LayoutBuilder(
+      builder: (BuildContext context, BoxConstraints constraints) {
+        const int columns = 4;
+        const double gap = 12;
+        final double cellWidth =
+            (constraints.maxWidth - gap * (columns - 1)) / columns;
+        // AppleTvFocusCard reserves 10 px on each side for its focus scale.
+        final double cardWidth = cellWidth - 20;
+        final double cardHeight = cardWidth * 1.5;
+
+        return GridView.builder(
+          key: _resultsKey,
+          padding: EdgeInsets.zero,
+          gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+            crossAxisCount: columns,
+            crossAxisSpacing: gap,
+            mainAxisSpacing: gap,
+            mainAxisExtent: cardHeight + 20,
+          ),
+          itemCount: items.length,
+          itemBuilder: (BuildContext context, int index) {
+            final SeriesCardDto card = items[index];
+            return AppleTvFocusCard(
+              key: ValueKey<String>('search-result-${card.id}'),
+              width: cardWidth,
+              height: cardHeight,
+              imageUrl: card.coverUrl,
+              title: card.title,
+              subtitle: card.score,
+              badge: card.badge.isEmpty ? null : card.badge,
+              focusNode: index == 0 ? _firstResult : null,
+              onSelect: () => context.go('/detail/${card.id}'),
+            );
+          },
+        );
+      },
+    );
+  }
+}
+
+/// Calm centred state for loading, empty and failure.
+class _MessageCard extends StatelessWidget {
+  const _MessageCard({
+    required this.icon,
+    required this.title,
+    this.body,
+    this.actionKey,
+    this.actionLabel,
+    this.onAction,
+  });
+
+  final IconData icon;
+  final String title;
+  final String? body;
+  final ValueKey<String>? actionKey;
+  final String? actionLabel;
+  final VoidCallback? onAction;
+
+  @override
+  Widget build(BuildContext context) {
+    final RedfruitTokens tokens = RedfruitTokens.of(context);
+    final String? label = actionLabel;
+    return Center(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          Icon(icon, size: 34, color: tokens.labelTertiary),
+          const SizedBox(height: 12),
+          Text(
+            title,
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontSize: 20,
+              fontWeight: FontWeight.w600,
+              color: tokens.labelPrimary,
+            ),
+          ),
+          if (body != null) ...<Widget>[
+            const SizedBox(height: 6),
+            Text(
+              body!,
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontSize: 14,
+                fontWeight: FontWeight.w400,
+                color: tokens.labelSecondary,
+              ),
+            ),
+          ],
+          if (label != null && onAction != null) ...<Widget>[
+            const SizedBox(height: 16),
+            _PillButton(
+              key: actionKey,
+              label: label,
+              accent: true,
+              onSelect: onAction!,
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+/// Focusable pill used for chips, the clear affordance and call-to-actions.
+class _PillButton extends StatefulWidget {
+  const _PillButton({
+    super.key,
+    this.label,
+    this.icon,
+    required this.onSelect,
+    this.accent = false,
+    this.circular = false,
+  });
+
+  final String? label;
+  final IconData? icon;
+  final VoidCallback onSelect;
+  final bool accent;
+  final bool circular;
+
+  @override
+  State<_PillButton> createState() => _PillButtonState();
+}
+
+class _PillButtonState extends State<_PillButton> {
+  final FocusNode _node = FocusNode();
+  bool _focused = false;
+
+  @override
+  void dispose() {
+    _node.dispose();
+    super.dispose();
+  }
+
+  KeyEventResult _onKey(FocusNode node, KeyEvent event) {
+    if (event is! KeyDownEvent) return KeyEventResult.ignored;
+    if (remoteActionFor(event.logicalKey) == RemoteAction.activate) {
+      widget.onSelect();
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final RedfruitTokens tokens = RedfruitTokens.of(context);
+    final bool disableAnimations = MediaQuery.disableAnimationsOf(context);
+    final Color fill = widget.accent ? tokens.accent : tokens.bgElevated;
+    final Color foreground = widget.accent
+        ? tokens.accentOnFill
+        : tokens.labelPrimary;
+    final String? label = widget.label;
+    final IconData? icon = widget.icon;
+
+    return Focus(
+      focusNode: _node,
+      onKeyEvent: _onKey,
+      onFocusChange: (bool focused) => setState(() => _focused = focused),
+      child: GestureDetector(
+        onTap: () {
+          _node.requestFocus();
+          widget.onSelect();
+        },
+        child: AnimatedContainer(
+          duration: disableAnimations
+              ? Duration.zero
+              : const Duration(milliseconds: 140),
+          height: 36,
+          width: widget.circular && label == null ? 36 : null,
+          padding: EdgeInsets.symmetric(horizontal: label == null ? 0 : 14),
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: fill,
+            borderRadius: BorderRadius.circular(18),
+            border: Border.all(
+              color: _focused ? tokens.focusRim : tokens.separator,
+              width: _focused ? 2 : 1,
+            ),
+          ),
+          child: label != null
+              ? Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w500,
+                    color: foreground,
+                  ),
+                )
+              : Icon(icon, size: 18, color: foreground),
+        ),
+      ),
+    );
+  }
+}

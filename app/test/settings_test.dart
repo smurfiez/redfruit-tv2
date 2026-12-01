@@ -1,0 +1,149 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Settings: theme, glass, quality and language apply live and persist.
+
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:redfruit_tv/data/settings_store.dart';
+import 'package:redfruit_tv/design/liquid_glass.dart';
+import 'package:redfruit_tv/design/theme_tokens.dart';
+import 'package:redfruit_tv/features/settings/settings_screen.dart';
+
+import 'support/harness.dart';
+
+void main() {
+  testWidgets(
+    'settings_theme_glass_quality_language_changes_persist_and_apply_live',
+    (WidgetTester tester) async {
+      final h = TestHarness();
+      await h.pump(tester, const SettingsScreen());
+
+      // Appearance → Daylight repaints this screen light immediately.
+      await tester.tap(
+        find.byKey(const ValueKey<String>('settings-theme-daylight')),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        h.container.read(settingsProvider).themePreset,
+        AppThemePreset.daylight,
+      );
+      final BuildContext railContext = tester.element(
+        find.byKey(const ValueKey<String>('settings-rail')),
+      );
+      expect(Theme.of(railContext).brightness, Brightness.light);
+      expect(RedfruitTokens.of(railContext).preset, AppThemePreset.daylight);
+
+      // Appearance → glass tier.
+      await tester.tap(
+        find.byKey(const ValueKey<String>('settings-glass-frostedLite')),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        h.container.read(settingsProvider).glassFidelity,
+        GlassFidelity.frostedLite,
+      );
+
+      // Playback → default quality.
+      await tester.tap(
+        find.byKey(const ValueKey<String>('settings-section-playback')),
+      );
+      await tester.pumpAndSettle();
+      final Finder quality720 = find.byKey(
+        const ValueKey<String>('settings-quality-720'),
+      );
+      await tester.ensureVisible(quality720);
+      await tester.pumpAndSettle();
+      await tester.tap(quality720);
+      await tester.pumpAndSettle();
+      expect(h.container.read(settingsProvider).defaultQuality, 720);
+      expect(find.text('720p'), findsOneWidget);
+
+      // Language → Chinese re-localizes every visible label.
+      await tester.tap(
+        find.byKey(const ValueKey<String>('settings-section-language')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const ValueKey<String>('settings-locale-zh')),
+      );
+      await tester.pumpAndSettle();
+      expect(h.container.read(settingsProvider).localeOverride, 'zh');
+      expect(find.text('设置'), findsOneWidget);
+
+      // Every change reached the settings store.
+      final AppSettings persisted = h.settingsStore.load();
+      expect(persisted.themePreset, AppThemePreset.daylight);
+      expect(persisted.glassFidelity, GlassFidelity.frostedLite);
+      expect(persisted.defaultQuality, 720);
+      expect(persisted.localeOverride, 'zh');
+
+      await h.show(tester, const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
+    'settings_storage_and_diagnostics_panes_work_without_a_mac',
+    (WidgetTester tester) async {
+      final h = TestHarness();
+      h.bridge.cacheBytes = 3 * 1024 * 1024;
+      await h.pump(tester, const SettingsScreen());
+
+      // Storage & Cache reads the cache size and clears it through the bridge.
+      await tester.tap(
+        find.byKey(const ValueKey<String>('settings-section-storage')),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('3.0 MB'), findsOneWidget);
+      await tester.tap(
+        find.byKey(const ValueKey<String>('settings-clear-cache')),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('0.0 MB'), findsOneWidget);
+      expect(h.bridge.callCount('clear_image_cache'), 1);
+
+      // Diagnostics reports the platform facts of this device.
+      await tester.tap(
+        find.byKey(const ValueKey<String>('settings-section-diagnostics')),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('API 24'), findsOneWidget);
+      expect(find.text('armeabi-v7a'), findsOneWidget);
+      expect(find.text('Media3 ExoPlayer'), findsOneWidget);
+      expect(find.text('OMX.MTK.VIDEO.DECODER.HEVC'), findsOneWidget);
+      expect(find.text('fake-device'), findsOneWidget);
+
+      final Finder probe = find.byKey(
+        const ValueKey<String>('diagnostics-health-probe'),
+      );
+      await tester.ensureVisible(probe);
+      await tester.pumpAndSettle();
+      await tester.tap(probe);
+      await tester.pumpAndSettle();
+      expect(h.bridge.callCount('ping'), greaterThanOrEqualTo(1));
+      expect(find.textContaining('ping ok'), findsOneWidget);
+
+      final Finder reregister = find.byKey(
+        const ValueKey<String>('diagnostics-reregister'),
+      );
+      await tester.ensureVisible(reregister);
+      await tester.pumpAndSettle();
+      await tester.tap(reregister);
+      await tester.pumpAndSettle();
+      expect(h.bridge.callCount('reset_device_identity'), 1);
+      expect(find.text('fake-device-next'), findsOneWidget);
+
+      // About shows the engine-reported version and the disclaimer verbatim.
+      await tester.tap(
+        find.byKey(const ValueKey<String>('settings-section-about')),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('0.1.0-test'), findsOneWidget);
+      expect(
+        find.text(
+          'This is an unofficial client. All content remains the property of its rights holders.',
+        ),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
+}

@@ -1,22 +1,24 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // GoRouter graph: five shell tabs + Account/Settings, detail and player.
 
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import 'features/account/account_screen.dart';
 import 'features/app_shell.dart';
-import 'features/route_placeholder.dart';
-import 'l10n/app_localizations.dart';
+import 'features/detail/detail_screen.dart';
+import 'features/discover/discover_screen.dart';
+import 'features/home/home_screen.dart';
+import 'features/library/library_screen.dart';
+import 'features/player/player_screen.dart';
+import 'features/ranking/ranking_screen.dart';
+import 'features/search/search_screen.dart';
+import 'features/settings/settings_screen.dart';
 
 /// One primary tab inside the pill navigation.
-GoRoute _tab(String path, String Function(AppLocalizations) title) {
-  return GoRoute(
-    path: path,
-    builder: (context, state) => RoutePlaceholder(
-      title: title(AppLocalizations.of(context)),
-      body: path,
-    ),
-  );
+GoRoute _tab(String path, Widget Function() build) {
+  return GoRoute(path: path, builder: (context, state) => build());
 }
 
 final routerProvider = Provider<GoRouter>((ref) {
@@ -24,36 +26,36 @@ final routerProvider = Provider<GoRouter>((ref) {
     initialLocation: '/home',
     routes: <RouteBase>[
       ShellRoute(
-        builder: (context, state, child) => AppShell(
-          currentPath: state.uri.path,
-          child: child,
-        ),
+        builder: (context, state, child) =>
+            AppShell(currentPath: state.uri.path, child: child),
         routes: <RouteBase>[
-          _tab('/home', (l10n) => l10n.navHome),
-          _tab('/discover', (l10n) => l10n.navDiscover),
-          _tab('/rankings', (l10n) => l10n.navRankings),
-          _tab('/search', (l10n) => l10n.navSearch),
-          _tab('/library', (l10n) => l10n.navLibrary),
-          _tab('/account', (l10n) => l10n.navAccount),
-          _tab('/settings', (l10n) => l10n.navSettings),
+          _tab('/home', () => const HomeScreen()),
+          _tab('/discover', () => const DiscoverScreen()),
+          _tab('/rankings', () => const RankingScreen()),
+          _tab('/search', () => const SearchScreen()),
+          _tab('/library', () => const LibraryScreen()),
+          _tab('/account', () => const AccountScreen()),
+          _tab('/settings', () => const SettingsScreen()),
         ],
       ),
       GoRoute(
         path: '/detail/:seriesId',
-        builder: (context, state) => RoutePlaceholder(
-          fullscreen: true,
-          title: state.pathParameters['seriesId'] ?? '',
-          body: '/detail',
+        builder: (context, state) => DetailScreen(
+          seriesId: state.pathParameters['seriesId'] ?? '',
         ),
       ),
       GoRoute(
         path: '/player/:seriesId/:episodeId',
-        builder: (context, state) => RoutePlaceholder(
-          fullscreen: true,
-          title:
-              '${state.pathParameters['seriesId']} / ${state.pathParameters['episodeId']}',
-          body: '/player',
-        ),
+        builder: (context, state) {
+          final startMs = int.tryParse(
+            state.uri.queryParameters['startMs'] ?? '',
+          );
+          return PlayerScreen(
+            seriesId: state.pathParameters['seriesId'] ?? '',
+            episodeId: state.pathParameters['episodeId'] ?? '',
+            startAt: startMs == null ? null : Duration(milliseconds: startMs),
+          );
+        },
       ),
     ],
   );

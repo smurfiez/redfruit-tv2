@@ -1,0 +1,489 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Ranking screen: segmented board switcher over a ranked poster grid.
+
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+
+import '../../core/bridge.dart';
+import '../../core/focus/remote_key_handler.dart';
+import '../../design/theme_tokens.dart';
+import '../../design/tv_focus_card.dart';
+import '../../l10n/app_localizations.dart';
+import 'ranking_controller.dart';
+
+/// Ranked boards with a crisp `#1`–`#3` pill and paginated tail.
+class RankingScreen extends ConsumerWidget {
+  const RankingScreen({super.key});
+
+  static const int _columns = 5;
+  static const double _gap = 12;
+
+  static String _boardLabel(AppLocalizations l10n, RankingBoard board) {
+    switch (board) {
+      case RankingBoard.all:
+        return l10n.rankingBoardAll;
+      case RankingBoard.real:
+        return l10n.rankingBoardReal;
+      case RankingBoard.comic:
+        return l10n.rankingBoardComic;
+      case RankingBoard.ai:
+        return l10n.rankingBoardAi;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final RedfruitTokens tokens = RedfruitTokens.of(context);
+    final AppLocalizations l10n = AppLocalizations.of(context);
+    final RankingState state = ref.watch(rankingControllerProvider);
+
+    return Scaffold(
+      backgroundColor: tokens.bgBase,
+      body: SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              Row(
+                children: <Widget>[
+                  Text(
+                    l10n.navRankings,
+                    style: TextStyle(
+                      fontSize: 26,
+                      fontWeight: FontWeight.w600,
+                      color: tokens.labelPrimary,
+                    ),
+                  ),
+                  const SizedBox(width: 24),
+                  Expanded(
+                    child: Wrap(
+                      spacing: 10,
+                      runSpacing: 8,
+                      children: <Widget>[
+                        for (final RankingBoard board in RankingBoard.values)
+                          _BoardPill(
+                            key: ValueKey<String>(
+                              'ranking-board-${board.slug}',
+                            ),
+                            label: _boardLabel(l10n, board),
+                            selected: board == state.board,
+                            onSelect: () => ref
+                                .read(rankingControllerProvider.notifier)
+                                .selectBoard(board),
+                          ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 16),
+              Expanded(child: _body(context, ref, l10n, tokens, state)),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _body(
+    BuildContext context,
+    WidgetRef ref,
+    AppLocalizations l10n,
+    RedfruitTokens tokens,
+    RankingState state,
+  ) {
+    if (state.error != null && state.items.isEmpty) {
+      return _CenteredNote(
+        icon: Icons.wifi_off_rounded,
+        text: l10n.errorTitle,
+        actionKey: const ValueKey<String>('ranking-retry'),
+        actionLabel: l10n.errorRetry,
+        onAction: () =>
+            unawaited(ref.read(rankingControllerProvider.notifier).retry()),
+      );
+    }
+    if (state.loading && state.items.isEmpty) {
+      return _CenteredNote(
+        icon: Icons.leaderboard_outlined,
+        text: l10n.commonLoading,
+      );
+    }
+    if (state.items.isEmpty) {
+      return _CenteredNote(
+        icon: Icons.leaderboard_outlined,
+        text: l10n.commonEmpty,
+      );
+    }
+    return _grid(context, ref, l10n, state);
+  }
+
+  Widget _grid(
+    BuildContext context,
+    WidgetRef ref,
+    AppLocalizations l10n,
+    RankingState state,
+  ) {
+    final bool showMore = state.hasMore || state.loadMoreError != null;
+    final int itemCount = state.items.length + (showMore ? 1 : 0);
+
+    return LayoutBuilder(
+      builder: (BuildContext context, BoxConstraints constraints) {
+        final double cellWidth =
+            (constraints.maxWidth - _gap * (_columns - 1)) / _columns;
+        // AppleTvFocusCard reserves 10 px on each side for its focus scale.
+        final double cardWidth = cellWidth - 20;
+        final double cardHeight = cardWidth * 1.5;
+
+        return GridView.builder(
+          key: const ValueKey<String>('ranking-grid'),
+          padding: EdgeInsets.zero,
+          gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+            crossAxisCount: _columns,
+            crossAxisSpacing: _gap,
+            mainAxisSpacing: _gap,
+            mainAxisExtent: cardHeight + 20,
+          ),
+          itemCount: itemCount,
+          itemBuilder: (BuildContext context, int index) {
+            if (index >= state.items.length) {
+              return _LoadMoreCard(
+                key: const ValueKey<String>('ranking-load-more'),
+                width: cardWidth,
+                height: cardHeight,
+                label: state.loadMoreError != null
+                    ? l10n.errorRetry
+                    : l10n.commonLoadMore,
+                busy: state.loadingMore,
+                onSelect: () => unawaited(
+                  ref.read(rankingControllerProvider.notifier).retry(),
+                ),
+              );
+            }
+
+            final SeriesCardDto card = state.items[index];
+            return AppleTvFocusCard(
+              key: ValueKey<String>('ranking-item-${card.id}'),
+              width: cardWidth,
+              height: cardHeight,
+              imageUrl: card.coverUrl,
+              title: card.title,
+              subtitle: card.score,
+              badge: card.badge.isEmpty ? null : card.badge,
+              rank: index + 1,
+              // Reaching the last row pulls the next page without a key press.
+              onFocused: index >= state.items.length - _columns
+                  ? () => unawaited(
+                      ref.read(rankingControllerProvider.notifier).loadMore(),
+                    )
+                  : null,
+              onSelect: () => context.go('/detail/${card.id}'),
+            );
+          },
+        );
+      },
+    );
+  }
+}
+
+/// Segmented board pill; the selected board is filled, the focused one rimmed.
+class _BoardPill extends StatefulWidget {
+  const _BoardPill({
+    super.key,
+    required this.label,
+    required this.selected,
+    required this.onSelect,
+  });
+
+  final String label;
+  final bool selected;
+  final VoidCallback onSelect;
+
+  @override
+  State<_BoardPill> createState() => _BoardPillState();
+}
+
+class _BoardPillState extends State<_BoardPill> {
+  final FocusNode _node = FocusNode();
+  bool _focused = false;
+
+  @override
+  void dispose() {
+    _node.dispose();
+    super.dispose();
+  }
+
+  KeyEventResult _onKey(FocusNode node, KeyEvent event) {
+    if (event is! KeyDownEvent) return KeyEventResult.ignored;
+    if (remoteActionFor(event.logicalKey) == RemoteAction.activate) {
+      widget.onSelect();
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final RedfruitTokens tokens = RedfruitTokens.of(context);
+    final bool disableAnimations = MediaQuery.disableAnimationsOf(context);
+
+    return Focus(
+      focusNode: _node,
+      onKeyEvent: _onKey,
+      onFocusChange: (bool focused) => setState(() => _focused = focused),
+      child: GestureDetector(
+        onTap: () {
+          _node.requestFocus();
+          widget.onSelect();
+        },
+        child: AnimatedContainer(
+          duration: disableAnimations
+              ? Duration.zero
+              : const Duration(milliseconds: 140),
+          height: 38,
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: widget.selected ? tokens.bgElevated : Colors.transparent,
+            borderRadius: BorderRadius.circular(19),
+            border: Border.all(
+              color: _focused ? tokens.focusRim : tokens.separator,
+              width: _focused ? 2 : 1,
+            ),
+          ),
+          child: Text(
+            widget.label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: 15,
+              fontWeight: widget.selected ? FontWeight.w600 : FontWeight.w500,
+              color: widget.selected
+                  ? tokens.labelPrimary
+                  : tokens.labelSecondary,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// The pagination tile that closes the grid.
+class _LoadMoreCard extends StatefulWidget {
+  const _LoadMoreCard({
+    super.key,
+    required this.width,
+    required this.height,
+    required this.label,
+    required this.busy,
+    required this.onSelect,
+  });
+
+  final double width;
+  final double height;
+  final String label;
+  final bool busy;
+  final VoidCallback onSelect;
+
+  @override
+  State<_LoadMoreCard> createState() => _LoadMoreCardState();
+}
+
+class _LoadMoreCardState extends State<_LoadMoreCard> {
+  final FocusNode _node = FocusNode();
+  bool _focused = false;
+
+  @override
+  void dispose() {
+    _node.dispose();
+    super.dispose();
+  }
+
+  KeyEventResult _onKey(FocusNode node, KeyEvent event) {
+    if (event is! KeyDownEvent) return KeyEventResult.ignored;
+    if (remoteActionFor(event.logicalKey) == RemoteAction.activate) {
+      widget.onSelect();
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final RedfruitTokens tokens = RedfruitTokens.of(context);
+
+    return Padding(
+      padding: const EdgeInsets.all(10),
+      child: Focus(
+        focusNode: _node,
+        onKeyEvent: _onKey,
+        onFocusChange: (bool focused) => setState(() => _focused = focused),
+        child: GestureDetector(
+          onTap: () {
+            _node.requestFocus();
+            widget.onSelect();
+          },
+          child: Container(
+            width: widget.width,
+            height: widget.height,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              color: tokens.bgGrouped,
+              borderRadius: BorderRadius.circular(18),
+              border: Border.all(
+                color: _focused ? tokens.focusRim : tokens.separator,
+                width: _focused ? 2 : 1,
+              ),
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                Icon(
+                  widget.busy
+                      ? Icons.hourglass_bottom_rounded
+                      : Icons.expand_more_rounded,
+                  size: 26,
+                  color: tokens.labelSecondary,
+                ),
+                const SizedBox(height: 8),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                  child: Text(
+                    widget.label,
+                    textAlign: TextAlign.center,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w500,
+                      color: tokens.labelPrimary,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Centred loading / empty / error note with an optional call-to-action.
+class _CenteredNote extends StatelessWidget {
+  const _CenteredNote({
+    required this.icon,
+    required this.text,
+    this.actionKey,
+    this.actionLabel,
+    this.onAction,
+  });
+
+  final IconData icon;
+  final String text;
+  final ValueKey<String>? actionKey;
+  final String? actionLabel;
+  final VoidCallback? onAction;
+
+  @override
+  Widget build(BuildContext context) {
+    final RedfruitTokens tokens = RedfruitTokens.of(context);
+    final String? label = actionLabel;
+    return Center(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          Icon(icon, size: 34, color: tokens.labelTertiary),
+          const SizedBox(height: 12),
+          Text(
+            text,
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontSize: 20,
+              fontWeight: FontWeight.w600,
+              color: tokens.labelPrimary,
+            ),
+          ),
+          if (label != null && onAction != null) ...<Widget>[
+            const SizedBox(height: 16),
+            _ActionButton(key: actionKey, label: label, onSelect: onAction!),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+/// One focusable action pill.
+class _ActionButton extends StatefulWidget {
+  const _ActionButton({super.key, required this.label, required this.onSelect});
+
+  final String label;
+  final VoidCallback onSelect;
+
+  @override
+  State<_ActionButton> createState() => _ActionButtonState();
+}
+
+class _ActionButtonState extends State<_ActionButton> {
+  final FocusNode _node = FocusNode();
+  bool _focused = false;
+
+  @override
+  void dispose() {
+    _node.dispose();
+    super.dispose();
+  }
+
+  KeyEventResult _onKey(FocusNode node, KeyEvent event) {
+    if (event is! KeyDownEvent) return KeyEventResult.ignored;
+    if (remoteActionFor(event.logicalKey) == RemoteAction.activate) {
+      widget.onSelect();
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final RedfruitTokens tokens = RedfruitTokens.of(context);
+
+    return Focus(
+      focusNode: _node,
+      onKeyEvent: _onKey,
+      onFocusChange: (bool focused) => setState(() => _focused = focused),
+      child: GestureDetector(
+        onTap: () {
+          _node.requestFocus();
+          widget.onSelect();
+        },
+        child: Container(
+          height: 40,
+          padding: const EdgeInsets.symmetric(horizontal: 20),
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: tokens.accent,
+            borderRadius: BorderRadius.circular(20),
+            border: Border.all(
+              color: _focused ? tokens.focusRim : Colors.transparent,
+              width: 2,
+            ),
+          ),
+          child: Text(
+            widget.label,
+            style: TextStyle(
+              fontSize: 15,
+              fontWeight: FontWeight.w500,
+              color: tokens.accentOnFill,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
