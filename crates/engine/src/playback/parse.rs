@@ -11,6 +11,8 @@ use serde_json::Value;
 #[derive(Clone, Debug)]
 pub struct Rendition {
     pub quality: i32,
+    /// Whether the rendition is HEVC/H.265 encoded.
+    pub is_hevc: bool,
     pub label: String,
     pub width: Option<i32>,
     pub height: Option<i32>,
@@ -150,6 +152,7 @@ pub fn renditions(model: &Value) -> Vec<Rendition> {
         if is_bvc2(&codec) {
             continue;
         }
+        let hevc = is_hevc_codec(&codec);
         let enc = entry.get("encrypt_info").cloned().unwrap_or(Value::Null);
         let spade = {
             let a = s(&enc, "spade_a");
@@ -230,14 +233,31 @@ pub fn renditions(model: &Value) -> Vec<Rendition> {
             url: resolved,
             key: spade,
             backup_url: backup,
+            is_hevc: hevc,
         });
     }
     out
 }
 
 pub fn candidates(model: &Value) -> Vec<StreamInfo> {
+    candidates_for(model, true)
+}
+
+/// Resolve candidate streams, optionally excluding HEVC/H.265 renditions.
+///
+/// Players without an HEVC decoder pass `allow_hevc = false`: those rows are
+/// dropped *before* selection so a compatible H.264 rendition wins instead of
+/// an unplayable one.
+pub fn candidates_for(model: &Value, allow_hevc: bool) -> Vec<StreamInfo> {
     renditions(model)
         .into_iter()
+        .filter(|r| allow_hevc || !r.is_hevc)
         .map(|r| StreamInfo { url: r.url, key: r.key, quality: r.quality.to_string(), backup_url: r.backup_url })
         .collect()
+}
+
+/// True when a rendition's codec markers name HEVC/H.265.
+fn is_hevc_codec(codec: &str) -> bool {
+    codec.split(|c: char| !c.is_ascii_alphanumeric())
+        .any(|token| matches!(token, "h265" | "hevc" | "265"))
 }

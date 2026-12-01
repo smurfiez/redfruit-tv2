@@ -61,3 +61,103 @@ fn resolve_requires_a_video_id() {
         .code(2)
         .stderr(predicate::str::contains("missing <VIDEO_ID>"));
 }
+
+// ---------------------------------------------------------------------------
+// Fetch-and-parse coverage against a local mock upstream (no real network).
+// ---------------------------------------------------------------------------
+
+use wiremock::matchers::{method, path};
+use wiremock::{Mock, MockServer, ResponseTemplate};
+
+/// Point one command at the mock upstream without touching process globals.
+fn pointed(server: &MockServer) -> Command {
+    let mut command = cli();
+    command.env("REDFRUIT_API_BASE", server.uri());
+    command
+}
+
+const HOME_BODY: &str = r#"{"items":[{"id":"1004","title":"Test Drama","cover_url":"https://cdn.test/c.jpg","episode_count":80}]}"#;
+const SEARCH_BODY: &str = r#"{"data":{"list":[{"id":"2002","title":"Search Drama","cover_url":"https://cdn.test/s.jpg"}]}}"#;
+const DETAIL_BODY: &str = r#"{"id":"1004","title":"Detail Drama","status":"完结","total_episodes":2,"episodes":[{"id":"e1","number":1,"title":"One"},{"id":"e2","number":2,"title":"Two"}]}"#;
+
+#[tokio::test]
+async fn home_fetches_and_prints_cards() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/reading/bookapi/bookmall/tab/v1/"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(HOME_BODY))
+        .mount(&server)
+        .await;
+    pointed(&server)
+        .arg("home")
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("Test Drama"));
+}
+
+#[tokio::test]
+async fn search_fetches_and_prints_cards() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/reading/bookapi/search/page/v1/"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(SEARCH_BODY))
+        .mount(&server)
+        .await;
+    pointed(&server)
+        .args(["search", "drama"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("Search Drama"));
+}
+
+#[tokio::test]
+async fn detail_fetches_episode_directory() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/reading/bookapi/multi-detail/v1/"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(DETAIL_BODY))
+        .mount(&server)
+        .await;
+    pointed(&server)
+        .args(["detail", "1004"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("Detail Drama"))
+        .stdout(predicate::str::contains("2 episodes"));
+}
+
+const LADDER_BODY: &str = r#"{"video_model":{"video_list":{
+  "h265":{"codec_type":"h265","quality_desc":"1080P","main_url":"https://cdn.test/hevc.mp4"},
+  "h264":{"codec_type":"h264","quality_desc":"720P","main_url":"https://cdn.test/avc.mp4"}
+}}}"#;
+
+fn mount_ladder(server: &MockServer) -> impl std::future::Future<Output = ()> + '_ {
+    Mock::given(method("POST"))
+        .and(path("/novel/player/multi_video_model/preload/v1"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(LADDER_BODY))
+        .mount(server)
+}
+
+#[tokio::test]
+async fn resolve_no_hevc_skips_h265_rendition() {
+    let server = MockServer::start().await;
+    mount_ladder(&server).await;
+    pointed(&server)
+        .env("REDFRUIT_MODEL_BASE", server.uri())
+        .args(["resolve", "1004", "--no-hevc"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("avc.mp4"));
+}
+
+#[tokio::test]
+async fn resolve_with_hevc_allowed_prefers_highest_quality() {
+    let server = MockServer::start().await;
+    mount_ladder(&server).await;
+    pointed(&server)
+        .env("REDFRUIT_MODEL_BASE", server.uri())
+        .args(["resolve", "1004"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("hevc.mp4"));
+}

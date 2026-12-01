@@ -33,10 +33,21 @@ pub fn query_current_app(device: &BTreeMap<String, String>) -> Vec<(String, Stri
     ]
 }
 
+/// Accept either a bare host ("example.com") or a full base URL
+/// ("http://127.0.0.1:8080") so tests can point the engine at a local mock.
+fn origin(raw: &str) -> String {
+    if raw.starts_with("http://") || raw.starts_with("https://") {
+        raw.trim_end_matches('/').to_string()
+    } else {
+        format!("https://{raw}")
+    }
+}
+
 /// video_tab GET URL (MobilePlayback.videoTabRequest).
 pub fn video_tab_url(host: &str, values: &[(String, String)]) -> String {
     let mut url = reqwest::Url::parse(&format!(
-        "https://{host}/reading/bookapi/video_tab/multi_video_model/v1/"
+        "{}/reading/bookapi/video_tab/multi_video_model/v1/",
+        origin(host)
     ))
     .unwrap();
     for (k, v) in values {
@@ -47,9 +58,10 @@ pub fn video_tab_url(host: &str, values: &[(String, String)]) -> String {
 
 /// Ladder POST URL (MobilePlayback.ladder, currentApp branch).
 pub fn ladder_url(host: Option<&str>, values: &[(String, String)]) -> String {
-    let origin = host.unwrap_or("reading.snssdk.com");
+    let raw = host.unwrap_or("reading.snssdk.com");
     let mut url = reqwest::Url::parse(&format!(
-        "https://{origin}/novel/player/multi_video_model/preload/v1"
+        "{}/novel/player/multi_video_model/preload/v1",
+        origin(raw)
     ))
     .unwrap();
     for (k, v) in values {

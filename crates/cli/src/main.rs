@@ -10,7 +10,7 @@ use std::process::ExitCode;
 
 use redfruit_engine::catalog::{detail_merge, home_feed, search_feed};
 use redfruit_engine::http::build_http_client;
-use redfruit_engine::playback::{candidates, endpoint, model, pick};
+use redfruit_engine::playback::{candidates_for, endpoint, model, pick};
 use redfruit_engine::scope::RequestScope;
 
 const USAGE: &str = "\
@@ -67,7 +67,10 @@ fn run(args: &[String]) -> Result<(), String> {
                 .unwrap_or(1);
             let feed = fetch_home(page)?;
             if json {
-                println!("{}", serde_json::to_string_pretty(&feed).map_err(|e| e.to_string())?);
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&feed).map_err(|e| e.to_string())?
+                );
             } else {
                 println!("{} series (page {})", feed.items.len(), feed.page);
                 for card in &feed.items {
@@ -84,7 +87,10 @@ fn run(args: &[String]) -> Result<(), String> {
                 .ok_or_else(|| "search: missing <QUERY>".to_string())?;
             let feed = fetch_search(query)?;
             if json {
-                println!("{}", serde_json::to_string_pretty(&feed).map_err(|e| e.to_string())?);
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&feed).map_err(|e| e.to_string())?
+                );
             } else {
                 println!("{} results for {query}", feed.items.len());
                 for card in &feed.items {
@@ -101,7 +107,10 @@ fn run(args: &[String]) -> Result<(), String> {
             validate_numeric_id("series id", series_id)?;
             let detail = fetch_detail(series_id)?;
             if json {
-                println!("{}", serde_json::to_string_pretty(&detail).map_err(|e| e.to_string())?);
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&detail).map_err(|e| e.to_string())?
+                );
             } else {
                 println!("{} ({})", detail.title, detail.status_label);
                 println!("  {} episodes", detail.episodes.len());
@@ -132,7 +141,10 @@ fn run(args: &[String]) -> Result<(), String> {
                     "key": stream.key,
                     "backup_url": stream.backup_url,
                 });
-                println!("{}", serde_json::to_string_pretty(&payload).map_err(|e| e.to_string())?);
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&payload).map_err(|e| e.to_string())?
+                );
             } else {
                 println!("{}", stream.url);
                 println!("  quality {}", stream.quality);
@@ -165,12 +177,24 @@ fn device() -> BTreeMap<String, String> {
     redfruit_engine::identity::device::default_device()
 }
 
+/// Upstream base for catalog calls. Tests point this at a local mock server so
+/// the fetch-and-parse path is exercised without touching the real network.
+fn upstream_base() -> String {
+    std::env::var("REDFRUIT_API_BASE")
+        .unwrap_or_else(|_| format!("https://{}", endpoint::PRIMARY_MODEL_HOST))
+}
+
+/// Upstream host used for the playback ladder POST.
+fn model_base() -> String {
+    std::env::var("REDFRUIT_MODEL_BASE").unwrap_or_else(|_| "reading.snssdk.com".to_string())
+}
+
 fn fetch_home(page: u32) -> Result<redfruit_engine::CatalogPage, String> {
     let client = build_http_client(8_000).map_err(|e| e.to_string())?;
     let scope = RequestScope::foreground();
     let url = format!(
-        "https://{}/reading/bookapi/bookmall/tab/v1/?page={}",
-        endpoint::PRIMARY_MODEL_HOST,
+        "{}/reading/bookapi/bookmall/tab/v1/?page={}",
+        upstream_base().trim_end_matches('/'),
         page
     );
     let body = block_on(scope.sign_and_fetch(&client, &url, None)).map_err(|e| e.to_string())?;
@@ -181,8 +205,8 @@ fn fetch_search(query: &str) -> Result<redfruit_engine::CatalogPage, String> {
     let client = build_http_client(8_000).map_err(|e| e.to_string())?;
     let scope = RequestScope::foreground();
     let url = format!(
-        "https://{}/reading/bookapi/search/page/v1/?query={}&aid=8662",
-        endpoint::PRIMARY_MODEL_HOST,
+        "{}/reading/bookapi/search/page/v1/?query={}&aid=8662",
+        upstream_base().trim_end_matches('/'),
         urlencode(query)
     );
     let body = block_on(scope.sign_and_fetch(&client, &url, None)).map_err(|e| e.to_string())?;
@@ -193,8 +217,8 @@ fn fetch_detail(series_id: &str) -> Result<redfruit_engine::SeriesDetail, String
     let client = build_http_client(8_000).map_err(|e| e.to_string())?;
     let scope = RequestScope::foreground();
     let url = format!(
-        "https://{}/reading/bookapi/multi-detail/v1/?book_id={}&aid=8662",
-        endpoint::PRIMARY_MODEL_HOST,
+        "{}/reading/bookapi/multi-detail/v1/?book_id={}&aid=8662",
+        upstream_base().trim_end_matches('/'),
         series_id
     );
     let body = block_on(scope.sign_and_fetch(&client, &url, None)).map_err(|e| e.to_string())?;
@@ -204,20 +228,21 @@ fn fetch_detail(series_id: &str) -> Result<redfruit_engine::SeriesDetail, String
 fn resolve_stream(
     video_id: &str,
     max_quality: u32,
-    _prefer_hevc: bool,
+    prefer_hevc: bool,
 ) -> Result<redfruit_engine::playback::StreamInfo, String> {
     let client = build_http_client(8_000).map_err(|e| e.to_string())?;
     let scope = RequestScope::foreground();
     let values = endpoint::query_current_app(&device());
-    let url = endpoint::ladder_url(None, &values);
+    let model_base = model_base();
+    let url = endpoint::ladder_url(Some(&model_base), &values);
     let payload = serde_json::json!({ "video_id": video_id }).to_string();
-    let body = block_on(scope.sign_and_fetch(&client, &url, Some(&payload)))
-        .map_err(|e| e.to_string())?;
+    let body =
+        block_on(scope.sign_and_fetch(&client, &url, Some(&payload))).map_err(|e| e.to_string())?;
     let value: serde_json::Value =
         serde_json::from_str(&body).map_err(|e| format!("invalid model: {e}"))?;
-    let video_model = model(&value, video_id)
-        .ok_or_else(|| "no video model in response".to_string())?;
-    let rows = candidates(&video_model);
+    let video_model =
+        model(&value, video_id).ok_or_else(|| "no video model in response".to_string())?;
+    let rows = candidates_for(&video_model, prefer_hevc);
     pick(&rows, max_quality as i32).map_err(|e| e.to_string())
 }
 

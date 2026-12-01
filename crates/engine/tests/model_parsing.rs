@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Task 5 verification: model parsing + codec selection (offline, inline JSON).
 
-use redfruit_engine::playback::parse::{candidates, fallback, renditions, StreamInfo};
+use redfruit_engine::playback::parse::{candidates, candidates_for, fallback, renditions, StreamInfo};
 use redfruit_engine::playback::{is_playable, pick};
 use serde_json::json;
 
@@ -77,4 +77,18 @@ fn is_playable_rejects_userinfo_and_non_http() {
     assert!(is_playable("https://ok.test/a.mp4"));
     assert!(!is_playable("https://u:p@ok.test/a.mp4"));
     assert!(!is_playable("ftp://ok.test/a.mp4"));
+}
+#[test]
+fn candidates_for_drops_hevc_when_player_cannot_decode_it() {
+    let m = model_with(json!({
+        "a": { "codec_type": "h265", "quality_desc": "1080P", "main_url": "https://ok.test/hevc.mp4" },
+        "b": { "codec_type": "h264", "quality_desc": "720P", "main_url": "https://ok.test/avc.mp4" },
+    }));
+
+    let all = candidates_for(&m, true);
+    assert_eq!(2, all.len());
+
+    let avc_only = candidates_for(&m, false);
+    assert_eq!(1, avc_only.len());
+    assert_eq!("https://ok.test/avc.mp4", avc_only[0].url);
 }

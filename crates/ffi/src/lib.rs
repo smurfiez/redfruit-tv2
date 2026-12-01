@@ -8,6 +8,7 @@ mod frb_generated; /* AUTO INJECTED BY flutter_rust_bridge. */
 pub mod api;
 pub mod dto;
 pub mod engine;
+pub mod real_engine;
 
 pub use api::ping;
 pub use engine::{engine, set_engine_for_testing, BoxFuture, EngineApi, UnavailableEngine};

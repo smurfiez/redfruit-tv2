@@ -4,8 +4,8 @@
 use std::sync::Arc;
 
 use redfruit_ffi::api::call;
-use redfruit_ffi::engine::{set_engine_for_testing, BoxFuture, EngineApi};
 use redfruit_ffi::dto::*;
+use redfruit_ffi::engine::{set_engine_for_testing, BoxFuture, EngineApi};
 
 /// Minimal fake engine: answers only what this test asks for.
 #[derive(Debug, Default)]
@@ -23,7 +23,11 @@ macro_rules! unimplemented_methods {
 }
 
 impl EngineApi for FakeEngine {
-    fn init(&self, cache_dir: String, _stored: Option<String>) -> BoxFuture<'_, anyhow::Result<EngineInitDto>> {
+    fn init(
+        &self,
+        cache_dir: String,
+        _stored: Option<String>,
+    ) -> BoxFuture<'_, anyhow::Result<EngineInitDto>> {
         Box::pin(async move {
             Ok(EngineInitDto {
                 device_id: "333".into(),
@@ -33,7 +37,11 @@ impl EngineApi for FakeEngine {
         })
     }
 
-    fn home_feed(&self, page: i32, _cursor: Option<String>) -> BoxFuture<'_, anyhow::Result<CatalogPageDto>> {
+    fn home_feed(
+        &self,
+        page: i32,
+        _cursor: Option<String>,
+    ) -> BoxFuture<'_, anyhow::Result<CatalogPageDto>> {
         self.home_calls
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         Box::pin(async move {
@@ -91,7 +99,6 @@ impl EngineApi for FakeEngine {
     }
 }
 
-
 fn install_fake() -> Arc<FakeEngine> {
     let fake = Arc::new(FakeEngine::default());
     set_engine_for_testing(fake.clone());
@@ -134,4 +141,125 @@ async fn unknown_method_is_a_clean_error() {
 #[tokio::test]
 async fn ping_round_trips() {
     assert_eq!(redfruit_ffi::ping(), "pong");
+}
+
+// ---------------------------------------------------------------------------
+// RealEngine: the live adapter, exercised against a local mock upstream.
+// ---------------------------------------------------------------------------
+
+use wiremock::matchers::{method, path};
+use wiremock::{Mock, MockServer, ResponseTemplate};
+
+#[tokio::test]
+async fn real_engine_fetches_and_parses_catalog_and_detail() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/reading/bookapi/bookmall/tab/v1/"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(
+            r#"{"items":[{"id":"1004","title":"Live Drama","cover_url":"https://cdn.test/c.jpg"}]}"#,
+        ))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/reading/bookapi/multi-detail/v1/"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(
+            r#"{"id":"1004","title":"Live Drama","total_episodes":1,"episodes":[{"id":"e1","number":1,"title":"One"}]}"#,
+        ))
+        .mount(&server)
+        .await;
+    std::env::set_var("REDFRUIT_API_BASE", server.uri());
+
+    let engine = redfruit_ffi::real_engine::RealEngine::new().expect("engine");
+    let feed = engine.home_feed(1, None).await.expect("home feed");
+    assert_eq!(feed.items.len(), 1);
+    assert_eq!(feed.items[0].title, "Live Drama");
+
+    let detail = engine.series_detail("1004".into()).await.expect("detail");
+    assert_eq!(detail.title, "Live Drama");
+    assert_eq!(detail.episodes.len(), 1);
+}
+
+#[tokio::test]
+async fn real_engine_reports_unwired_operations_explicitly() {
+    let engine = redfruit_ffi::real_engine::RealEngine::new().expect("engine");
+    let error = engine
+        .cloud_favorites("{}".into())
+        .await
+        .expect_err("cloud sync has no live transport yet");
+    assert!(error.to_string().contains("not wired"), "got: {error}");
+
+    let error = engine
+        .ranking("hot_drama".into(), 1)
+        .await
+        .expect_err("ranking has no card parser yet");
+    assert!(error.to_string().contains("not wired"), "got: {error}");
+}
+
+#[tokio::test]
+async fn real_engine_diagnostics_are_offline_safe() {
+    let engine = redfruit_ffi::real_engine::RealEngine::new().expect("engine");
+    let snapshot = engine.diagnostics_snapshot().await.expect("diagnostics");
+    assert_eq!(snapshot.app_version, env!("CARGO_PKG_VERSION"));
+    assert_eq!(snapshot.active_streams, 0);
+}
+
+#[tokio::test]
+async fn every_engine_method_is_dispatchable() {
+    set_engine_for_testing(Arc::new(redfruit_ffi::engine::UnavailableEngine {}));
+
+    let methods = [
+        "init",
+        "home_feed",
+        "discover_categories",
+        "discover_feed",
+        "search",
+        "suggest",
+        "ranking",
+        "series_detail",
+        "related_works",
+        "producer_works",
+        "resolve_stream",
+        "start_stream_proxy",
+        "prewarm_stream_proxy",
+        "stop_stream_proxy",
+        "image_proxy_url",
+        "start_phone_input",
+        "poll_phone_input",
+        "stop_phone_input",
+        "comments",
+        "timed_danmaku",
+        "qr_begin",
+        "qr_poll",
+        "account_profile",
+        "cloud_favorites",
+        "cloud_history",
+        "cloud_reservations",
+        "set_cloud_favorite",
+        "reserve_upcoming",
+        "upload_cloud_progress",
+        "reset_device_identity",
+        "diagnostics_snapshot",
+        "clear_image_cache",
+    ];
+
+    for method in methods {
+        // `upload_cloud_progress` validates its nested DTO before dispatch, so it
+        // needs a well-formed payload to reach the engine at all.
+        let args = if method == "upload_cloud_progress" {
+            r#"{"progress":{"series_id":"1","episode_id":"2","vid_index":1,
+                 "current_play_ms":0,"total_ms":0,"progress_rate":0.0,
+                 "read_timestamp_ms":0},"episode_count":1}"#
+                .to_string()
+        } else {
+            "{}".to_string()
+        };
+        // Another test may have registered a fake engine on this shared seam, so
+        // either outcome is fine; what matters is that every method dispatches.
+        if let Err(error) = call(method.to_string(), args).await {
+            assert!(
+                !error.contains("unsupported engine method"),
+                "{method} has no dispatch arm: {error}"
+            );
+        }
+    }
 }

@@ -6,6 +6,7 @@
 
 use std::future::Future;
 use std::pin::Pin;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock, RwLock};
 
 use crate::dto::*;
@@ -82,6 +83,26 @@ fn slot() -> &'static RwLock<Arc<dyn EngineApi>> {
 /// fake engine in tests).
 pub fn set_engine_for_testing(engine: Arc<dyn EngineApi>) {
     *slot().write().expect("engine lock poisoned") = engine;
+    REGISTERED.store(true, Ordering::SeqCst);
+}
+
+static REGISTERED: AtomicBool = AtomicBool::new(false);
+
+/// Install the live [`crate::real_engine::RealEngine`] on first use.
+///
+/// An engine registered through [`set_engine_for_testing`] always wins, so
+/// widget tests keep their fake.
+pub fn ensure_engine() {
+    if REGISTERED.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    match crate::real_engine::RealEngine::new() {
+        Ok(real) => *slot().write().expect("engine lock poisoned") = Arc::new(real),
+        Err(error) => {
+            eprintln!("redfruit: falling back to the placeholder engine ({error})");
+            REGISTERED.store(false, Ordering::SeqCst);
+        }
+    }
 }
 
 /// The currently registered engine.

@@ -1392,6 +1392,7 @@ dependencies = [
  "redfruit-engine",
  "serde_json",
  "tokio",
+ "wiremock",
 ]
 
 [[package]]
@@ -1431,10 +1432,12 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "flutter_rust_bridge",
+ "hex",
  "redfruit-engine",
  "serde",
  "serde_json",
  "tokio",
+ "wiremock",
 ]
 
 [[package]]
