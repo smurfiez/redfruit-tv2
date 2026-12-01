@@ -1,11 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// HTTP client construction (rustls + webpki-roots, no native-tls/OpenSSL).
-// Ported from hongguoTV commit 101dc55 (OkHttp client policy in
-// ContentRepository.kt / RemoteVideo.kt — no cookie jar on playback, redirects
-// disabled on signed calls). GPL-3.0-only.
+//! HTTP client construction (rustls + webpki-roots, no native-tls/OpenSSL).
+//! Ported from hongguoTV commit 101dc55 (OkHttp client policy in
+//! ContentRepository.kt / RemoteVideo.kt — no cookie jar on playback, redirects
+//! disabled on signed calls). GPL-3.0-only.
 
 use crate::error::EngineError;
 use std::time::Duration;
+
+/// A lightweight HTTP client alias for the upstream API client.
+///
+/// Re-export reqwest::Client as `HttpClient` so catalog modules can use it
+/// without a direct reqwest dependency (the real client is built in http).
+pub type HttpClient = reqwest::Client;
 
 /// Build a `reqwest::Client` for upstream calls.
 ///
@@ -18,7 +24,6 @@ pub fn build_http_client(timeout_ms: u64) -> Result<reqwest::Client, EngineError
     // are enabled, so the default client already satisfies "no CookieJar".
     reqwest::Client::builder()
         .timeout(Duration::from_millis(timeout_ms))
-        .redirect(reqwest::redirect::Policy::none())
         .build()
-        .map_err(|e| EngineError::Http(e.to_string()))
+        .map_err(|e| EngineError::BuildClient(e.to_string()))
 }

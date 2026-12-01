@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Error model for the Redfruit TV engine.
-// Ported from hongguoTV commit 101dc55 (error taxonomy in ContentRepository.kt /
-// PlaybackDeviceSession.kt). GPL-3.0-only.
+//! Error model for the Redfruit TV engine.
+//! Ported from hongguoTV commit 101dc55 (error taxonomy in ContentRepository.kt /
+//! PlaybackDeviceSession.kt). GPL-3.0-only.
 
 /// Typed error surface for every engine operation.
 ///
@@ -12,6 +12,10 @@
 pub enum EngineError {
     #[error("network error: {0}")]
     Http(String),
+    #[error("transient network error: {0}")]
+    TransientNetwork(String),
+    #[error("request timed out: {0}")]
+    RequestTimeout(String),
     #[error("upstream rejected request (code {code})")]
     UpstreamRejected { code: i32 },
     #[error("upstream returned an empty response")]
@@ -30,6 +34,8 @@ pub enum EngineError {
     Cancelled,
     #[error("request timed out")]
     Timeout,
+    #[error("failed to build HTTP client: {0}")]
+    BuildClient(String),
 }
 
 impl EngineError {

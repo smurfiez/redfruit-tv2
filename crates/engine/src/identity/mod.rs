@@ -8,4 +8,4 @@ pub mod register;
 pub mod session;
 
 pub use device::Registered;
-pub use session::{PlaybackDeviceSession, Profile};
+pub use session::{PlaybackDeviceSession, SessionProfile};
