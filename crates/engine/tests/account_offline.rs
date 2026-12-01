@@ -2,17 +2,111 @@
 //! Offline account (QR + cloud sync) tests.
 
 #[test]
-fn qr_begin_returns_url_and_token() {
-    let session = redfruit_engine::social::account::qr_begin().unwrap();
-    assert!(!session.session_token.is_empty());
-    assert!(session.qr_url.starts_with("https://"));
-    assert!(!session.app_auth_url.is_empty());
+fn qr_begin_parses_token_and_builds_a_landing_url() {
+    use redfruit_engine::social::account::parse_qr_begin;
+    let session = parse_qr_begin(
+        r#"{"data":{"token":"tok_123","expires_in":90,"qrcode":"https://cdn.test/q.png"}}"#,
+        "https://passport.test",
+    )
+    .unwrap();
+    assert_eq!(session.session_token, "tok_123");
+    assert_eq!(session.qr_url, "https://cdn.test/q.png");
+    assert_eq!(
+        session.app_auth_url,
+        "https://passport.test/passport/web/check_qrconnect/"
+    );
+    assert!(session.expires_at_ms > 0);
 }
 
 #[test]
-fn qr_poll_pending_scanned_expired_and_authorized() {
-    let r = redfruit_engine::social::account::qr_poll("t", 1).unwrap();
-    assert!(matches!(r, redfruit_engine::social::account::QrStatus::Authorized { .. }));
+fn qr_begin_without_token_is_an_explicit_error() {
+    use redfruit_engine::social::account::parse_qr_begin;
+    let error = parse_qr_begin(r#"{"data":{"error_code":5}}"#, "https://passport.test").unwrap_err();
+    let text = error.to_string();
+    assert!(text.contains("no token"), "{text}");
+    assert!(text.contains("error_code"), "error should name the payload keys: {text}");
+}
+
+#[test]
+fn qr_poll_maps_every_status_and_only_authorizes_with_cookies() {
+    use redfruit_engine::social::account::{parse_qr_poll, QrStatus};
+    assert!(matches!(
+        parse_qr_poll(r#"{"data":{"status":0}}"#, &[], 200, false).unwrap(),
+        QrStatus::Pending
+    ));
+    assert!(matches!(
+        parse_qr_poll(r#"{"data":{"status":1}}"#, &[], 200, false).unwrap(),
+        QrStatus::Scanned
+    ));
+    assert!(matches!(
+        parse_qr_poll(r#"{"data":{"status":2}}"#, &[], 200, false).unwrap(),
+        QrStatus::Expired
+    ));
+    assert!(matches!(
+        parse_qr_poll(r#"{"data":{"status":3}}"#, &[], 200, false).unwrap(),
+        QrStatus::Rejected
+    ));
+    assert!(matches!(
+        parse_qr_poll("", &[], 410, false).unwrap(),
+        QrStatus::Expired
+    ));
+
+    // A plain 200 with a cookie must NOT be treated as authorized.
+    assert!(matches!(
+        parse_qr_poll(r#"{"data":{"status":0}}"#, &["sid=abc".into()], 200, false).unwrap(),
+        QrStatus::Pending
+    ));
+
+    match parse_qr_poll("", &["sid=abc; Path=/".into(), "uid=7; Path=/".into()], 302, true).unwrap() {
+        QrStatus::Authorized { credentials_json } => {
+            assert!(credentials_json.contains("sid=abc"));
+            assert!(credentials_json.contains("uid=7"));
+        }
+        other => panic!("expected authorized, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn qr_begin_and_poll_round_trip_over_http() {
+    use redfruit_engine::http::build_http_client;
+    use redfruit_engine::social::account::{qr_begin_at, qr_poll_at, QrStatus};
+    use wiremock::matchers::{method, path_regex};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path_regex("get_qrcode"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(
+            r#"{"data":{"token":"tok_9","expires_in":60}}"#,
+        ))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path_regex("check_qrconnect"))
+        .respond_with(
+            ResponseTemplate::new(302)
+                .insert_header("location", "/")
+                .insert_header("set-cookie", "sid=xyz; Path=/"),
+        )
+        .mount(&server)
+        .await;
+
+    let client = build_http_client(2000).unwrap();
+    let session = qr_begin_at(&client, &server.uri()).await.unwrap();
+    for request in server.received_requests().await.unwrap_or_default() {
+        eprintln!("RECEIVED {} {}", request.method, request.url);
+    }
+    assert_eq!(session.session_token, "tok_9");
+
+    match qr_poll_at(&client, &server.uri(), &session.session_token)
+        .await
+        .unwrap()
+    {
+        QrStatus::Authorized { credentials_json } => {
+            assert!(credentials_json.contains("sid=xyz"), "cookie missing: {credentials_json}")
+        }
+        other => panic!("expected authorized, got {other:?}"),
+    }
 }
 
 #[test]

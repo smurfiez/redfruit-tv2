@@ -3,6 +3,7 @@
 //!
 //! Ported from hongguoTV commit 101dc55. GPL-3.0-only.
 
+mod local;
 mod frb_generated; /* AUTO INJECTED BY flutter_rust_bridge. */
 
 pub mod api;

@@ -4,7 +4,13 @@
 
 use crate::error::EngineError;
 
-/// Parse suggestion terms from a JSON body. Returns ranked terms.
+/// Parse suggestion terms from an upstream body.
+///
+/// The upstream autocomplete body shape is not part of the ported source, so
+/// this returns an explicit error instead of an empty list: an empty suggestion
+/// list is indistinguishable from "upstream has no terms" at the UI layer.
 pub fn suggest(_query: &str) -> Result<Vec<String>, EngineError> {
-    Ok(vec![])
+    Err(EngineError::InvalidModel(
+        "suggest has no body parser yet".into(),
+    ))
 }

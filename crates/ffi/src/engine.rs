@@ -87,22 +87,29 @@ pub fn set_engine_for_testing(engine: Arc<dyn EngineApi>) {
 }
 
 static REGISTERED: AtomicBool = AtomicBool::new(false);
+static ENGINE_INIT: OnceLock<()> = OnceLock::new();
 
 /// Install the live [`crate::real_engine::RealEngine`] on first use.
 ///
 /// An engine registered through [`set_engine_for_testing`] always wins, so
-/// widget tests keep their fake.
+/// widget tests keep their fake. Construction is `OnceLock`-guarded: a second
+/// caller waits for the first instead of observing the placeholder.
 pub fn ensure_engine() {
-    if REGISTERED.swap(true, Ordering::SeqCst) {
+    if REGISTERED.load(Ordering::SeqCst) {
         return;
     }
-    match crate::real_engine::RealEngine::new() {
-        Ok(real) => *slot().write().expect("engine lock poisoned") = Arc::new(real),
-        Err(error) => {
-            eprintln!("redfruit: falling back to the placeholder engine ({error})");
-            REGISTERED.store(false, Ordering::SeqCst);
+    ENGINE_INIT.get_or_init(|| {
+        if REGISTERED.load(Ordering::SeqCst) {
+            return;
         }
-    }
+        match crate::real_engine::RealEngine::new() {
+            Ok(real) => {
+                *slot().write().expect("engine lock poisoned") = Arc::new(real);
+                REGISTERED.store(true, Ordering::SeqCst);
+            }
+            Err(error) => eprintln!("redfruit: falling back to the placeholder engine ({error})"),
+        }
+    });
 }
 
 /// The currently registered engine.

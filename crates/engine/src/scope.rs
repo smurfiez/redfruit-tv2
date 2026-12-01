@@ -72,10 +72,24 @@ impl RequestScope {
         url: &str,
         body: Option<&str>,
     ) -> Result<String, EngineError> {
+        Ok(self.sign_and_fetch_with(client, url, body, &[]).await?.text)
+    }
+
+    /// Like [`RequestScope::sign_and_fetch`], but returns the status and any
+    /// `Set-Cookie` headers too, and sends caller headers (e.g. an account
+    /// `Cookie`). Used by the passport login flow, which has to observe
+    /// redirects and cookies rather than a 200 body.
+    pub async fn sign_and_fetch_with(
+        &self,
+        client: &HttpClient,
+        url: &str,
+        body: Option<&str>,
+        headers: &[(String, String)],
+    ) -> Result<Fetch, EngineError> {
         self.ensure_active()?;
         let remaining = self.remaining()?;
 
-        let request = match body {
+        let mut request = match body {
             Some(payload) => client
                 .post(url)
                 .header(reqwest::header::CONTENT_TYPE, "application/json")
@@ -83,6 +97,9 @@ impl RequestScope {
             None => client.get(url),
         }
         .header(reqwest::header::ACCEPT, "application/json");
+        for (name, value) in headers {
+            request = request.header(name.as_str(), value.as_str());
+        }
 
         let response = match tokio::time::timeout(remaining, request.send()).await {
             Err(_) => return Err(EngineError::Timeout),
@@ -100,15 +117,42 @@ impl RequestScope {
         if status.as_u16() == 429 {
             return Err(EngineError::RateLimited { retry_after_secs: None });
         }
-        if !status.is_success() {
+        let set_cookies: Vec<String> = response
+            .headers()
+            .get_all(reqwest::header::SET_COOKIE)
+            .iter()
+            .filter_map(|v| v.to_str().ok().map(|s| s.to_string()))
+            .collect();
+        let location = response
+            .headers()
+            .get(reqwest::header::LOCATION)
+            .and_then(|v| v.to_str().ok())
+            .map(|s| s.to_string());
+        if !status.is_success() && !status.is_redirection() {
             return Err(EngineError::UpstreamRejected {
                 code: i32::from(status.as_u16()),
             });
         }
 
-        response
+        let text = response
             .text()
             .await
-            .map_err(|e| EngineError::Http(e.to_string()))
+            .map_err(|e| EngineError::Http(e.to_string()))?;
+        Ok(Fetch {
+            status: status.as_u16(),
+            location,
+            set_cookies,
+            text,
+        })
     }
+}
+
+/// One upstream response, including the transport metadata login flows need.
+#[derive(Clone, Debug, Default)]
+pub struct Fetch {
+    pub status: u16,
+    /// `Location` header (redirects are never auto-followed).
+    pub location: Option<String>,
+    pub set_cookies: Vec<String>,
+    pub text: String,
 }

@@ -199,8 +199,8 @@ async fn real_engine_reports_unwired_operations_explicitly() {
     let error = engine
         .cloud_favorites("{}".into())
         .await
-        .expect_err("cloud sync has no live transport yet");
-    assert!(error.to_string().contains("not wired"), "got: {error}");
+        .expect_err("a credentials blob without a cookie cannot reach the account API");
+    assert!(error.to_string().contains("no cookie"), "got: {error}");
 
     let error = engine
         .ranking("hot_drama".into(), 1)

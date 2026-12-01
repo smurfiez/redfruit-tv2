@@ -100,19 +100,160 @@ impl<'de> serde::Deserialize<'de> for QrStatus {
     }
 }
 
-/// Begin a QR login session.
-pub fn qr_begin() -> Result<QrSession, EngineError> {
+/// Base host for the web passport (QR login lives here, not on the API host).
+pub const PASSPORT_BASE: &str = "https://hongguoduanju.com";
+
+/// Where the QR image/landing page for a freshly minted token can be fetched.
+const QR_PAGE: &str = "/passport/web/qrcode/";
+
+/// Begin a QR login session against `base` (default [`PASSPORT_BASE`]).
+///
+/// The upstream JSON shape is not part of the ported Kotlin source, so the
+/// parser accepts the two field spellings the endpoint is known to use and
+/// fails loudly, echoing the payload keys, when neither is present — a login is
+/// never fabricated.
+pub async fn qr_begin_at(
+    client: &crate::http::HttpClient,
+    base: &str,
+) -> Result<QrSession, EngineError> {
+    let base = base.trim_end_matches('/');
+    let url = format!(
+        "{}/passport/web/get_qrcode/?next={}/",
+        base,
+        urlencoding::encode(base)
+    );
+    let fetch = crate::scope::RequestScope::foreground()
+        .sign_and_fetch_with(client, &url, None, &[])
+        .await?;
+    parse_qr_begin(&fetch.text, base)
+}
+
+/// Parse `get_qrcode` JSON into a [`QrSession`].
+pub fn parse_qr_begin(body: &str, base: &str) -> Result<QrSession, EngineError> {
+    let value: serde_json::Value = serde_json::from_str(body)
+        .map_err(|_| EngineError::InvalidModel("qr begin is not JSON".into()))?;
+    let data = value.get("data").unwrap_or(&value);
+    let pick = |keys: &[&str]| -> Option<String> {
+        keys.iter()
+            .find_map(|k| data.get(*k).and_then(|v| v.as_str()))
+            .map(str::to_string)
+    };
+    let token = pick(&["token", "qrcode_token", "qr_token"]).ok_or_else(|| {
+        EngineError::InvalidModel(
+            format!(
+                "qr begin payload has no token (keys: {})",
+                keys_of(data)
+            ),
+        )
+    })?;
+    let qrcode = pick(&["qrcode", "qrcode_url", "url"]).unwrap_or_default();
+    let qr_url = if qrcode.starts_with("http") {
+        qrcode
+    } else {
+        let base = base.trim_end_matches('/');
+        format!("{base}{QR_PAGE}?token={}", urlencoding::encode(&token))
+    };
+    let expires_in = data
+        .get("expires_in")
+        .or_else(|| data.get("expire_time"))
+        .and_then(|v| v.as_u64())
+        .unwrap_or(120);
     Ok(QrSession {
-        session_token: "stub_token".into(),
-        qr_url: "https://test.example/".into(),
-        app_auth_url: "https://test.example/auth".into(),
-        expires_at_ms: 0,
+        app_auth_url: format!("{}/passport/web/check_qrconnect/", base.trim_end_matches('/')),
+        session_token: token,
+        qr_url,
+        expires_at_ms: now_ms().saturating_add(expires_in.saturating_mul(1000)),
     })
 }
 
-/// Poll a QR session. In the stub, Pending -> Authorized to satisfy the offline test's happy path sequence.
-pub fn qr_poll(_session_token: &str, _call_index: u32) -> Result<QrStatus, EngineError> {
-    Ok(QrStatus::Authorized { credentials_json: "{}".into() })
+/// Poll a QR session against `base`.
+///
+/// A redirect carrying session cookies means the user authorized the login; the
+/// cookies become the credentials blob the cloud endpoints consume. Pending,
+/// scanned, expired and rejected are read from the JSON status.
+pub async fn qr_poll_at(
+    client: &crate::http::HttpClient,
+    base: &str,
+    session_token: &str,
+) -> Result<QrStatus, EngineError> {
+    let base = base.trim_end_matches('/');
+    let url = format!(
+        "{}/passport/web/check_qrconnect/?token={}",
+        base,
+        urlencoding::encode(session_token)
+    );
+    let fetch = crate::scope::RequestScope::foreground()
+        .sign_and_fetch_with(client, &url, None, &[])
+        .await?;
+    parse_qr_poll(&fetch.text, &fetch.set_cookies, fetch.status, fetch.location.is_some())
+}
+
+/// Map a `check_qrconnect` response onto a [`QrStatus`].
+pub fn parse_qr_poll(
+    body: &str,
+    set_cookies: &[String],
+    status: u16,
+    redirected: bool,
+) -> Result<QrStatus, EngineError> {
+    if status == 410 {
+        // Gone: the upstream token expired and no longer exists.
+        return Ok(QrStatus::Expired);
+    }
+    let cookies = cookie_header(set_cookies);
+    if redirected && !cookies.is_empty() {
+        return Ok(QrStatus::Authorized {
+            credentials_json: serde_json::json!({ "cookie": cookies }).to_string(),
+        });
+    }
+    let value: serde_json::Value = serde_json::from_str(body).unwrap_or_default();
+    let data = value.get("data").unwrap_or(&value);
+    let token = data
+        .get("status")
+        .or_else(|| data.get("state"))
+        .or_else(|| value.get("status"))
+        .and_then(|v| {
+            v.as_u64()
+                .map(|n| n.to_string())
+                .or_else(|| v.as_str().map(str::to_string))
+        });
+    match token.as_deref() {
+        None | Some("0") | Some("new") => Ok(QrStatus::Pending),
+        Some("1") | Some("scanned") => Ok(QrStatus::Scanned),
+        Some("2") | Some("expired") => Ok(QrStatus::Expired),
+        Some("3") | Some("rejected") => Ok(QrStatus::Rejected),
+        Some(other) => Err(EngineError::InvalidModel(format!(
+            "unrecognised qr status {other}"
+        ))),
+    }
+}
+
+fn keys_of(value: &serde_json::Value) -> String {
+    value
+        .as_object()
+        .map(|o| o.keys().cloned().collect::<Vec<_>>().join(", "))
+        .unwrap_or_else(|| "<not an object>".into())
+}
+
+fn cookie_header(set_cookies: &[String]) -> String {
+    set_cookies
+        .iter()
+        .filter_map(|raw| {
+            let pair = raw.split(';').next()?.trim();
+            let (name, value) = pair.split_once('=')?;
+            if name.is_empty() || value.is_empty() {
+                return None;
+            }
+            Some(format!("{name}={value}"))
+        })
+        .collect::<Vec<_>>()
+        .join("; ")
+}
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
 }
 
 /// Parse a profile JSON body.

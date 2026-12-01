@@ -1431,12 +1431,17 @@ name = "redfruit-ffi"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "axum",
  "flutter_rust_bridge",
  "hex",
+ "rand 0.8.8",
  "redfruit-engine",
+ "reqwest",
  "serde",
  "serde_json",
+ "sha2",
  "tokio",
+ "urlencoding",
  "wiremock",
 ]
 

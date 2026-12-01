@@ -24,6 +24,8 @@ pub fn build_http_client(timeout_ms: u64) -> Result<reqwest::Client, EngineError
     // are enabled, so the default client already satisfies "no CookieJar".
     reqwest::Client::builder()
         .timeout(Duration::from_millis(timeout_ms))
+        // Signed calls and the passport login must observe a 3xx themselves.
+        .redirect(reqwest::redirect::Policy::none())
         .build()
         .map_err(|e| EngineError::BuildClient(e.to_string()))
 }
