@@ -262,16 +262,19 @@ class _HeroMeta extends StatelessWidget {
           _MetaPill(label: score, accent: tokens.accent),
           const SizedBox(width: 10),
         ],
-        Text(
-          AppLocalizations.of(context).detailTotalEpisodes(card.episodeCount),
-          style: const TextStyle(
-            fontSize: 14,
-            fontWeight: FontWeight.w500,
-            color: RedfruitTokens.mediaHudLabel,
-            fontFeatures: <FontFeature>[FontFeature.tabularFigures()],
-            shadows: <Shadow>[Shadow(color: Color(0xCC000000), blurRadius: 8)],
+        // The upstream badge already reads "共 N 集"; only derive the label when
+        // it is absent, otherwise the same text renders twice.
+        if (card.badge.isEmpty && card.episodeCount > 0)
+          Text(
+            AppLocalizations.of(context).detailTotalEpisodes(card.episodeCount),
+            style: const TextStyle(
+              fontSize: 14,
+              fontWeight: FontWeight.w500,
+              color: RedfruitTokens.mediaHudLabel,
+              fontFeatures: <FontFeature>[FontFeature.tabularFigures()],
+              shadows: <Shadow>[Shadow(color: Color(0xCC000000), blurRadius: 8)],
+            ),
           ),
-        ),
       ],
     );
   }

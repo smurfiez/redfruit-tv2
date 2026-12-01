@@ -10,10 +10,14 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, RwLock};
 
 use anyhow::{bail, Context};
-use redfruit_engine::catalog::home::{categories_from, discover_page};
+use redfruit_engine::catalog::home::{
+    cell_flow_from, categories_from, discover_page, home_cell_feed, CellFlow, CELL_CHANGE_PATH,
+    TAB_PATH,
+};
 use redfruit_engine::catalog::ranking::ranking_page;
 use redfruit_engine::catalog::suggest::suggest_from;
-use redfruit_engine::catalog::{detail_merge, home_feed, search_feed};
+use redfruit_engine::catalog::vendor;
+use redfruit_engine::catalog::{detail_merge, home_feed, search_feed, CatalogHosts};
 use redfruit_engine::social::comments::{app_comments, timed_danmaku};
 use redfruit_engine::crypto::media_crypto::{prepare, Prepared};
 use redfruit_engine::error::EngineError;
@@ -71,6 +75,19 @@ pub struct RealEngine {
     prewarmed: tokio::sync::Mutex<BTreeMap<String, ActiveStream>>,
     playback: tokio::sync::Mutex<Option<Arc<PlaybackDeviceSession>>>,
     phone: tokio::sync::Mutex<Option<PhoneInput>>,
+    /// Continuation context of the current feed (`RecommendationFeed.cellFlow`).
+    feed_flow: tokio::sync::Mutex<Option<CellFlow>>,
+    /// Vendor paging state: cards delivered so far and the ids to filter out.
+    feed_cursor: tokio::sync::Mutex<FeedCursor>,
+    /// `install_id` / `ttreq` / `store-region` cookie string from registration.
+    catalog_cookie: RwLock<String>,
+}
+
+/// Paging state for the single-column feed.
+#[derive(Default)]
+struct FeedCursor {
+    offset: i64,
+    seen: Vec<String>,
 }
 
 impl std::fmt::Debug for RealEngine {
@@ -110,6 +127,9 @@ impl RealEngine {
             prewarmed: tokio::sync::Mutex::new(BTreeMap::new()),
             playback: tokio::sync::Mutex::new(None),
             phone: tokio::sync::Mutex::new(None),
+            feed_flow: tokio::sync::Mutex::new(None),
+            feed_cursor: tokio::sync::Mutex::new(FeedCursor::default()),
+            catalog_cookie: RwLock::new(String::new()),
         })
     }
 
@@ -135,6 +155,51 @@ impl RealEngine {
         format!("{}{}", self.api_base().trim_end_matches('/'), path)
     }
 
+    /// Catalog host rotation, or the single override host when
+    /// `REDFRUIT_API_BASE` is set (tests point it at a local wiremock server).
+    fn catalog_hosts(&self) -> CatalogHosts {
+        let override_base = std::env::var("REDFRUIT_API_BASE")
+            .ok()
+            .filter(|base| !base.is_empty());
+        match override_base {
+            Some(base) => CatalogHosts::new(vec![base.trim_end_matches('/').to_string()])
+                .expect("a single override host is never empty"),
+            None => CatalogHosts::feed(),
+        }
+    }
+
+    /// Signed catalog GET, shared by detail / search / related / ranking /
+    /// producer / suggest.
+    ///
+    /// These endpoints answer a blank `200` to an unsigned request, so the query
+    /// is signed by [`vendor::signer`] and the headers come back from
+    /// [`vendor::signed_get`].
+    async fn signed_get_text(
+        &self,
+        path: &str,
+        values: &[(&str, String)],
+    ) -> anyhow::Result<String> {
+        let device: Vec<(String, String)> = self
+            .device_snapshot()
+            .into_iter()
+            .collect::<Vec<(String, String)>>();
+        let base = format!("{}{}", self.api_base().trim_end_matches('/'), path);
+        // `Signer` is `!Send`, so it must not live across the await: sign into
+        // owned values, drop it, then make the request.
+        let (url, headers) = {
+            let signer = vendor::signer(&device);
+            vendor::signed_get(&signer, &base, values, &device)
+        };
+        let fetch = RequestScope::foreground()
+            .sign_and_fetch_with(&self.client, &url, None, &headers)
+            .await
+            .map_err(engine_error_to_anyhow)?;
+        if fetch.text.trim().is_empty() {
+            return Err(engine_error_to_anyhow(EngineError::EmptyResponse));
+        }
+        Ok(fetch.text)
+    }
+
     async fn get(&self, url: &str) -> anyhow::Result<String> {
         let scope = RequestScope::foreground();
         let body = scope
@@ -149,6 +214,23 @@ impl RealEngine {
 
     fn device_snapshot(&self) -> BTreeMap<String, String> {
         self.device.read().expect("device lock").clone()
+    }
+
+    /// Headers layered on top of the catalog defaults: the registered cookie.
+    ///
+    /// The cookie jar equivalent of `MemoryCookies` — the vendor hands these out
+    /// at registration and expects them echoed on content requests.
+    fn catalog_extra_headers(&self) -> Vec<(String, String)> {
+        let cookie = self
+            .catalog_cookie
+            .read()
+            .expect("cookie lock")
+            .clone();
+        if cookie.is_empty() {
+            Vec::new()
+        } else {
+            vec![("Cookie".to_string(), cookie)]
+        }
     }
 
     fn device_id(&self) -> String {
@@ -572,29 +654,82 @@ impl EngineApi for RealEngine {
         cursor: Option<String>,
     ) -> BoxFuture<'_, anyhow::Result<CatalogPageDto>> {
         Box::pin(async move {
-            let mut path = if cursor.is_some() || page > 1 {
-                format!("/reading/bookapi/bookmall/cell/change/v1/?page={page}")
-            } else {
-                "/reading/bookapi/bookmall/tab/v1/".to_string()
-            };
-            if let Some(cursor) = cursor.as_deref() {
-                path.push_str(&format!("&cursor={}", urlencode(cursor)));
+            // The vendor rejects a bare path with `100103 PARAM_INVALID`; the
+            // parameter set, paging pair and hosts all come from `catalog::vendor`.
+            let page = page.max(1);
+            if page == 1 {
+                // A fresh first screen restarts the continuation context.
+                *self.feed_flow.lock().await = None;
+                let mut slot = self.feed_cursor.lock().await;
+                slot.offset = 0;
+                slot.seen.clear();
             }
-            let body = self.get(&self.url(&path)).await?;
-            home_feed(&body)
-                .map(to_page)
-                .map_err(engine_error_to_anyhow)
+            let flow = self.feed_flow.lock().await.clone();
+            let (offset, seen) = {
+                let slot = self.feed_cursor.lock().await;
+                (slot.offset, slot.seen.clone())
+            };
+            let session = cursor.unwrap_or_default();
+            // The recommendation feed must stay anonymous: sending the vendor's
+            // static `device_id`/`iid` makes it answer `110 ILLEGAL_ACCESS`
+            // (`RecommendationFeed.kt:213`). Only a *registered* identity may be
+            // attached here, which is the empty map until registration is wired.
+            let identity = BTreeMap::new();
+            let params = match flow.as_ref() {
+                Some(flow) => {
+                    vendor::cell_change_params(&identity, now_ms(), offset, flow, &seen)
+                }
+                None => vendor::tab_params(&identity, now_ms(), offset, &session),
+            };
+            let base = match flow {
+                Some(_) => CELL_CHANGE_PATH,
+                None => TAB_PATH,
+            };
+            let path = format!("{base}?{}", vendor::encode_query(&params));
+            let headers = vendor::catalog_headers(&self.catalog_extra_headers());
+            let body = self
+                .catalog_hosts()
+                .fetch_text_with(&self.client, &path, &headers)
+                .await
+                .map_err(engine_error_to_anyhow)?;
+
+            let parsed = if matches!(flow, Some(_)) {
+                home_cell_feed(&body, page)
+            } else {
+                home_feed(&body)
+            }
+            .map_err(engine_error_to_anyhow)?;
+
+            // Remember the continuation context (`RecommendationFeed.cellFlow`) and
+            // advance the vendor offset by the cards actually delivered.
+            *self.feed_flow.lock().await = cell_flow_from(&body);
+            {
+                let mut slot = self.feed_cursor.lock().await;
+                slot.offset = slot.offset.saturating_add(parsed.items.len() as i64);
+                for card in &parsed.items {
+                    if !card.id.is_empty() && !slot.seen.contains(&card.id) {
+                        slot.seen.push(card.id.clone());
+                    }
+                }
+            }
+            Ok(to_page(parsed))
         })
     }
 
     fn search(&self, query: String, page: i32) -> BoxFuture<'_, anyhow::Result<CatalogPageDto>> {
         Box::pin(async move {
-            let path = format!(
-                "/reading/bookapi/search/page/v1/?query={}&page={}&aid=8662",
-                urlencode(&query),
-                page
-            );
-            let body = self.get(&self.url(&path)).await?;
+            // `/search/tab/v` is the App search endpoint; `/search/page/v1` is the
+            // web one and answers a blank 200 to a signed App request.
+            let body = self
+                .signed_get_text(
+                    "/reading/bookapi/search/tab/v",
+                    &[
+                        ("query", query),
+                        ("offset", ((page.max(1) - 1) * 20).to_string()),
+                        ("tab_type", "11".to_string()),
+                    ],
+                )
+                .await?;
             search_feed(&body)
                 .map(to_page)
                 .map_err(engine_error_to_anyhow)
@@ -603,11 +738,12 @@ impl EngineApi for RealEngine {
 
     fn series_detail(&self, series_id: String) -> BoxFuture<'_, anyhow::Result<SeriesDetailDto>> {
         Box::pin(async move {
-            let path = format!(
-                "/reading/bookapi/multi-detail/v1/?book_id={}&aid=8662",
-                series_id
-            );
-            let body = self.get(&self.url(&path)).await?;
+            let body = self
+                .signed_get_text(
+                    "/reading/bookapi/multi-detail/v1/",
+                    &[("book_id", series_id), ("book_type", "2".to_string())],
+                )
+                .await?;
             detail_merge(&body)
                 .map(to_detail)
                 .map_err(engine_error_to_anyhow)

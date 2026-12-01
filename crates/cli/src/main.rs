@@ -8,6 +8,9 @@
 use std::collections::BTreeMap;
 use std::process::ExitCode;
 
+use redfruit_engine::catalog::home;
+use redfruit_engine::catalog::vendor;
+use redfruit_engine::catalog::CatalogHosts;
 use redfruit_engine::catalog::{detail_merge, home_feed, search_feed};
 use redfruit_engine::http::build_http_client;
 use redfruit_engine::identity::register;
@@ -223,40 +226,106 @@ fn model_base() -> String {
     std::env::var("REDFRUIT_MODEL_BASE").unwrap_or_else(|_| "reading.snssdk.com".to_string())
 }
 
+/// Catalog host rotation, or the single mock upstream when `REDFRUIT_API_BASE`
+/// is set (tests point it at a wiremock server; unset means the live rotation).
+fn catalog_hosts() -> CatalogHosts {
+    match std::env::var("REDFRUIT_API_BASE") {
+        Ok(base) if !base.is_empty() => {
+            CatalogHosts::new(vec![base.trim_end_matches('/').to_string()])
+                .expect("a single override host is never empty")
+        }
+        _ => CatalogHosts::feed(),
+    }
+}
+
+/// Recommendation tab path (the first screen of the feed).
+const TAB: &str = home::TAB_PATH;
+
 fn fetch_home(page: u32) -> Result<redfruit_engine::CatalogPage, String> {
     let client = build_http_client(8_000).map_err(|e| e.to_string())?;
-    let scope = RequestScope::foreground();
-    let url = format!(
-        "{}/reading/bookapi/bookmall/tab/v1/?page={}",
-        upstream_base().trim_end_matches('/'),
-        page
+    // Anonymous on purpose: the feed answers `110 ILLEGAL_ACCESS` when the
+    // vendor's static `device_id` is attached without a registered identity.
+    let device = std::collections::BTreeMap::new();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0);
+    // The vendor answers a bare path with `100103 PARAM_INVALID`, so the request
+    // is built by the same module the app uses (`catalog::vendor`).
+    let hosts = catalog_hosts();
+    let headers = vendor::catalog_headers(&[]);
+
+    // Page 2+ needs the continuation context that only page 1's response carries
+    // (`RecommendationFeed.cellFlow`). A one-shot process must therefore seed it.
+    if page > 1 {
+        let first = format!(
+            "{TAB}?{}",
+            vendor::encode_query(&vendor::tab_params(&device, now, 0, ""))
+        );
+        let seed = block_on(hosts.fetch_text_with(&client, &first, &headers))
+            .map_err(|e| e.to_string())?;
+        let flow = home::cell_flow_from(&seed)
+            .ok_or_else(|| "page 1 carried no continuation context".to_string())?;
+        let seen: Vec<String> = home_feed(&seed)
+            .map(|p| p.items.into_iter().map(|c| c.id).collect())
+            .unwrap_or_default();
+        let params = vendor::cell_change_params(&device, now, 0, &flow, &seen);
+        let path = format!("{}?{}", home::CELL_CHANGE_PATH, vendor::encode_query(&params));
+        let body = block_on(hosts.fetch_text_with(&client, &path, &headers))
+            .map_err(|e| e.to_string())?;
+        return home::home_cell_feed(&body, page as i32).map_err(|e| e.to_string());
+    }
+
+    let path = format!(
+        "{TAB}?{}",
+        vendor::encode_query(&vendor::tab_params(&device, now, 0, ""))
     );
-    let body = block_on(scope.sign_and_fetch(&client, &url, None)).map_err(|e| e.to_string())?;
+    let body =
+        block_on(hosts.fetch_text_with(&client, &path, &headers)).map_err(|e| e.to_string())?;
     home_feed(&body).map_err(|e| e.to_string())
 }
 
 fn fetch_search(query: &str) -> Result<redfruit_engine::CatalogPage, String> {
     let client = build_http_client(8_000).map_err(|e| e.to_string())?;
-    let scope = RequestScope::foreground();
-    let url = format!(
-        "{}/reading/bookapi/search/page/v1/?query={}&aid=8662",
-        upstream_base().trim_end_matches('/'),
-        urlencode(query)
+    let device: Vec<(String, String)> = Vec::new();
+    let base = format!(
+        "{}/reading/bookapi/search/tab/v",
+        upstream_base().trim_end_matches('/')
     );
-    let body = block_on(scope.sign_and_fetch(&client, &url, None)).map_err(|e| e.to_string())?;
-    search_feed(&body).map_err(|e| e.to_string())
+    let signer = vendor::signer(&device);
+    let (url, headers) = vendor::signed_get(
+        &signer,
+        &base,
+        &[("query", query.to_string()), ("tab_type", "11".to_string())],
+        &device,
+    );
+    let fetch = block_on(RequestScope::foreground().sign_and_fetch_with(
+        &client, &url, None, &headers,
+    ))
+    .map_err(|e| e.to_string())?;
+    search_feed(&fetch.text).map_err(|e| e.to_string())
 }
 
 fn fetch_detail(series_id: &str) -> Result<redfruit_engine::SeriesDetail, String> {
     let client = build_http_client(8_000).map_err(|e| e.to_string())?;
-    let scope = RequestScope::foreground();
-    let url = format!(
-        "{}/reading/bookapi/multi-detail/v1/?book_id={}&aid=8662",
-        upstream_base().trim_end_matches('/'),
-        series_id
+    // Content endpoints answer a blank `200` unless the query is signed.
+    let device: Vec<(String, String)> = Vec::new();
+    let base = format!(
+        "{}/reading/bookapi/multi-detail/v1/",
+        upstream_base().trim_end_matches('/')
     );
-    let body = block_on(scope.sign_and_fetch(&client, &url, None)).map_err(|e| e.to_string())?;
-    detail_merge(&body).map_err(|e| e.to_string())
+    let signer = vendor::signer(&device);
+    let (url, headers) = vendor::signed_get(
+        &signer,
+        &base,
+        &[("book_id", series_id.to_string()), ("book_type", "2".to_string())],
+        &device,
+    );
+    let fetch = block_on(RequestScope::foreground().sign_and_fetch_with(
+        &client, &url, None, &headers,
+    ))
+    .map_err(|e| e.to_string())?;
+    detail_merge(&fetch.text).map_err(|e| e.to_string())
 }
 
 fn resolve_stream(
@@ -281,19 +350,6 @@ fn resolve_stream(
         model(data, video_id).ok_or_else(|| "no video model in response".to_string())?;
     let rows = candidates_for(&video_model, prefer_hevc);
     pick(&rows, max_quality as i32).map_err(|e| e.to_string())
-}
-
-fn urlencode(raw: &str) -> String {
-    let mut out = String::with_capacity(raw.len());
-    for byte in raw.as_bytes() {
-        match byte {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
-                out.push(*byte as char)
-            }
-            _ => out.push_str(&format!("%{byte:02X}")),
-        }
-    }
-    out
 }
 
 fn block_on<F: std::future::Future>(future: F) -> F::Output {

@@ -283,6 +283,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.center,
           children: <Widget>[
+            // Reserve the neighbour slot even when the neighbour is missing so the
+            // hero stays exactly centred: without this, the first drama (no
+            // previous card) is pushed off the left edge and its title is clipped.
             if (previous != null) ...<Widget>[
               HomeHeroNeighbour(
                 key: const ValueKey<String>('home-hero-prev'),
@@ -290,6 +293,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                 width: heroWidth,
                 height: heroHeight,
               ),
+              const SizedBox(width: 22),
+            ] else ...<Widget>[
+              SizedBox(width: heroWidth),
               const SizedBox(width: 22),
             ],
             HomeHeroCard(
@@ -314,6 +320,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                 width: heroWidth,
                 height: heroHeight,
               ),
+            ] else ...<Widget>[
+              const SizedBox(width: 22),
+              SizedBox(width: heroWidth),
             ],
           ],
         ),

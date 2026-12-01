@@ -52,6 +52,62 @@ static NUMERIC_ID: LazyLock<regex::Regex> =
 static POSITIVE_ID: LazyLock<regex::Regex> =
     LazyLock::new(|| regex::Regex::new(r"^[1-9][0-9]{0,29}$").unwrap());
 
+/// Flatten the App `multi-detail` envelope into the shape the rest of this
+/// module parses.
+///
+/// The signed endpoint answers `{"code":0,"data":[{...}]}` where the book uses
+/// App field names (`book_name`, `abstract`, `thumb_url`, `chapter_number`) —
+/// not the web `series_*` names the shared card parser expects. Aliasing here
+/// keeps one parser for both shapes.
+fn normalize_envelope(j: Value) -> Value {
+    let Some(data) = j.get("data") else {
+        return j;
+    };
+    let Some(book) = data.as_array().and_then(|rows| rows.first()).or_else(|| {
+        data.is_object().then_some(data)
+    }) else {
+        return j;
+    };
+    let Some(book) = book.as_object() else {
+        return j;
+    };
+
+    let mut out = book.clone();
+    let alias = |out: &mut serde_json::Map<String, Value>, to: &str, from: &[&str]| {
+        if out.contains_key(to) {
+            return;
+        }
+        if let Some(value) = from.iter().find_map(|key| out.get(*key).cloned()) {
+            out.insert(to.to_string(), value);
+        }
+    };
+    alias(&mut out, "series_id", &["book_id", "id"]);
+    alias(&mut out, "series_name", &["book_name", "original_book_name"]);
+    alias(&mut out, "series_cover", &["thumb_url", "bookshelf_thumb_url"]);
+    alias(&mut out, "synopsis", &["abstract", "description", "book_abstract"]);
+    alias(&mut out, "episode_cnt", &["chapter_number", "serial_count", "video_cnt"]);
+    // `tags` arrives as a comma-joined string; the card parser wants a list.
+    if !out.contains_key("category_list") {
+        if let Some(Value::String(tags)) = out.get("tags").cloned() {
+            let rows: Vec<Value> = tags
+                .split(',')
+                .map(str::trim)
+                .filter(|tag| !tag.is_empty())
+                .map(|tag| Value::String(tag.to_string()))
+                .collect();
+            out.insert("category_list".to_string(), Value::Array(rows));
+        }
+    }
+
+    // Parse from the root: `card_from` and the count helpers read top-level keys,
+    // so the book is inlined rather than left under `data`.
+    out.insert(
+        "code".to_string(),
+        j.get("code").cloned().unwrap_or(Value::from(0)),
+    );
+    Value::Object(out)
+}
+
 /// Parse a detail JSON body into a `SeriesDetail`. Pure function — no network.
 pub fn detail_merge(body: &str) -> Result<SeriesDetail, EngineError> {
     if body.trim().is_empty() {
@@ -60,6 +116,7 @@ pub fn detail_merge(body: &str) -> Result<SeriesDetail, EngineError> {
     let j: Value = serde_json::from_str(body.trim_start_matches('\u{feff}')).map_err(|_| {
         EngineError::InvalidModel("detail response is not recognisable JSON".into())
     })?;
+    let j = normalize_envelope(j);
     let code = int_of(&j, &["code", "Code"]).unwrap_or(0);
     if code != 0 {
         return Err(EngineError::UpstreamRejected {
@@ -90,11 +147,26 @@ pub fn detail_merge(body: &str) -> Result<SeriesDetail, EngineError> {
         cover_url: card.cover_url,
         description: card.synopsis.unwrap_or_default(),
         tags: card.tags,
-        status_label: text_of(&j, &["status", "status_label"]).unwrap_or_else(|| "连载中".into()),
+        status_label: status_label(&j),
         total_episodes,
         upcoming: card.upcoming,
         episodes,
     })
+}
+
+/// Human status label.
+///
+/// The App envelope reports status as a small integer (`2` = serialising,
+/// `0` = finished); the web envelope already carries a word. Printing the raw
+/// number is meaningless on a TV, so integers are mapped and anything else is
+/// passed through.
+fn status_label(root: &Value) -> String {
+    match text_of(root, &["status", "status_label"]) {
+        Some(text) if text == "0" => "已完结".to_string(),
+        Some(text) if text == "2" => "连载中".to_string(),
+        Some(text) if !text.is_empty() && text.parse::<u32>().is_err() => text,
+        _ => "连载中".to_string(),
+    }
 }
 
 /// `EpisodeDirectory.expectedCount`: the largest declared episode count.

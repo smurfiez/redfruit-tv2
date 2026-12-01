@@ -11,6 +11,7 @@ pub mod ranking;
 pub mod related;
 pub mod search;
 pub mod suggest;
+pub mod vendor;
 
 use crate::error::EngineError;
 use crate::http::HttpClient;
@@ -85,11 +86,29 @@ impl CatalogHosts {
         client: &HttpClient,
         path_and_query: &str,
     ) -> Result<String, EngineError> {
+        self.fetch_text_with(client, path_and_query, &[]).await
+    }
+
+    /// [`CatalogHosts::fetch_text`] with the caller's headers attached.
+    ///
+    /// Catalog requests must carry the vendor `User-Agent`, `Accept-Language`, the
+    /// registered cookie and — for the signed endpoints — the signer output; the
+    /// upstream answers a bare request with `100103 PARAM_INVALID` or a blank 200.
+    pub async fn fetch_text_with(
+        &self,
+        client: &HttpClient,
+        path_and_query: &str,
+        headers: &[(String, String)],
+    ) -> Result<String, EngineError> {
         let mut last: EngineError = EngineError::EmptyResponse;
         for host in &self.hosts {
             let url = format!("{host}{path_and_query}");
-            match RequestScope::foreground().sign_and_fetch(client, &url, None).await {
-                Ok(body) => {
+            let attempt = RequestScope::foreground()
+                .sign_and_fetch_with(client, &url, None, headers)
+                .await;
+            match attempt {
+                Ok(fetch) => {
+                    let body = fetch.text;
                     if body.trim().is_empty() {
                         last = EngineError::EmptyResponse;
                         continue;

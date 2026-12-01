@@ -341,6 +341,8 @@ async fn img_proxy_caches_allowlisted_host_and_rejects_ssrf_hosts() {
         "https://p9.byteimg.com/expire/1.webp",
         "https://novel.snssdk.com/a.png",
         "https://api5-normal-sinfonlineb.fqnovel.com/a.png",
+        // Catalog covers live on the picture CDN, not the API host.
+        "https://p3-reading-sign.fqnovelpic.com/novel-pic/abc~tplv-x.image",
         "https://p1.toutiaoimg.com/img/a.heic",
     ] {
         assert!(validate_image_url(allowed).is_ok(), "{allowed} must pass");

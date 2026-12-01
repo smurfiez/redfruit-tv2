@@ -16,10 +16,15 @@ pub const IMAGE_TIMEOUT_SECS: u64 = 10;
 /// Disk budget of the LRU cache under `<cache_dir>/img_cache/`.
 pub const CACHE_LIMIT_BYTES: u64 = 64 * 1024 * 1024;
 /// Image CDN suffixes the proxy is allowed to reach (SSRF guard).
-pub const ALLOWED_HOST_SUFFIXES: [&str; 4] = [
+///
+/// `fqnovelpic.com` is where catalog covers actually live
+/// (`p3-reading-sign.fqnovelpic.com/novel-pic/...`); without it every poster is
+/// rejected and the UI shows its fallback tile.
+pub const ALLOWED_HOST_SUFFIXES: [&str; 5] = [
     ".byteimg.com",
     ".snssdk.com",
     ".fqnovel.com",
+    ".fqnovelpic.com",
     ".toutiaoimg.com",
 ];
 /// Content types the proxy will hand back to the player.
