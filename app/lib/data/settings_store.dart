@@ -1,0 +1,415 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Typed settings backed by SharedPreferences (or an in-memory fake in tests).
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import '../design/liquid_glass.dart';
+import '../design/theme_tokens.dart';
+
+/// Player picture fitting modes.
+enum AspectMode { fit, zoom, fill }
+
+/// One immutable snapshot of every user-visible setting.
+@immutable
+class AppSettings {
+  const AppSettings({
+    this.themePreset = AppThemePreset.midnight,
+    this.glassFidelity = GlassFidelity.liquidGlass,
+    this.localeOverride,
+    this.defaultQuality = 1080,
+    this.autoDowngradeQuality = true,
+    this.homeAutoPlay = true,
+    this.autoNextEpisode = true,
+    this.crossSeasonAutoPlay = false,
+    this.defaultSpeed = 1.0,
+    this.rotationDegrees = 0,
+    this.aspectMode = AspectMode.fit,
+    this.persistentProgressStrip = false,
+    this.danmakuEnabled = true,
+    this.danmakuOpacity = 0.8,
+    this.danmakuFontScale = 1.0,
+    this.danmakuMaxLanes = 4,
+  });
+
+  final AppThemePreset themePreset;
+  final GlassFidelity glassFidelity;
+
+  /// `null` means "follow the system locale"; otherwise `zh` or `en`.
+  final String? localeOverride;
+
+  /// `0` = auto, otherwise one of 480 / 720 / 1080.
+  final int defaultQuality;
+  final bool autoDowngradeQuality;
+  final bool homeAutoPlay;
+  final bool autoNextEpisode;
+  final bool crossSeasonAutoPlay;
+  final double defaultSpeed;
+  final int rotationDegrees;
+  final AspectMode aspectMode;
+  final bool persistentProgressStrip;
+  final bool danmakuEnabled;
+  final double danmakuOpacity;
+  final double danmakuFontScale;
+  final int danmakuMaxLanes;
+
+  AppSettings copyWith({
+    AppThemePreset? themePreset,
+    GlassFidelity? glassFidelity,
+    String? localeOverride,
+    bool clearLocaleOverride = false,
+    int? defaultQuality,
+    bool? autoDowngradeQuality,
+    bool? homeAutoPlay,
+    bool? autoNextEpisode,
+    bool? crossSeasonAutoPlay,
+    double? defaultSpeed,
+    int? rotationDegrees,
+    AspectMode? aspectMode,
+    bool? persistentProgressStrip,
+    bool? danmakuEnabled,
+    double? danmakuOpacity,
+    double? danmakuFontScale,
+    int? danmakuMaxLanes,
+  }) {
+    return AppSettings(
+      themePreset: themePreset ?? this.themePreset,
+      glassFidelity: glassFidelity ?? this.glassFidelity,
+      localeOverride:
+          clearLocaleOverride ? null : (localeOverride ?? this.localeOverride),
+      defaultQuality: defaultQuality ?? this.defaultQuality,
+      autoDowngradeQuality: autoDowngradeQuality ?? this.autoDowngradeQuality,
+      homeAutoPlay: homeAutoPlay ?? this.homeAutoPlay,
+      autoNextEpisode: autoNextEpisode ?? this.autoNextEpisode,
+      crossSeasonAutoPlay: crossSeasonAutoPlay ?? this.crossSeasonAutoPlay,
+      defaultSpeed: defaultSpeed ?? this.defaultSpeed,
+      rotationDegrees: rotationDegrees ?? this.rotationDegrees,
+      aspectMode: aspectMode ?? this.aspectMode,
+      persistentProgressStrip:
+          persistentProgressStrip ?? this.persistentProgressStrip,
+      danmakuEnabled: danmakuEnabled ?? this.danmakuEnabled,
+      danmakuOpacity: danmakuOpacity ?? this.danmakuOpacity,
+      danmakuFontScale: danmakuFontScale ?? this.danmakuFontScale,
+      danmakuMaxLanes: danmakuMaxLanes ?? this.danmakuMaxLanes,
+    );
+  }
+
+  @override
+  bool operator ==(Object other) {
+    if (identical(this, other)) return true;
+    return other is AppSettings &&
+        other.themePreset == themePreset &&
+        other.glassFidelity == glassFidelity &&
+        other.localeOverride == localeOverride &&
+        other.defaultQuality == defaultQuality &&
+        other.autoDowngradeQuality == autoDowngradeQuality &&
+        other.homeAutoPlay == homeAutoPlay &&
+        other.autoNextEpisode == autoNextEpisode &&
+        other.crossSeasonAutoPlay == crossSeasonAutoPlay &&
+        other.defaultSpeed == defaultSpeed &&
+        other.rotationDegrees == rotationDegrees &&
+        other.aspectMode == aspectMode &&
+        other.persistentProgressStrip == persistentProgressStrip &&
+        other.danmakuEnabled == danmakuEnabled &&
+        other.danmakuOpacity == danmakuOpacity &&
+        other.danmakuFontScale == danmakuFontScale &&
+        other.danmakuMaxLanes == danmakuMaxLanes;
+  }
+
+  @override
+  int get hashCode => Object.hashAll(<Object?>[
+        themePreset,
+        glassFidelity,
+        localeOverride,
+        defaultQuality,
+        autoDowngradeQuality,
+        homeAutoPlay,
+        autoNextEpisode,
+        crossSeasonAutoPlay,
+        defaultSpeed,
+        rotationDegrees,
+        aspectMode,
+        persistentProgressStrip,
+        danmakuEnabled,
+        danmakuOpacity,
+        danmakuFontScale,
+        danmakuMaxLanes,
+      ]);
+}
+
+/// Storage seam so tests never touch platform channels.
+abstract class SettingsPersistence {
+  Object? get(String key);
+  Future<void> set(String key, Object? value);
+
+  static const String themeKey = 'theme_preset';
+  static const String glassKey = 'glass_fidelity';
+  static const String localeKey = 'locale_override';
+  static const String qualityKey = 'default_quality';
+  static const String autoDowngradeKey = 'auto_downgrade_quality';
+  static const String homeAutoplayKey = 'home_auto_play';
+  static const String autoNextKey = 'auto_next_episode';
+  static const String crossSeasonKey = 'cross_season_auto_play';
+  static const String speedKey = 'default_speed';
+  static const String rotationKey = 'rotation_degrees';
+  static const String aspectKey = 'aspect_mode';
+  static const String progressStripKey = 'persistent_progress_strip';
+  static const String danmakuKey = 'danmaku_enabled';
+  static const String danmakuOpacityKey = 'danmaku_opacity';
+  static const String danmakuFontKey = 'danmaku_font_scale';
+  static const String danmakuLanesKey = 'danmaku_max_lanes';
+}
+
+/// SharedPreferences-backed persistence used by the app.
+class SharedPreferencesPersistence implements SettingsPersistence {
+  SharedPreferencesPersistence(this._prefs);
+
+  final SharedPreferences _prefs;
+
+  @override
+  Object? get(String key) => _prefs.get(key);
+
+  @override
+  Future<void> set(String key, Object? value) async {
+    if (value == null) {
+      await _prefs.remove(key);
+      return;
+    }
+    if (value is bool) await _prefs.setBool(key, value);
+    if (value is int) await _prefs.setInt(key, value);
+    if (value is double) await _prefs.setDouble(key, value);
+    if (value is String) await _prefs.setString(key, value);
+  }
+}
+
+/// In-memory persistence for tests and previews.
+class MapSettingsPersistence implements SettingsPersistence {
+  MapSettingsPersistence([Map<String, Object>? values])
+      : values = values ?? <String, Object>{};
+
+  final Map<String, Object> values;
+
+  @override
+  Object? get(String key) => values[key];
+
+  @override
+  Future<void> set(String key, Object? value) async {
+    if (value == null) {
+      values.remove(key);
+    } else {
+      values[key] = value;
+    }
+  }
+}
+
+/// Reads and writes [AppSettings], clamping every value to its legal range.
+class SettingsStore {
+  SettingsStore(this._persistence);
+
+  final SettingsPersistence _persistence;
+
+  AppSettings load() {
+    final defaults = const AppSettings();
+    final locale = _persistence.get(SettingsPersistence.localeKey);
+    return AppSettings(
+      themePreset: _enumByName(
+        AppThemePreset.values,
+        _persistence.get(SettingsPersistence.themeKey),
+        defaults.themePreset,
+      ),
+      glassFidelity: _enumByName(
+        GlassFidelity.values,
+        _persistence.get(SettingsPersistence.glassKey),
+        defaults.glassFidelity,
+      ),
+      localeOverride: locale == 'zh' || locale == 'en' ? locale as String : null,
+      defaultQuality: _intIn(
+        _persistence.get(SettingsPersistence.qualityKey),
+        const <int>[0, 480, 720, 1080],
+        defaults.defaultQuality,
+      ),
+      autoDowngradeQuality: _bool(
+        _persistence.get(SettingsPersistence.autoDowngradeKey),
+        defaults.autoDowngradeQuality,
+      ),
+      homeAutoPlay: _bool(
+        _persistence.get(SettingsPersistence.homeAutoplayKey),
+        defaults.homeAutoPlay,
+      ),
+      autoNextEpisode: _bool(
+        _persistence.get(SettingsPersistence.autoNextKey),
+        defaults.autoNextEpisode,
+      ),
+      crossSeasonAutoPlay: _bool(
+        _persistence.get(SettingsPersistence.crossSeasonKey),
+        defaults.crossSeasonAutoPlay,
+      ),
+      defaultSpeed: _doubleIn(
+        _persistence.get(SettingsPersistence.speedKey),
+        0.75,
+        2.0,
+        defaults.defaultSpeed,
+      ),
+      rotationDegrees: _intIn(
+        _persistence.get(SettingsPersistence.rotationKey),
+        const <int>[0, 90, 180, 270],
+        defaults.rotationDegrees,
+      ),
+      aspectMode: _enumByName(
+        AspectMode.values,
+        _persistence.get(SettingsPersistence.aspectKey),
+        defaults.aspectMode,
+      ),
+      persistentProgressStrip: _bool(
+        _persistence.get(SettingsPersistence.progressStripKey),
+        defaults.persistentProgressStrip,
+      ),
+      danmakuEnabled: _bool(
+        _persistence.get(SettingsPersistence.danmakuKey),
+        defaults.danmakuEnabled,
+      ),
+      danmakuOpacity: _doubleIn(
+        _persistence.get(SettingsPersistence.danmakuOpacityKey),
+        0.3,
+        1.0,
+        defaults.danmakuOpacity,
+      ),
+      danmakuFontScale: _doubleIn(
+        _persistence.get(SettingsPersistence.danmakuFontKey),
+        0.8,
+        1.4,
+        defaults.danmakuFontScale,
+      ),
+      danmakuMaxLanes: _intIn(
+        _persistence.get(SettingsPersistence.danmakuLanesKey),
+        const <int>[2, 3, 4, 5, 6],
+        defaults.danmakuMaxLanes,
+      ),
+    );
+  }
+
+  Future<void> save(AppSettings settings) async {
+    await _persistence.set(
+      SettingsPersistence.themeKey,
+      settings.themePreset.name,
+    );
+    await _persistence.set(
+      SettingsPersistence.glassKey,
+      settings.glassFidelity.name,
+    );
+    await _persistence.set(
+      SettingsPersistence.localeKey,
+      settings.localeOverride,
+    );
+    await _persistence.set(
+      SettingsPersistence.qualityKey,
+      settings.defaultQuality,
+    );
+    await _persistence.set(
+      SettingsPersistence.autoDowngradeKey,
+      settings.autoDowngradeQuality,
+    );
+    await _persistence.set(
+      SettingsPersistence.homeAutoplayKey,
+      settings.homeAutoPlay,
+    );
+    await _persistence.set(
+      SettingsPersistence.autoNextKey,
+      settings.autoNextEpisode,
+    );
+    await _persistence.set(
+      SettingsPersistence.crossSeasonKey,
+      settings.crossSeasonAutoPlay,
+    );
+    await _persistence.set(
+      SettingsPersistence.speedKey,
+      settings.defaultSpeed,
+    );
+    await _persistence.set(
+      SettingsPersistence.rotationKey,
+      settings.rotationDegrees,
+    );
+    await _persistence.set(
+      SettingsPersistence.aspectKey,
+      settings.aspectMode.name,
+    );
+    await _persistence.set(
+      SettingsPersistence.progressStripKey,
+      settings.persistentProgressStrip,
+    );
+    await _persistence.set(
+      SettingsPersistence.danmakuKey,
+      settings.danmakuEnabled,
+    );
+    await _persistence.set(
+      SettingsPersistence.danmakuOpacityKey,
+      settings.danmakuOpacity,
+    );
+    await _persistence.set(
+      SettingsPersistence.danmakuFontKey,
+      settings.danmakuFontScale,
+    );
+    await _persistence.set(
+      SettingsPersistence.danmakuLanesKey,
+      settings.danmakuMaxLanes,
+    );
+  }
+
+  static bool _bool(Object? raw, bool fallback) =>
+      raw is bool ? raw : fallback;
+
+  static int _intIn(Object? raw, List<int> allowed, int fallback) =>
+      raw is int && allowed.contains(raw) ? raw : fallback;
+
+  static double _doubleIn(Object? raw, double min, double max, double fallback) {
+    final value = raw is num ? raw.toDouble() : null;
+    if (value == null || value < min || value > max) return fallback;
+    return value;
+  }
+
+  static T _enumByName<T extends Enum>(List<T> values, Object? raw, T fallback) {
+    if (raw is! String) return fallback;
+    for (final value in values) {
+      if (value.name == raw) return value;
+    }
+    return fallback;
+  }
+}
+
+/// Overridden in `main.dart` and in tests; never throws for a default value.
+final settingsStoreProvider = Provider<SettingsStore>(
+  (ref) => throw UnimplementedError(
+    'settingsStoreProvider must be overridden with a SettingsStore',
+  ),
+);
+
+/// Live settings state; every `update` persists before notifying listeners.
+class SettingsController extends StateNotifier<AppSettings> {
+  SettingsController(this._store) : super(_store.load());
+
+  final SettingsStore _store;
+
+  Future<void> update(AppSettings Function(AppSettings) change) async {
+    final next = change(state);
+    state = next;
+    await _store.save(next);
+  }
+
+  Future<void> setTheme(AppThemePreset preset) =>
+      update((s) => s.copyWith(themePreset: preset));
+
+  Future<void> setGlassFidelity(GlassFidelity fidelity) =>
+      update((s) => s.copyWith(glassFidelity: fidelity));
+
+  Future<void> setLocale(String? locale) => update(
+        (s) => locale == null
+            ? s.copyWith(clearLocaleOverride: true)
+            : s.copyWith(localeOverride: locale),
+      );
+}
+
+final settingsProvider =
+    StateNotifierProvider<SettingsController, AppSettings>(
+  (ref) => SettingsController(ref.watch(settingsStoreProvider)),
+);

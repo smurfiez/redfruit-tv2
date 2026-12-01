@@ -1,22 +1,45 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+import 'dart:io';
+
+import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
-void main() {
-  runApp(const RedfruitApp());
-}
+import 'app.dart';
+import 'data/database.dart';
+import 'data/secure_store.dart';
+import 'data/settings_store.dart';
+import 'di.dart';
 
-class RedfruitApp extends StatelessWidget {
-  const RedfruitApp({super.key});
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
 
-  @override
-  Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'Redfruit TV',
-      theme: ThemeData(
-        colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFFFF375F)),
-      ),
-      home: const Scaffold(
-        body: Center(child: Text('Redfruit TV')),
-      ),
-    );
-  }
+  // Android 7 memory contract: a 60-entry / 40 MiB image cache ceiling.
+  PaintingBinding.instance.imageCache.maximumSize = 60;
+  PaintingBinding.instance.imageCache.maximumSizeBytes = 40 << 20;
+
+  final preferences = await SharedPreferences.getInstance();
+  final support = await getApplicationSupportDirectory();
+  final database = AppDatabase(
+    NativeDatabase.createInBackground(
+      File(p.join(support.path, 'redfruit.sqlite')),
+    ),
+  );
+
+  runApp(
+    ProviderScope(
+      overrides: <Override>[
+        databaseProvider.overrideWithValue(database),
+        secureStoreProvider.overrideWithValue(AndroidSecureStore()),
+        settingsStoreProvider.overrideWithValue(
+          SettingsStore(SharedPreferencesPersistence(preferences)),
+        ),
+      ],
+      child: const RedfruitApp(),
+    ),
+  );
 }

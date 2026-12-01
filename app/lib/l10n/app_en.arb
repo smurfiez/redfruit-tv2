@@ -1,4 +1,54 @@
 {
   "@@locale": "en",
-  "appTitle": "Redfruit TV"
+  "appTitle": "Redfruit TV",
+  "navHome": "Home",
+  "navDiscover": "Discover",
+  "navRankings": "Rankings",
+  "navSearch": "Search",
+  "navLibrary": "Library",
+  "navAccount": "Account",
+  "navSettings": "Settings",
+  "actionContinueEp": "Continue Ep {n}",
+  "@actionContinueEp": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "actionEpisodes": "Episodes",
+  "actionJumpToEpisode": "Jump to Episode",
+  "actionFavorite": "Favorite",
+  "actionRelatedSeasons": "Related Seasons",
+  "actionProducerWorks": "Producer Works",
+  "actionViewFullTitle": "View Full Title",
+  "actionScanToSearch": "Scan with Phone to Search",
+  "actionScanWithApp": "Scan with Hongguo App",
+  "playerPlay": "Play",
+  "playerPause": "Pause",
+  "playerReplay10": "Replay 10 seconds",
+  "playerForward10": "Forward 10 seconds",
+  "playerNextEpisode": "Next episode",
+  "playerPrevEpisode": "Previous episode",
+  "playerSpeed": "Speed",
+  "playerQuality": "Quality",
+  "errorTitle": "Something went wrong",
+  "errorRetry": "Retry",
+  "errorDetails": "Error Details",
+  "themeMidnight": "Midnight",
+  "themeDaylight": "Daylight",
+  "themeWarmPaper": "Warm Paper",
+  "themeForest": "Forest",
+  "themeDeepSea": "Deep Sea",
+  "glassLiquid": "Liquid Glass",
+  "glassFrosted": "Frosted (battery saver)",
+  "glassHighContrast": "High Contrast",
+  "settingsAppearance": "Appearance",
+  "settingsPlayback": "Playback",
+  "settingsDanmaku": "Danmaku",
+  "settingsDiagnostics": "Diagnostics",
+  "diagnosticsDeviceId": "Device ID",
+  "diagnosticsAppVersion": "App version",
+  "diagnosticsCacheSize": "Cache size",
+  "disclaimer": "This is an unofficial client. All content remains the property of its rights holders."
 }

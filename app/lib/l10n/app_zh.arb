@@ -1,4 +1,54 @@
 {
   "@@locale": "zh",
-  "appTitle": "红果影院"
+  "appTitle": "红果影院",
+  "navHome": "首页",
+  "navDiscover": "发现",
+  "navRankings": "榜单",
+  "navSearch": "搜索",
+  "navLibrary": "收藏",
+  "navAccount": "账号",
+  "navSettings": "设置",
+  "actionContinueEp": "继续第 {n} 集",
+  "@actionContinueEp": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "actionEpisodes": "剧集",
+  "actionJumpToEpisode": "跳转剧集",
+  "actionFavorite": "收藏",
+  "actionRelatedSeasons": "相关剧集",
+  "actionProducerWorks": "出品方作品",
+  "actionViewFullTitle": "查看完整标题",
+  "actionScanToSearch": "用手机扫码搜索",
+  "actionScanWithApp": "用红果 App 扫码登录",
+  "playerPlay": "播放",
+  "playerPause": "暂停",
+  "playerReplay10": "后退 10 秒",
+  "playerForward10": "前进 10 秒",
+  "playerNextEpisode": "下一集",
+  "playerPrevEpisode": "上一集",
+  "playerSpeed": "倍速",
+  "playerQuality": "清晰度",
+  "errorTitle": "出了点问题",
+  "errorRetry": "重试",
+  "errorDetails": "错误详情",
+  "themeMidnight": "午夜",
+  "themeDaylight": "日光",
+  "themeWarmPaper": "暖纸",
+  "themeForest": "森林",
+  "themeDeepSea": "深海",
+  "glassLiquid": "液态玻璃",
+  "glassFrosted": "磨砂（省电）",
+  "glassHighContrast": "高对比",
+  "settingsAppearance": "外观",
+  "settingsPlayback": "播放",
+  "settingsDanmaku": "弹幕",
+  "settingsDiagnostics": "诊断",
+  "diagnosticsDeviceId": "设备 ID",
+  "diagnosticsAppVersion": "应用版本",
+  "diagnosticsCacheSize": "缓存大小",
+  "disclaimer": "本应用为非官方客户端，所有内容版权归原作者所有。"
 }

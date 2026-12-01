@@ -1,0 +1,217 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Drift CRUD, settings round-trip and Android 7 Keystore recovery.
+
+import 'package:flutter/services.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:redfruit_tv/data/database.dart';
+import 'package:redfruit_tv/data/secure_store.dart';
+import 'package:redfruit_tv/data/settings_store.dart';
+import 'package:redfruit_tv/design/liquid_glass.dart';
+import 'package:redfruit_tv/design/theme_tokens.dart';
+
+/// A keystore whose entries cannot be decrypted (Android 7 corruption).
+class _CorruptKeystore extends FlutterSecureStorage {
+  _CorruptKeystore() : super(aOptions: const AndroidOptions(resetOnError: false));
+
+  int deletes = 0;
+
+  @override
+  Future<String?> read({
+    required String key,
+    AppleOptions? iOptions,
+    AndroidOptions? aOptions,
+    LinuxOptions? lOptions,
+    WebOptions? webOptions,
+    AppleOptions? mOptions,
+    WindowsOptions? wOptions,
+  }) async {
+    throw PlatformException(
+      code: 'BadPaddingException',
+      message: 'AEADBadTagException',
+    );
+  }
+
+  @override
+  Future<void> delete({
+    required String key,
+    AppleOptions? iOptions,
+    AndroidOptions? aOptions,
+    LinuxOptions? lOptions,
+    WebOptions? webOptions,
+    AppleOptions? mOptions,
+    WindowsOptions? wOptions,
+  }) async {
+    deletes += 1;
+  }
+}
+
+void main() {
+  group('AppDatabase', () {
+    late AppDatabase db;
+
+    setUp(() => db = AppDatabase.memory());
+    tearDown(() => db.close());
+
+    test('favourites round-trip newest-first', () async {
+      await db.addFavorite(
+        seriesId: 's1',
+        title: 'One',
+        coverUrl: 'https://example.test/1.jpg',
+        badge: 'Hot',
+        episodeCount: 12,
+        addedAtMs: 1000,
+      );
+      await db.addFavorite(
+        seriesId: 's2',
+        title: 'Two',
+        coverUrl: 'https://example.test/2.jpg',
+        addedAtMs: 2000,
+      );
+
+      final rows = await db.favorites();
+      expect(rows.map((r) => r.seriesId), <String>['s2', 's1']);
+      expect(rows.last.badge, 'Hot');
+      expect(rows.last.episodeCount, 12);
+
+      await db.removeFavorite('s2');
+      expect((await db.favorites()).single.seriesId, 's1');
+    });
+
+    test('history upserts one row per series', () async {
+      await db.saveHistory(
+        seriesId: 's1',
+        title: 'One',
+        coverUrl: 'c',
+        episodeId: 'e1',
+        episodeIndex: 0,
+        positionMs: 5000,
+        durationMs: 60000,
+        totalEpisodes: 12,
+        updatedAtMs: 1000,
+      );
+      await db.saveHistory(
+        seriesId: 's1',
+        title: 'One',
+        coverUrl: 'c',
+        episodeId: 'e2',
+        episodeIndex: 1,
+        positionMs: 1000,
+        durationMs: 60000,
+        totalEpisodes: 12,
+        updatedAtMs: 2000,
+      );
+
+      final rows = await db.history();
+      expect(rows, hasLength(1));
+      expect(rows.single.episodeId, 'e2');
+      expect(rows.single.positionMs, 1000);
+
+      await db.clearHistory('s1');
+      expect(await db.history(), isEmpty);
+    });
+
+    test('search history keeps the newest 20 entries', () async {
+      for (var i = 0; i < 25; i++) {
+        await db.recordSearch('query-$i');
+      }
+      final rows = await db.recentSearches();
+      expect(rows, hasLength(20));
+      expect(rows.first, 'query-24');
+      expect(rows.contains('query-0'), isFalse);
+
+      await db.recordSearch('  query-24  ');
+      expect((await db.recentSearches()).first, 'query-24');
+    });
+
+    test('kv cache stores and deletes JSON', () async {
+      await db.writeKv('identity', '{"device_id":"1"}');
+      expect(await db.readKv('identity'), '{"device_id":"1"}');
+      await db.deleteKv('identity');
+      expect(await db.readKv('identity'), isNull);
+    });
+  });
+
+  group('SettingsStore', () {
+    test('defaults match the plan', () {
+      final settings = SettingsStore(MapSettingsPersistence()).load();
+      expect(settings.themePreset, AppThemePreset.midnight);
+      expect(settings.glassFidelity, GlassFidelity.liquidGlass);
+      expect(settings.localeOverride, isNull);
+      expect(settings.defaultQuality, 1080);
+      expect(settings.autoDowngradeQuality, isTrue);
+      expect(settings.homeAutoPlay, isTrue);
+      expect(settings.autoNextEpisode, isTrue);
+      expect(settings.crossSeasonAutoPlay, isFalse);
+      expect(settings.defaultSpeed, 1.0);
+      expect(settings.rotationDegrees, 0);
+      expect(settings.aspectMode, AspectMode.fit);
+      expect(settings.persistentProgressStrip, isFalse);
+      expect(settings.danmakuEnabled, isTrue);
+      expect(settings.danmakuOpacity, 0.8);
+      expect(settings.danmakuFontScale, 1.0);
+      expect(settings.danmakuMaxLanes, 4);
+    });
+
+    test('save/load round-trips every field', () async {
+      final store = SettingsStore(MapSettingsPersistence());
+      final saved = const AppSettings().copyWith(
+        themePreset: AppThemePreset.forest,
+        glassFidelity: GlassFidelity.frostedLite,
+        localeOverride: 'zh',
+        defaultQuality: 720,
+        autoDowngradeQuality: false,
+        homeAutoPlay: false,
+        autoNextEpisode: false,
+        crossSeasonAutoPlay: true,
+        defaultSpeed: 1.25,
+        rotationDegrees: 90,
+        aspectMode: AspectMode.zoom,
+        persistentProgressStrip: true,
+        danmakuEnabled: false,
+        danmakuOpacity: 0.4,
+        danmakuFontScale: 1.3,
+        danmakuMaxLanes: 6,
+      );
+      await store.save(saved);
+      expect(store.load(), saved);
+    });
+
+    test('illegal stored values fall back to defaults', () {
+      final store = SettingsStore(
+        MapSettingsPersistence(<String, Object>{
+          SettingsPersistence.themeKey: 'neon',
+          SettingsPersistence.qualityKey: 4320,
+          SettingsPersistence.speedKey: 9.0,
+          SettingsPersistence.localeKey: 'fr',
+          SettingsPersistence.danmakuLanesKey: 12,
+        }),
+      );
+      final settings = store.load();
+      expect(settings.themePreset, AppThemePreset.midnight);
+      expect(settings.defaultQuality, 1080);
+      expect(settings.defaultSpeed, 1.0);
+      expect(settings.localeOverride, isNull);
+      expect(settings.danmakuMaxLanes, 4);
+    });
+  });
+
+  group('AndroidSecureStore', () {
+    test('a corrupt Keystore entry clears the key and returns null', () async {
+      final keystore = _CorruptKeystore();
+      final store = AndroidSecureStore(storage: keystore);
+
+      expect(await store.readCredentials(), isNull);
+      expect(keystore.deletes, 1);
+    });
+
+    test('the in-memory store round-trips without throwing', () async {
+      final store = InMemorySecureStore();
+      expect(await store.readCredentials(), isNull);
+      await store.writeCredentials('{"cookie":"x"}');
+      expect(await store.readCredentials(), '{"cookie":"x"}');
+      await store.clearCredentials();
+      expect(await store.readCredentials(), isNull);
+    });
+  });
+}
