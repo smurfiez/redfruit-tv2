@@ -75,6 +75,30 @@ pub async fn register_default(now: i64, rnd: &[u8; 32]) -> Result<Registered, En
     register(&client, &device::default_device(), now, rnd).await
 }
 
+/// Register a brand-new anonymous identity using a random seed.
+///
+/// This is the cold-start path: no stored identity exists yet, so `cdid` and
+/// `openudid` are minted from the fresh seed and the vendor assigns the
+/// `device_id` / `install_id` pair. The caller persists the returned identity.
+pub async fn register_new() -> Result<Registration, EngineError> {
+    let client = crate::http::build_http_client(8000)?;
+    register_new_with(&client).await
+}
+
+/// [`register_new`] against an already-built client (keeps one pool per app).
+pub async fn register_new_with(client: &HttpClient) -> Result<Registration, EngineError> {
+    let mut rnd = [0u8; 32];
+    {
+        use rand::RngCore;
+        rand::thread_rng().fill_bytes(&mut rnd);
+    }
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0);
+    register_identity_at(client, &device::url(), &device::default_device(), now, &rnd).await
+}
+
 /// Register and return the persistable [`DeviceIdentity`].
 ///
 /// `cdid` / `openudid` are minted from `rnd` when the device map has none, so the

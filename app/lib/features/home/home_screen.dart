@@ -185,6 +185,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         return _FeedError(
           message: l10n.errorTitle,
           retryLabel: l10n.errorRetry,
+          details: state.errorMessage,
           focusNode: _retryNode,
           onRetry: () => unawaited(_controller.retryFeed()),
         );
@@ -415,6 +416,7 @@ class _FeedError extends StatelessWidget {
     required this.retryLabel,
     required this.focusNode,
     required this.onRetry,
+    this.details,
   });
 
   final String message;
@@ -422,31 +424,53 @@ class _FeedError extends StatelessWidget {
   final FocusNode focusNode;
   final VoidCallback onRetry;
 
+  /// Technical reason, shown small so a field failure is diagnosable.
+  final String? details;
+
   @override
   Widget build(BuildContext context) {
     final tokens = RedfruitTokens.of(context);
     final disableAnimations = MediaQuery.disableAnimationsOf(context);
     return Center(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: <Widget>[
-          Text(
-            message,
-            style: TextStyle(
-              fontSize: 22,
-              fontWeight: FontWeight.w600,
-              color: tokens.labelPrimary,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 64),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            Text(
+              message,
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontSize: 22,
+                fontWeight: FontWeight.w600,
+                color: tokens.labelPrimary,
+              ),
             ),
-          ),
-          const SizedBox(height: 18),
-          _RetryButton(
-            focusNode: focusNode,
-            label: retryLabel,
-            onSelect: onRetry,
-            disableAnimations: disableAnimations,
-            tokens: tokens,
-          ),
-        ],
+            if (details != null && details!.isNotEmpty) ...<Widget>[
+              const SizedBox(height: 10),
+              Text(
+                details!,
+                key: const ValueKey<String>('home-error-details'),
+                textAlign: TextAlign.center,
+                maxLines: 3,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w400,
+                  color: tokens.labelTertiary,
+                ),
+              ),
+            ],
+            const SizedBox(height: 18),
+            _RetryButton(
+              focusNode: focusNode,
+              label: retryLabel,
+              onSelect: onRetry,
+              disableAnimations: disableAnimations,
+              tokens: tokens,
+            ),
+          ],
+        ),
       ),
     );
   }

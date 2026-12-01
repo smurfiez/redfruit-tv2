@@ -10,6 +10,7 @@ use std::process::ExitCode;
 
 use redfruit_engine::catalog::{detail_merge, home_feed, search_feed};
 use redfruit_engine::http::build_http_client;
+use redfruit_engine::identity::register;
 use redfruit_engine::playback::{candidates_for, endpoint, model, pick};
 use redfruit_engine::scope::RequestScope;
 
@@ -24,6 +25,7 @@ COMMANDS:
     home                   Fetch the home catalog feed
     search <QUERY>         Search the catalog
     detail <SERIES_ID>     Fetch one series detail with its episode list
+    register               Register a fresh anonymous device identity
     help                   Show this message
 
 OPTIONS:
@@ -77,6 +79,38 @@ fn run(args: &[String]) -> Result<(), String> {
                     println!("  {}  {}", card.id, card.title);
                 }
                 println!("more: {}", feed.has_more);
+            }
+            Ok(())
+        }
+        "register" => {
+            let registration = block_on(register::register_new()).map_err(|e| e.to_string())?;
+            if json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&serde_json::json!({
+                        "device_id": registration.identity.device_id,
+                        "install_id": registration.identity.install_id,
+                        "cdid": registration.identity.cdid,
+                        "openudid": registration.identity.openudid,
+                        "new_user": registration.registered.new_user,
+                        "device_token": registration.registered.device_token,
+                        "cookies": registration.registered.cookies,
+                    }))
+                    .map_err(|e| e.to_string())?
+                );
+            } else {
+                println!("device_id: {}", registration.identity.device_id);
+                println!("install_id: {}", registration.identity.install_id);
+                println!("cdid: {}", registration.identity.cdid);
+                println!(
+                    "cookies: {:?}",
+                    registration
+                        .registered
+                        .cookies
+                        .iter()
+                        .map(|(name, _)| name)
+                        .collect::<Vec<_>>()
+                );
             }
             Ok(())
         }
