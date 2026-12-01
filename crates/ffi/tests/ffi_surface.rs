@@ -99,6 +99,14 @@ impl EngineApi for FakeEngine {
     }
 }
 
+static SEAM: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Tests share one process-global engine slot and environment, so they must not
+/// run concurrently with each other.
+fn seam() -> std::sync::MutexGuard<'static, ()> {
+    SEAM.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
 fn install_fake() -> Arc<FakeEngine> {
     let fake = Arc::new(FakeEngine::default());
     set_engine_for_testing(fake.clone());
@@ -107,6 +115,7 @@ fn install_fake() -> Arc<FakeEngine> {
 
 #[tokio::test]
 async fn engine_seam_dispatches_home_feed_json() {
+    let _guard = seam();
     install_fake();
     let body = call("home_feed".into(), r#"{"page":2}"#.into())
         .await
@@ -119,6 +128,7 @@ async fn engine_seam_dispatches_home_feed_json() {
 
 #[tokio::test]
 async fn qr_poll_credentials_never_appear_in_debug() {
+    let _guard = seam();
     install_fake();
     let status = QrStatusDto {
         state: "authorized".into(),
@@ -131,6 +141,7 @@ async fn qr_poll_credentials_never_appear_in_debug() {
 
 #[tokio::test]
 async fn unknown_method_is_a_clean_error() {
+    let _guard = seam();
     install_fake();
     let error = call("teleport".into(), "{}".into())
         .await
@@ -152,6 +163,7 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 
 #[tokio::test]
 async fn real_engine_fetches_and_parses_catalog_and_detail() {
+    let _guard = seam();
     let server = MockServer::start().await;
     Mock::given(method("GET"))
         .and(path("/reading/bookapi/bookmall/tab/v1/"))
@@ -181,6 +193,7 @@ async fn real_engine_fetches_and_parses_catalog_and_detail() {
 
 #[tokio::test]
 async fn real_engine_reports_unwired_operations_explicitly() {
+    let _guard = seam();
     let engine = redfruit_ffi::real_engine::RealEngine::new().expect("engine");
     let error = engine
         .cloud_favorites("{}".into())
@@ -197,6 +210,7 @@ async fn real_engine_reports_unwired_operations_explicitly() {
 
 #[tokio::test]
 async fn real_engine_diagnostics_are_offline_safe() {
+    let _guard = seam();
     let engine = redfruit_ffi::real_engine::RealEngine::new().expect("engine");
     let snapshot = engine.diagnostics_snapshot().await.expect("diagnostics");
     assert_eq!(snapshot.app_version, env!("CARGO_PKG_VERSION"));
@@ -205,8 +219,7 @@ async fn real_engine_diagnostics_are_offline_safe() {
 
 #[tokio::test]
 async fn every_engine_method_is_dispatchable() {
-    set_engine_for_testing(Arc::new(redfruit_ffi::engine::UnavailableEngine {}));
-
+    let _guard = seam();
     let methods = [
         "init",
         "home_feed",
