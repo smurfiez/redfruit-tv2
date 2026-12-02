@@ -95,12 +95,26 @@ class _HomeActionButtonState extends State<HomeActionButton> {
 
     final Color background;
     final Color foreground;
+    final Color unfocusedBorder;
     if (widget.primary) {
-      background = tokens.accent;
-      foreground = tokens.accentOnFill;
+      if (_focused) {
+        background = tokens.accent;
+        foreground = tokens.accentOnFill;
+      } else {
+        // Subtle tinted fill when unfocused so the pill does not steal focus
+        // cues from the hero stage while still keeping WCAG AA text contrast.
+        background = Color.lerp(
+          tokens.bgElevated,
+          tokens.accent,
+          0.22,
+        )!.withValues(alpha: 0.78);
+        foreground = tokens.labelPrimary;
+      }
+      unfocusedBorder = tokens.accent.withValues(alpha: 0.45);
     } else {
-      background = tokens.bgElevated.withValues(alpha: 0.42);
+      background = tokens.bgElevated.withValues(alpha: _focused ? 0.88 : 0.42);
       foreground = tokens.labelPrimary;
+      unfocusedBorder = Colors.transparent;
     }
 
     return Semantics(
@@ -116,38 +130,45 @@ class _HomeActionButtonState extends State<HomeActionButton> {
           onFocusChange: (focused) => setState(() => _focused = focused),
           child: GestureDetector(
             onTap: widget.onSelect,
-            child: AnimatedContainer(
+            child: AnimatedScale(
+              scale: _focused ? 1.05 : 1.0,
               duration: disableAnimations
                   ? Duration.zero
                   : const Duration(milliseconds: 160),
-              margin: const EdgeInsets.symmetric(horizontal: 4),
-              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 13),
-              decoration: BoxDecoration(
-                color: background,
-                borderRadius: BorderRadius.circular(30),
-                border: Border.all(
-                  color: _focused ? tokens.focusRim : Colors.transparent,
-                  width: 2,
-                ),
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: <Widget>[
-                  Icon(
-                    widget.retry ? Icons.refresh_rounded : widget.icon,
-                    size: 22,
-                    color: foreground,
+              curve: Curves.easeOutCubic,
+              child: AnimatedContainer(
+                duration: disableAnimations
+                    ? Duration.zero
+                    : const Duration(milliseconds: 160),
+                margin: const EdgeInsets.symmetric(horizontal: 4),
+                padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 13),
+                decoration: BoxDecoration(
+                  color: background,
+                  borderRadius: BorderRadius.circular(30),
+                  border: Border.all(
+                    color: _focused ? tokens.focusRim : unfocusedBorder,
+                    width: _focused ? 3 : 1,
                   ),
-                  const SizedBox(width: 9),
-                  Text(
-                    widget.label,
-                    style: TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.w600,
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    Icon(
+                      widget.retry ? Icons.refresh_rounded : widget.icon,
+                      size: 22,
                       color: foreground,
                     ),
-                  ),
-                ],
+                    const SizedBox(width: 9),
+                    Text(
+                      widget.label,
+                      style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w600,
+                        color: foreground,
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ),
           ),

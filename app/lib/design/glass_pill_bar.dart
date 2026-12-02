@@ -48,11 +48,41 @@ final List<NavTab> primaryNavTabs = <NavTab>[
   ),
 ];
 
+/// Controller letting [AppShell] focus whichever tab is currently active.
+class GlassPillNavController {
+  FocusNode? _activeNode;
+
+  void _attach(FocusNode node) {
+    _activeNode = node;
+  }
+
+  void _detach(FocusNode node) {
+    if (identical(_activeNode, node)) _activeNode = null;
+  }
+
+  /// Moves focus directly to the currently active nav pill, if mounted.
+  bool focusActiveTab() {
+    final node = _activeNode;
+    if (node == null || !node.canRequestFocus || node.context == null) {
+      return false;
+    }
+    node.requestFocus();
+    return true;
+  }
+}
+
 /// Floating glass bar with the five tabs plus Account / Settings.
 class GlassPillNavBar extends StatelessWidget {
-  const GlassPillNavBar({super.key, required this.currentPath});
+  const GlassPillNavBar({
+    super.key,
+    required this.currentPath,
+    this.controller,
+    this.onMoveDown,
+  });
 
   final String currentPath;
+  final GlassPillNavController? controller;
+  final VoidCallback? onMoveDown;
 
   @override
   Widget build(BuildContext context) {
@@ -78,6 +108,8 @@ class GlassPillNavBar extends StatelessWidget {
                         label: tab.label(l10n),
                         icon: tab.icon,
                         active: currentPath.startsWith(tab.path),
+                        controller: controller,
+                        onMoveDown: onMoveDown,
                         onSelect: () => _go(context, tab.path),
                       ),
                   ],
@@ -96,6 +128,8 @@ class GlassPillNavBar extends StatelessWidget {
                       icon: Icons.person_outline,
                       active: currentPath.startsWith('/account'),
                       compact: true,
+                      controller: controller,
+                      onMoveDown: onMoveDown,
                       onSelect: () => _go(context, '/account'),
                     ),
                     _NavItem(
@@ -104,6 +138,8 @@ class GlassPillNavBar extends StatelessWidget {
                       icon: Icons.settings_outlined,
                       active: currentPath.startsWith('/settings'),
                       compact: true,
+                      controller: controller,
+                      onMoveDown: onMoveDown,
                       onSelect: () => _go(context, '/settings'),
                     ),
                   ],
@@ -126,6 +162,8 @@ class _NavItem extends StatefulWidget {
     required this.icon,
     required this.active,
     required this.onSelect,
+    this.controller,
+    this.onMoveDown,
     this.compact = false,
   });
 
@@ -133,6 +171,8 @@ class _NavItem extends StatefulWidget {
   final IconData icon;
   final bool active;
   final VoidCallback onSelect;
+  final GlassPillNavController? controller;
+  final VoidCallback? onMoveDown;
   final bool compact;
 
   @override
@@ -146,13 +186,26 @@ class _NavItemState extends State<_NavItem> {
   @override
   void initState() {
     super.initState();
+    _syncController();
     if (widget.active) _focusAfterFrame();
   }
 
   @override
   void didUpdateWidget(_NavItem oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.controller != widget.controller) {
+      oldWidget.controller?._detach(_node);
+    }
+    _syncController();
     if (widget.active && !oldWidget.active) _focusAfterFrame();
+  }
+
+  void _syncController() {
+    if (widget.active) {
+      widget.controller?._attach(_node);
+    } else {
+      widget.controller?._detach(_node);
+    }
   }
 
   void _focusAfterFrame() {
@@ -163,6 +216,7 @@ class _NavItemState extends State<_NavItem> {
 
   @override
   void dispose() {
+    widget.controller?._detach(_node);
     _node.dispose();
     super.dispose();
   }
@@ -182,9 +236,14 @@ class _NavItemState extends State<_NavItem> {
       child: Focus(
         focusNode: _node,
         onKeyEvent: (node, event) {
-          if (event is KeyDownEvent &&
-              remoteActionFor(event.logicalKey) == RemoteAction.activate) {
+          if (event is! KeyDownEvent) return KeyEventResult.ignored;
+          final action = remoteActionFor(event.logicalKey);
+          if (action == RemoteAction.activate) {
             widget.onSelect();
+            return KeyEventResult.handled;
+          }
+          if (action == RemoteAction.down && widget.onMoveDown != null) {
+            widget.onMoveDown!();
             return KeyEventResult.handled;
           }
           return KeyEventResult.ignored;

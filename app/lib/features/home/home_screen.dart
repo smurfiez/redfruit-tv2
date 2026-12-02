@@ -16,6 +16,7 @@ import '../../core/player/player_factory.dart';
 import '../../data/settings_store.dart';
 import '../../design/theme_tokens.dart';
 import '../../l10n/app_localizations.dart';
+import '../app_shell.dart';
 import 'home_action_capsule.dart';
 import 'home_controller.dart';
 import 'home_hero_card.dart';
@@ -34,6 +35,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   final FocusNode _primaryNode = FocusNode(debugLabel: 'home-action-primary');
   final FocusNode _retryNode = FocusNode(debugLabel: 'home-retry');
 
+  AppShellFocus? _shellFocus;
   bool _disposing = false;
   bool _heroFocused = false;
   bool _hasFocusedOnce = false;
@@ -47,7 +49,15 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _shellFocus = AppShellFocus.maybeOf(context);
+    _shellFocus?.registerContentFocus(_heroNode);
+  }
+
+  @override
   void dispose() {
+    _shellFocus?.registerContentFocus(null);
     if (!_disposing) {
       _disposing = true;
       // Stops the player listener, the timers and the proxy before the last
@@ -274,7 +284,12 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     if (card == null) return const SizedBox.shrink();
     final previous = state.previousDrama;
     final next = state.nextDrama;
-    final video = state.previewOpened ? player.buildVideoSurface(context) : null;
+    final showVideo =
+        state.previewOpened &&
+        state.playerState != PlayerLifecycle.idle &&
+        state.playerState != PlayerLifecycle.loading &&
+        state.playerState != PlayerLifecycle.error;
+    final video = showVideo ? player.buildVideoSurface(context) : null;
 
     return ClipRect(
       child: OverflowBox(
@@ -303,7 +318,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               const SizedBox(width: 22),
             ],
             HomeHeroCard(
-              key: ValueKey<String>('home-hero-${card.id}'),
+              key: const ValueKey<String>('home-hero'),
               card: card,
               width: heroWidth,
               height: heroHeight,
@@ -315,6 +330,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               onLeft: _controller.previousDrama,
               onRight: _controller.nextDrama,
               onActivate: _onHeroActivate,
+              onUp: () => AppShellFocus.maybeOf(context)?.focusNavBar(),
               onDown: _primaryNode.requestFocus,
               onFocusChange: (focused) => _heroFocused = focused,
             ),

@@ -104,6 +104,7 @@ class HomeHeroCard extends StatefulWidget {
     this.onLeft,
     this.onRight,
     this.onActivate,
+    this.onUp,
     this.onDown,
     this.onFocusChange,
   });
@@ -126,6 +127,7 @@ class HomeHeroCard extends StatefulWidget {
   final VoidCallback? onLeft;
   final VoidCallback? onRight;
   final VoidCallback? onActivate;
+  final VoidCallback? onUp;
   final VoidCallback? onDown;
   final ValueChanged<bool>? onFocusChange;
 
@@ -161,9 +163,14 @@ class _HomeHeroCardState extends State<HomeHeroCard> {
       case RemoteAction.down:
         widget.onDown?.call();
         return KeyEventResult.handled;
+      case RemoteAction.up:
+        if (widget.onUp != null) {
+          widget.onUp!();
+          return KeyEventResult.handled;
+        }
+        return KeyEventResult.ignored;
       case RemoteAction.back:
       case RemoteAction.menu:
-      case RemoteAction.up:
         return KeyEventResult.ignored;
     }
   }
@@ -297,7 +304,7 @@ class _HomeHeroCardState extends State<HomeHeroCard> {
                       borderRadius: BorderRadius.circular(26),
                       border: Border.all(
                         color: _focused ? tokens.focusRim : tokens.glassBorder,
-                        width: 2,
+                        width: _focused ? 3 : 1,
                       ),
                     ),
                   ),

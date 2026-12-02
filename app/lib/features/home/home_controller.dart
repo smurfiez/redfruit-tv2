@@ -220,7 +220,9 @@ class HomeState {
 ///  * the final checkpoint is written after the listener is gone;
 ///  * every publish goes through [_publish], which is a no-op once detached.
 class HomeController extends StateNotifier<HomeState> {
-  HomeController(this._ref) : super(const HomeState());
+  HomeController(this._ref) : super(const HomeState()) {
+    _ref.onDispose(() => _refDisposed = true);
+  }
 
   final Ref _ref;
 
@@ -237,6 +239,7 @@ class HomeController extends StateNotifier<HomeState> {
   int _relatedGeneration = 0;
   bool _feedInFlight = false;
   bool _disposed = false;
+  bool _refDisposed = false;
   ({String token, String url})? _activeStream;
   PlayerSnapshot _snapshot = const PlayerSnapshot();
   String? _previewEpisodeId;
@@ -292,12 +295,22 @@ class HomeController extends StateNotifier<HomeState> {
       unawaited(_writeHistory(card, snapshot, episodeId, episodeNumber));
     }
     if (stream != null) unawaited(_stopStream(stream.token));
+    Future<void>.microtask(() {
+      if (_refDisposed || !_disposed) return;
+      _ref.read(videoPlayingProvider.notifier).setTransitioning(false);
+    });
   }
 
   @override
   void dispose() {
+    _refDisposed = true;
     detach();
     super.dispose();
+  }
+
+  void _setPreviewTransitioning(bool value) {
+    if (_refDisposed) return;
+    _ref.read(videoPlayingProvider.notifier).setTransitioning(value);
   }
 
   /// Publishes only while the screen is attached, so teardown never recurses.
@@ -406,7 +419,15 @@ class HomeController extends StateNotifier<HomeState> {
     _dwellTimer = null;
     _stopProgressTimer();
 
-    if (state.current?.id != card.id) {
+    final switchingDrama = state.current?.id != card.id;
+    final autoPlay = _ref.read(settingsProvider).homeAutoPlay;
+    if (switchingDrama) {
+      if (state.previewOpened || _player.current.isActive) {
+        // Pause the outgoing 1080p decoder immediately so it does not contend
+        // with stream resolution or the incoming video.
+        unawaited(_player.pause());
+      }
+      if (autoPlay) _setPreviewTransitioning(true);
       await _saveCurrentProgress();
       if (_disposed || generation != _previewGeneration) return;
     }
@@ -419,6 +440,7 @@ class HomeController extends StateNotifier<HomeState> {
         clearResume: true,
         favorite: false,
         related: const HomeRelatedState(),
+        playerState: switchingDrama ? PlayerLifecycle.idle : state.playerState,
         hasPreview: false,
         previewOpened: false,
       ),
@@ -643,6 +665,7 @@ class HomeController extends StateNotifier<HomeState> {
   ) async {
     final videoId = card.firstEpisodeId;
     if (videoId == null || videoId.isEmpty) {
+      _setPreviewTransitioning(false);
       _publish(state.copyWith(hasPreview: false));
       return;
     }
@@ -673,8 +696,10 @@ class HomeController extends StateNotifier<HomeState> {
     _publish(
       state.copyWith(hasPreview: stream != null, previewOpened: false),
     );
-    if (stream == null) return;
-    if (!settings.homeAutoPlay) return;
+    if (stream == null || !settings.homeAutoPlay) {
+      _setPreviewTransitioning(false);
+      return;
+    }
     await _openPreview(stream.localUrl, resume, generation);
   }
 
@@ -690,6 +715,9 @@ class HomeController extends StateNotifier<HomeState> {
       startAt: Duration(milliseconds: resume?.positionMs ?? 0),
       autoPlay: true,
     );
+    if (generation == _previewGeneration) {
+      _setPreviewTransitioning(false);
+    }
   }
 
   /// Opens (or re-opens) the focused drama: OK on the hero when paused,

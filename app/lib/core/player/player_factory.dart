@@ -42,28 +42,46 @@ final playerControllerProvider = Provider<PlayerController>((ref) {
   return controller;
 });
 
-/// True while [playerControllerProvider] is actively advancing video frames.
+/// True while [playerControllerProvider] is actively advancing or loading video
+/// frames, or while Home is switching between drama previews.
 ///
 /// Used by `LiquidGlassSurface` to suspend expensive `BackdropFilter` blurs
-/// during playback so Skia GLES on Android TV stays smooth.
+/// during playback and carousel transitions so Skia GLES on Android TV stays smooth.
 class _VideoPlayingNotifier extends Notifier<bool> {
   StreamSubscription<PlayerSnapshot>? _subscription;
+  PlayerLifecycle _lifecycle = PlayerLifecycle.idle;
+  bool _transitioning = false;
 
   @override
   bool build() {
     final player = ref.watch(playerControllerProvider);
     unawaited(_subscription?.cancel());
+    _lifecycle = player.current.state;
     _subscription = player.snapshots.listen((snapshot) {
-      final next = _isPlaying(snapshot.state);
-      if (state != next) state = next;
+      _lifecycle = snapshot.state;
+      _sync();
     });
     ref.onDispose(() => unawaited(_subscription?.cancel()));
-    return _isPlaying(player.current.state);
+    return _transitioning || _isPlaying(_lifecycle);
+  }
+
+  /// Keeps `BackdropFilter` suppressed across the brief pause->open gap when
+  /// switching Home carousel dramas.
+  void setTransitioning(bool value) {
+    if (_transitioning == value) return;
+    _transitioning = value;
+    _sync();
+  }
+
+  void _sync() {
+    final next = _transitioning || _isPlaying(_lifecycle);
+    if (state != next) state = next;
   }
 
   static bool _isPlaying(PlayerLifecycle lifecycle) =>
       lifecycle == PlayerLifecycle.playing ||
-      lifecycle == PlayerLifecycle.buffering;
+      lifecycle == PlayerLifecycle.buffering ||
+      lifecycle == PlayerLifecycle.loading;
 }
 
 final videoPlayingProvider = NotifierProvider<_VideoPlayingNotifier, bool>(

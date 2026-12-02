@@ -213,9 +213,17 @@ class ExoPlayerPlugin : FlutterPlugin, MethodChannel.MethodCallHandler,
 
         val exo = ensurePlayer()
         val textureId = ensureVideoSurface(exo)
-        exo.setMediaItem(MediaItem.fromUri(Uri.parse(url)))
+        if (exo.playbackState != Player.STATE_IDLE) {
+            exo.stop()
+            exo.clearMediaItems()
+        }
+        val item = MediaItem.fromUri(Uri.parse(url))
+        if (startAtMs > 0L) {
+            exo.setMediaItem(item, startAtMs)
+        } else {
+            exo.setMediaItem(item)
+        }
         exo.prepare()
-        if (startAtMs > 0L) exo.seekTo(startAtMs)
         exo.playWhenReady = autoPlay
         emit()
         result.success(textureId)

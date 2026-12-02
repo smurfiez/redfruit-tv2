@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:redfruit_tv/core/bridge.dart';
 import 'package:redfruit_tv/core/player/player_controller.dart';
+import 'package:redfruit_tv/core/player/player_factory.dart';
 import 'package:redfruit_tv/data/database.dart';
 import 'package:redfruit_tv/features/home/home_action_capsule.dart';
 import 'package:redfruit_tv/features/home/home_screen.dart';
@@ -73,7 +74,7 @@ void main() {
 
     expect(find.text('Fake Drama One'), findsOneWidget);
     expect(
-      find.byKey(const ValueKey<String>('home-hero-s1')),
+      find.byKey(const ValueKey<String>('home-hero')),
       findsOneWidget,
     );
 
@@ -83,9 +84,33 @@ void main() {
     expect(find.text('Fake Drama Two'), findsOneWidget);
     expect(find.text('Fake Drama One'), findsNothing);
     expect(
-      find.byKey(const ValueKey<String>('home-hero-s2')),
+      find.byKey(const ValueKey<String>('home-hero')),
       findsOneWidget,
     );
+    expect(
+      tester.binding.focusManager.primaryFocus?.debugLabel,
+      'home-hero',
+    );
+  });
+
+  testWidgets('home_switch_pauses_outgoing_and_suppresses_blur_during_loading', (
+    tester,
+  ) async {
+    final harness = TestHarness();
+    await harness.pump(tester, const HomeScreen());
+
+    harness.player.emit(const PlayerSnapshot(state: PlayerLifecycle.playing));
+    await tester.pump();
+    expect(harness.container.read(videoPlayingProvider), isTrue);
+    expect(find.byType(BackdropFilter), findsNothing);
+
+    final pausesBefore = harness.player.pauseCount;
+    await harness.press(tester, LogicalKeyboardKey.arrowRight);
+    await tester.pump();
+
+    expect(harness.player.pauseCount, greaterThan(pausesBefore));
+    expect(harness.container.read(videoPlayingProvider), isTrue);
+    expect(find.byType(BackdropFilter), findsNothing);
   });
 
   testWidgets('home_does_not_write_history_before_playback_ready', (

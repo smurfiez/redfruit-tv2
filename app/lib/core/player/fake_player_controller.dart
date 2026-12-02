@@ -27,6 +27,7 @@ class FakePlayerController implements PlayerController {
   final List<double> speeds = <double>[];
   final List<int> rotations = <int>[];
   final List<AspectMode> aspectModes = <AspectMode>[];
+  int pauseCount = 0;
   int disposeCount = 0;
 
   @override
@@ -62,8 +63,10 @@ class FakePlayerController implements PlayerController {
       emit(_current.copyWith(state: PlayerLifecycle.playing));
 
   @override
-  Future<void> pause() async =>
-      emit(_current.copyWith(state: PlayerLifecycle.paused));
+  Future<void> pause() async {
+    pauseCount += 1;
+    emit(_current.copyWith(state: PlayerLifecycle.paused));
+  }
 
   @override
   Future<void> seek(Duration position) async {

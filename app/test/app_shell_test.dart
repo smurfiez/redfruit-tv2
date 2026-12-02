@@ -100,6 +100,51 @@ void main() {
     );
   });
 
+  testWidgets('UP from Home hero escapes to GlassPillNavBar and navigates tabs', (
+    tester,
+  ) async {
+    await pumpApp(tester);
+
+    // Home autofocuses the hero card.
+    expect(tester.binding.focusManager.primaryFocus?.debugLabel, 'home-hero');
+
+    // DOWN to Play EP, UP back to hero, UP again to GlassPillNavBar (Home tab).
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await tester.pumpAndSettle();
+    expect(
+      tester.binding.focusManager.primaryFocus?.debugLabel,
+      'home-action-primary',
+    );
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+    await tester.pumpAndSettle();
+    expect(tester.binding.focusManager.primaryFocus?.debugLabel, 'home-hero');
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+    await tester.pumpAndSettle();
+    final navFocus = tester.binding.focusManager.primaryFocus;
+    expect(
+      navFocus?.context?.findAncestorWidgetOfExactType<GlassPillNavBar>(),
+      isNotNull,
+    );
+
+    // DOWN returns directly to the Home hero card.
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await tester.pumpAndSettle();
+    expect(tester.binding.focusManager.primaryFocus?.debugLabel, 'home-hero');
+
+    // UP back to nav bar, then RIGHT -> SELECT switches to Discover.
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.select);
+    await tester.pumpAndSettle();
+
+    expect(find.byType(DiscoverScreen), findsOneWidget);
+    expect(find.byType(HomeScreen), findsNothing);
+  });
+
   testWidgets('locale and theme switch live', (tester) async {
     final container = await pumpApp(tester);
 
