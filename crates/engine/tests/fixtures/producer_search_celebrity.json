@@ -1,0 +1,1201 @@
+{
+  "code": 0,
+  "message": "SUCCESS",
+  "search_tabs": [
+    {
+      "tab_type": 11,
+      "title": "综合",
+      "data": [
+        {
+          "cell_id": 1000,
+          "show_type": 519,
+          "cell_name": "",
+          "cell_operation_type": 0,
+          "use_recommend": true,
+          "cell_url": "sslocal://guest_profile?uid=3203354718897424",
+          "book_id": "3203354718897424",
+          "search_result_id": "3203354718897424",
+          "search_attached_info": "",
+          "more_button_position": 0,
+          "category_tag_ids": null,
+          "bottom_search_divider_style": 1,
+          "cell_source": 1,
+          "cell_long_press_action": {
+            "type": 2,
+            "toast": "该内容暂不支持拉黑"
+          },
+          "celebrity_user_list": [
+            {
+              "user_id": "3203354718897424",
+              "base_info": {
+                "user_id": "3203354718897424",
+                "user_name": "星际动漫",
+                "user_avatar": "http://p3-reading-sign.fqnovelpic.com/tos-cn-i-1yzifmftcy/06f946e8a9a3406783c992153893885d~tplv-s85hriknmn-jpeg-v1:144:0.jpeg?lk3s=9b9bd2b1&x-expires=1798739262&x-signature=IOorWu8o77T1E99DBj9XhHOTWEU%3D",
+                "gender": 0,
+                "profile_gender": 0,
+                "description": null,
+                "encode_user_id": "#c1967_MTk2NzE5NjcxOTY3MTk2Nyortdm6/OKv+MyjzQuTUM5O1LncvNzFmZpdhY+cdzR3",
+                "is_cancelled": null,
+                "douyin_sec_uid": null,
+                "open_id": null,
+                "profile_user_type": null,
+                "actor_id": null,
+                "expand_user_avatar": null,
+                "actor_id_str": null,
+                "biz_user_id": null,
+                "is_ai_bot": null,
+                "user_avatar_dominate_color": null,
+                "couple_avatar": ""
+              },
+              "user_stat": {
+                "celebrity_work_cnt": 0,
+                "extra": {}
+              },
+              "user_tag": {
+                "is_official_cert": null,
+                "fan_ranklist_title": null,
+                "fan_rank_num": null,
+                "is_author": false,
+                "is_vip": null,
+                "is_cp": null,
+                "user_title_info": null,
+                "owner_type": null,
+                "sticker": null,
+                "actor_type": 0,
+                "creator_type": 0,
+                "is_ad_free_vip": null,
+                "is_story_vip": null,
+                "is_pub_vip": null,
+                "creator_types_full": null,
+                "avatar_decoration_list": null,
+                "is_blue_vip": null
+              },
+              "user_relation": {
+                "can_follow": true,
+                "relation_type": 1,
+                "fans_num": null,
+                "follow_user_num": null,
+                "interactive_stats": null,
+                "recv_digged_count": 46,
+                "block_relation_type": null,
+                "is_top_consume": null,
+                "is_interested_author": null
+              },
+              "expand_extra": {},
+              "user_expand": {
+                "sub_title_info": "粉丝·1|获赞·46"
+              }
+            }
+          ],
+          "cache_page_key": "",
+          "common_report_params": {
+            "related_book_id": "{}"
+          },
+          "ai_search_placeholder": null,
+          "push_start_info": null,
+          "book_hot_content_data": null
+        },
+        {
+          "cell_id": 1001,
+          "show_type": 369,
+          "cell_name": "",
+          "cell_operation_type": 0,
+          "use_recommend": true,
+          "book_id": "7709412183448226840",
+          "search_result_id": "7709412183448226840",
+          "search_high_light": {
+            "title": {
+              "text": "星际万人迷大佬独宠我",
+              "rich_text": "<em>星际</em>万人迷大佬独宠我",
+              "high_light_position": [
+                [
+                  0,
+                  2
+                ]
+              ]
+            }
+          },
+          "video_data": [
+            {
+              "vid": "7709412189148302360",
+              "cover": "https://p3-reading-sign.fqnovelpic.com/novel-pic/482ffba33b6425fd572a20f7490f4b01~tplv-81nmtwyey9-superreso-aifit:600:0.heic?lk3s=ae45642e&x-expires=1801335131&x-signature=kq%2BB1AORRGFIjtTXTg2L9vHsr1o%3D",
+              "duration": 7808,
+              "title": "星际万人迷大佬独宠我",
+              "series_id": "7709412183448226840",
+              "episode": true,
+              "vertical": false,
+              "auto_play": false,
+              "content_type": 1004,
+              "recommend_info": "{\"channel_id\":\"94349615599\",\"request_id\":\"20261202025210982154232413CD9B3F34\",\"rank\":\"1\"}",
+              "recommend_group_id": "7709412183448226840",
+              "show_play_cnt": true,
+              "play_cnt": 4110811,
+              "book_exist": false,
+              "copyright": "短剧版权7849201498",
+              "sub_title": "",
+              "show_rec_text": true,
+              "rec_text": "4785万热度",
+              "score": "8.1",
+              "use_video_model": true,
+              "episode_cnt": 109,
+              "video_platform": 3,
+              "disable_play": false,
+              "category_schema": "[{\"category_id\":5876,\"name\":\"爱情\",\"schema\":\"dragon8662://categorySearch?categoryId=5876&categoryName=爱情&genreType=130&gender=0&source=detail\"},{\"category_id\":5888,\"name\":\"奇幻爱情\",\"schema\":\"dragon8662://categorySearch?categoryId=5888&categoryName=奇幻爱情&genreType=130&gender=0&source=detail\"},{\"category_id\":6087,\"name\":\"穿书\",\"schema\":\"dragon8662://categorySearch?categoryId=6087&categoryName=穿书&genreType=130&gender=0&source=detail\"},{\"category_id\":6295,\"name\":\"星际\",\"schema\":\"dragon8662://categorySearch?categoryId=6295&categoryName=星际&genreType=130&gender=0&source=detail\"}]",
+              "color_dominate": "#201018",
+              "video_detail": {
+                "series_id": 7709412183448226840,
+                "followed": false,
+                "series_play_cnt": 4110811,
+                "episode_right_text": "共109集",
+                "series_title": "星际万人迷大佬独宠我",
+                "series_intro": "少女简沅穿进星际小说，成了半年后陨落的炮灰。一次意外，她稳住楚曜暴走的精神力，并借此提升等级变强。为躲避危机，她和楚曜达成合作，入驻暗域接取任务谋生。待到圣域失控，调衡者们纷纷撤离，一众顶级强者穿过慌乱人群，停在她身前“我们来接您回家了。”简沅“不是！我来暗域只是想攒钱远离纷争啊！”",
+                "episode": true,
+                "episode_cnt": 109,
+                "series_status": 1,
+                "series_cover": "https://p3-reading-sign.fqnovelpic.com/novel-pic/482ffba33b6425fd572a20f7490f4b01~tplv-81nmtwyey9-superreso-aifit:600:0.heic?lk3s=ae45642e&x-expires=1801335131&x-signature=kq%2BB1AORRGFIjtTXTg2L9vHsr1o%3D",
+                "video_platform": 3,
+                "followed_cnt": 371382,
+                "series_color_hex": "#201018",
+                "status": 1,
+                "category_schema": "[{\"category_id\":5876,\"name\":\"爱情\",\"schema\":\"dragon8662://categorySearch?categoryId=5876&categoryName=爱情&genreType=130&gender=0&source=detail\"},{\"category_id\":5888,\"name\":\"奇幻爱情\",\"schema\":\"dragon8662://categorySearch?categoryId=5888&categoryName=奇幻爱情&genreType=130&gender=0&source=detail\"},{\"category_id\":6087,\"name\":\"穿书\",\"schema\":\"dragon8662://categorySearch?categoryId=6087&categoryName=穿书&genreType=130&gender=0&source=detail\"},{\"category_id\":6295,\"name\":\"星际\",\"schema\":\"dragon8662://categorySearch?categoryId=6295&categoryName=星际&genreType=130&gender=0&source=detail\"}]",
+                "content_type": 1004,
+                "duration": 7808,
+                "series_id_str": "7709412183448226840",
+                "series_cover_uri": "novel-pic/482ffba33b6425fd572a20f7490f4b01",
+                "disable_insert_ad": false,
+                "pay_info": {},
+                "role": "简沅,楚曜",
+                "actor": "简沅,楚曜",
+                "celebrities": [
+                  {
+                    "celebrity_id": "7712842691456814105",
+                    "encrypted_celebrity_id": "#c8662_rV7F7qtSU1LxC5lZWq5I11pduXMssvxDcpwTEEf911/OHlc/T1Wf1mqSbcvh4Nr6",
+                    "celebrity_type": 2,
+                    "nickname": "简沅",
+                    "avatar": "https://p3-novel-sign.byteimg.com/novel-pic/b52137c0145d6ad999aa69c7261e3c2b~tplv-resize:200:0.heic?lk3s=ae45642e&x-expires=1803927131&x-signature=Wa4sorYNXDFkg8WyeRk5UxKW00o%3D",
+                    "intro": "简沅，病重后穿书的少女，留黑色长发。她表面是最低等的E级向导，实则拥有通过疏导吸收精神力、不断成长的特殊能力。她爱财惜命，行事有底线，原想攒钱远走，却始终无法漠视苦难，以真诚与善意打破哨兵们的偏见。",
+                    "role_name": "简沅",
+                    "schema": "dragon8662://lynxview?hideNavigationBar=1&hideStatusBar=1&loadingButHideByFront=1&customBrightnessScheme=1&url=sslocal%3A%2F%2Flynxview%3Floader_name%3Dforest%26surl%3Dhttps%253A%252F%252Flf-normal-gr-sourcecdn.bytegecko.com%252Fobj%252Fbyte-gurd-source-gr%252Fnovel%252Fdr%252Ffe%252Fnrlynx_distribution%252Fcelebrity-profile%252Ftemplate.js%3Fencrypted_celebrity_id%253D%252523c8662_rV7F7qtSU1LxC5lZWq5I11pduXMssvxDcpwTEEf911%25252FOHlc%25252FT1Wf1mqSbcvh4Nr6",
+                    "sub_title": "饰 简沅",
+                    "role_type": 0
+                  },
+                  {
+                    "celebrity_id": "7712842696221527064",
+                    "encrypted_celebrity_id": "#c8662_6n9NKAg+CIz3aUzmN3UMrW5A2YpX2tToi2hQG3qEh1oAUyc0NhFPN8KGP+L+3oWl",
+                    "celebrity_type": 2,
+                    "nickname": "楚曜",
+                    "avatar": "https://p6-novel-sign.byteimg.com/novel-pic/e44eb0416a8643e61987538665d3c617~tplv-resize:200:0.heic?lk3s=ae45642e&x-expires=1803927131&x-signature=jcdVBbddEcVt2BvvKwXWydZnD%2FA%3D",
+                    "intro": "楚曜，楚曜黑塔的SS级哨兵，留黑色短发，精神体为猎鹰。他实力强悍，性格强势，行事不循常规，重视平等与尊严，意外接受简沅疏导后察觉她的特殊能力，提醒她隐藏等级并邀她进入黑塔。",
+                    "role_name": "楚曜",
+                    "schema": "dragon8662://lynxview?hideNavigationBar=1&hideStatusBar=1&loadingButHideByFront=1&customBrightnessScheme=1&url=sslocal%3A%2F%2Flynxview%3Floader_name%3Dforest%26surl%3Dhttps%253A%252F%252Flf-normal-gr-sourcecdn.bytegecko.com%252Fobj%252Fbyte-gurd-source-gr%252Fnovel%252Fdr%252Ffe%252Fnrlynx_distribution%252Fcelebrity-profile%252Ftemplate.js%3Fencrypted_celebrity_id%253D%252523c8662_6n9NKAg%25252BCIz3aUzmN3UMrW5A2YpX2tToi2hQG3qEh1oAUyc0NhFPN8KGP%25252BL%25252B3oWl",
+                    "sub_title": "饰 楚曜",
+                    "role_type": 1
+                  }
+                ],
+                "record_info": {
+                  "show": true,
+                  "record_number": "（番茄）微短剧备字（2026）第354580号"
+                },
+                "first_vid": "7709412189148302360",
+                "enable_vision_product": true,
+                "insert_ad_rit_type": 1,
+                "brand": "红原剧场",
+                "support_listen": true,
+                "ai_usage_type": 1
+              },
+              "horiz_cover": "",
+              "pay_info": {},
+              "rec_tags": [
+                {
+                  "content": "科幻·漫剧热播榜 No.2",
+                  "can_click": true,
+                  "data_type": 1,
+                  "schema": "sslocal://mainRank?selected_items=comic_series_rank&extraInfo=&sub_selected_items=comic_series_hot_play&panel_selected_items=cate_1092",
+                  "rec_arrow_type": 1,
+                  "rec_reason_style": {
+                    "rec_style_background_color": "#FA7705",
+                    "rec_style_background_transparency": "0.07",
+                    "rec_style_text_color": "#FA7705",
+                    "rec_style_dark_background_color": "#FA7705",
+                    "rec_style_dark_background_transparency": "0.07",
+                    "rec_style_dark_text_color": "#FA7705"
+                  },
+                  "rec_type": 9,
+                  "report_dict": {
+                    "related_ranking_list_type": "科幻·漫剧热播榜"
+                  }
+                },
+                {
+                  "content": "37.1万收藏",
+                  "data_type": 1,
+                  "rec_arrow_type": 0,
+                  "rec_reason_style": {
+                    "rec_style_background_color": "#FA7705",
+                    "rec_style_background_transparency": "0.07",
+                    "rec_style_text_color": "#FA7705",
+                    "rec_style_dark_background_color": "#FA7705",
+                    "rec_style_dark_background_transparency": "0.07",
+                    "rec_style_dark_text_color": "#FA7705"
+                  },
+                  "rec_type": 5
+                },
+                {
+                  "content": "爱情",
+                  "data_type": 1,
+                  "rec_arrow_type": 0,
+                  "rec_reason_style": {
+                    "rec_style_background_color": "#000000",
+                    "rec_style_background_transparency": "0.03",
+                    "rec_style_text_color": "#000000",
+                    "rec_style_text_transparency": "0.4",
+                    "rec_style_dark_background_color": "#FFFFFF",
+                    "rec_style_dark_background_transparency": "0.08",
+                    "rec_style_dark_text_color": "#FFFFFF",
+                    "rec_style_dark_text_transparency": "0.5"
+                  },
+                  "rec_type": 24
+                },
+                {
+                  "content": "奇幻爱情",
+                  "data_type": 1,
+                  "rec_arrow_type": 0,
+                  "rec_reason_style": {
+                    "rec_style_background_color": "#000000",
+                    "rec_style_background_transparency": "0.03",
+                    "rec_style_text_color": "#000000",
+                    "rec_style_text_transparency": "0.4",
+                    "rec_style_dark_background_color": "#FFFFFF",
+                    "rec_style_dark_background_transparency": "0.08",
+                    "rec_style_dark_text_color": "#FFFFFF",
+                    "rec_style_dark_text_transparency": "0.5"
+                  },
+                  "rec_type": 24
+                }
+              ],
+              "rec_text_icon_type": 1,
+              "raw_book_name": "星际万人迷大佬独宠我",
+              "support_listen": true,
+              "recommend_reason_list": "{\"rec_tags\":[{\"content\":\"科幻·漫剧热播榜 No.2\",\"can_click\":true,\"data_type\":1,\"schema\":\"sslocal://mainRank?selected_items=comic_series_rank&extraInfo=&sub_selected_items=comic_series_hot_play&panel_selected_items=cate_1092\",\"rec_arrow_type\":1,\"rec_reason_style\":{\"rec_style_background_color\":\"#FA7705\",\"rec_style_background_transparency\":\"0.07\",\"rec_style_text_color\":\"#FA7705\",\"rec_style_dark_background_color\":\"#FA7705\",\"rec_style_dark_background_transparency\":\"0.07\",\"rec_style_dark_text_color\":\"#FA7705\"},\"rec_type\":9,\"report_dict\":{\"related_ranking_list_type\":\"科幻·漫剧热播榜\"}},{\"content\":\"37.1万收藏\",\"data_type\":1,\"rec_arrow_type\":0,\"rec_reason_style\":{\"rec_style_background_color\":\"#FA7705\",\"rec_style_background_transparency\":\"0.07\",\"rec_style_text_color\":\"#FA7705\",\"rec_style_dark_background_color\":\"#FA7705\",\"rec_style_dark_background_transparency\":\"0.07\",\"rec_style_dark_text_color\":\"#FA7705\"},\"rec_type\":5},{\"content\":\"爱情\",\"data_type\":1,\"rec_arrow_type\":0,\"rec_reason_style\":{\"rec_style_background_color\":\"#000000\",\"rec_style_background_transparency\":\"0.03\",\"rec_style_text_color\":\"#000000\",\"rec_style_text_transparency\":\"0.4\",\"rec_style_dark_background_color\":\"#FFFFFF\",\"rec_style_dark_background_transparency\":\"0.08\",\"rec_style_dark_text_color\":\"#FFFFFF\",\"rec_style_dark_text_transparency\":\"0.5\"},\"rec_type\":24},{\"content\":\"奇幻爱情\",\"data_type\":1,\"rec_arrow_type\":0,\"rec_reason_style\":{\"rec_style_background_color\":\"#000000\",\"rec_style_background_transparency\":\"0.03\",\"rec_style_text_color\":\"#000000\",\"rec_style_text_transparency\":\"0.4\",\"rec_style_dark_background_color\":\"#FFFFFF\",\"rec_style_dark_background_transparency\":\"0.08\",\"rec_style_dark_text_color\":\"#FFFFFF\",\"rec_style_dark_text_transparency\":\"0.5\"},\"rec_type\":24}]}"
+            }
+          ],
+          "search_attached_info": "16831009384749967324:0:0:1354287381:####11@20261202025210982154232413CD9B3F34",
+          "sub_title_type": 0,
+          "more_button_position": 0,
+          "category_tag_ids": null,
+          "cell_source": 1,
+          "cell_long_press_action": {
+            "type": 4,
+            "long_press_action_card_v2_type": 10,
+            "dislike_object_type": 10,
+            "new_long_press_action_card_playlet": [
+              {
+                "selection_text": "漫剧",
+                "selection_id": 30,
+                "selection_dislike_report_extra": {
+                  "content_category_type": "1004"
+                }
+              },
+              {
+                "selection_text": "招惹的哨兵怎么都是疯批反派_IP_SYNC_Y6HO",
+                "selection_id": 35,
+                "selection_head": "同作品改编",
+                "selection_dislike_report_extra": {
+                  "ip_id": "7704337553787309081"
+                }
+              },
+              {
+                "selection_text": "星际万人迷大佬独宠我",
+                "selection_id": 36,
+                "selection_head": "同系列",
+                "selection_dislike_report_extra": {
+                  "album_id": "7711962193796795417"
+                }
+              },
+              {
+                "selection_text": "爱情",
+                "selection_id": 26,
+                "selection_dislike_report_extra": {
+                  "category_id": "5876"
+                }
+              }
+            ]
+          },
+          "cache_page_key": "",
+          "common_report_params": {
+            "related_book_id": "{}"
+          },
+          "ai_search_placeholder": null,
+          "push_start_info": null,
+          "book_hot_content_data": null
+        },
+        {
+          "cell_id": 1002,
+          "show_type": 369,
+          "cell_name": "",
+          "cell_operation_type": 0,
+          "use_recommend": true,
+          "book_id": "7693819998103424025",
+          "search_result_id": "7693819998103424025",
+          "search_high_light": {
+            "brand": {
+              "text": "星际动漫",
+              "rich_text": "<em>星际动漫</em>",
+              "high_light_position": [
+                [
+                  0,
+                  4
+                ]
+              ]
+            }
+          },
+          "video_data": [
+            {
+              "vid": "7693821974132313113",
+              "cover": "https://p3-reading-sign.fqnovelpic.com/novel-pic/c6ae22ef50aa1df330ef3908cd77e881~tplv-81nmtwyey9-superreso-aifit:600:0.heic?lk3s=ae45642e&x-expires=1801335131&x-signature=QCmtY8G2y78xGxmXCkZo6z7Z%2FWU%3D",
+              "duration": 1479,
+              "title": "星渊战纪",
+              "series_id": "7693819998103424025",
+              "episode": true,
+              "vertical": false,
+              "auto_play": false,
+              "content_type": 1004,
+              "recommend_info": "{\"channel_id\":\"94349615599\",\"request_id\":\"20261202025210982154232413CD9B3F34\",\"rank\":\"1\"}",
+              "recommend_group_id": "7693819998103424025",
+              "show_play_cnt": true,
+              "play_cnt": 999,
+              "book_exist": false,
+              "copyright": "心宇天际",
+              "sub_title": "",
+              "show_rec_text": true,
+              "rec_text": "630万热度",
+              "score": "8.0",
+              "use_video_model": true,
+              "episode_cnt": 15,
+              "video_platform": 3,
+              "disable_play": false,
+              "category_schema": "[{\"category_id\":5994,\"name\":\"科幻\",\"schema\":\"dragon8662://categorySearch?categoryId=5994&categoryName=科幻&genreType=130&gender=1&source=detail\"},{\"category_id\":5995,\"name\":\"科幻冒险\",\"schema\":\"dragon8662://categorySearch?categoryId=5995&categoryName=科幻冒险&genreType=130&gender=1&source=detail\"},{\"category_id\":6099,\"name\":\"系统\",\"schema\":\"dragon8662://categorySearch?categoryId=6099&categoryName=系统&genreType=130&gender=1&source=detail\"},{\"category_id\":6111,\"name\":\"机甲\",\"schema\":\"dragon8662://categorySearch?categoryId=6111&categoryName=机甲&genreType=130&gender=1&source=detail\"},{\"category_id\":6103,\"name\":\"传承觉醒\",\"schema\":\"dragon8662://categorySearch?categoryId=6103&categoryName=传承觉醒&genreType=130&gender=1&source=detail\"},{\"category_id\":6160,\"name\":\"御敌反击\",\"schema\":\"dragon8662://categorySearch?categoryId=6160&categoryName=御敌反击&genreType=130&gender=1&source=detail\"},{\"category_id\":6174,\"name\":\"大男主\",\"schema\":\"dragon8662://categorySearch?categoryId=6174&categoryName=大男主&genreType=130&gender=1&source=detail\"},{\"category_id\":6192,\"name\":\"战神\",\"schema\":\"dragon8662://categorySearch?categoryId=6192&categoryName=战神&genreType=130&gender=1&source=detail\"},{\"category_id\":6295,\"name\":\"星际\",\"schema\":\"dragon8662://categorySearch?categoryId=6295&categoryName=星际&genreType=130&gender=1&source=detail\"},{\"category_id\":6278,\"name\":\"未来\",\"schema\":\"dragon8662://categorySearch?categoryId=6278&categoryName=未来&genreType=130&gender=1&source=detail\"},{\"category_id\":5996,\"name\":\"未来世界\",\"schema\":\"dragon8662://categorySearch?categoryId=5996&categoryName=未来世界&genreType=130&gender=1&source=detail\"}]",
+              "color_dominate": "#101820",
+              "video_detail": {
+                "series_id": 7693819998103424025,
+                "followed": false,
+                "series_play_cnt": 999,
+                "episode_right_text": "更新到第15集",
+                "series_title": "星渊战纪",
+                "series_intro": "星际时代，人类文明扩张至九大星域。KR-7废土矿星上，19岁的孤儿陆沉驾驶被所有人嘲笑的一代机甲，却在一次生死绝境中觉醒了远古星铸系统——一个能掠夺对手数据、激活三选一战技、连接封印之力的神秘力量。从废土佣兵到太空格斗赛，从矿区阴谋到星海战争，随着真相层层揭开，陆沉发现自己是千年守护者家族的遗脉，而他体内沉睡的力量，关乎整颗封印之星的存亡。当深渊教团大军压境，一代古武甲，将如何改写星河？",
+                "episode": true,
+                "episode_cnt": 15,
+                "series_status": 0,
+                "series_cover": "https://p3-reading-sign.fqnovelpic.com/novel-pic/c6ae22ef50aa1df330ef3908cd77e881~tplv-81nmtwyey9-superreso-aifit:600:0.heic?lk3s=ae45642e&x-expires=1801335131&x-signature=QCmtY8G2y78xGxmXCkZo6z7Z%2FWU%3D",
+                "video_platform": 3,
+                "followed_cnt": 73,
+                "series_color_hex": "#101820",
+                "status": 1,
+                "category_schema": "[{\"category_id\":5994,\"name\":\"科幻\",\"schema\":\"dragon8662://categorySearch?categoryId=5994&categoryName=科幻&genreType=130&gender=1&source=detail\"},{\"category_id\":5995,\"name\":\"科幻冒险\",\"schema\":\"dragon8662://categorySearch?categoryId=5995&categoryName=科幻冒险&genreType=130&gender=1&source=detail\"},{\"category_id\":6099,\"name\":\"系统\",\"schema\":\"dragon8662://categorySearch?categoryId=6099&categoryName=系统&genreType=130&gender=1&source=detail\"},{\"category_id\":6111,\"name\":\"机甲\",\"schema\":\"dragon8662://categorySearch?categoryId=6111&categoryName=机甲&genreType=130&gender=1&source=detail\"},{\"category_id\":6103,\"name\":\"传承觉醒\",\"schema\":\"dragon8662://categorySearch?categoryId=6103&categoryName=传承觉醒&genreType=130&gender=1&source=detail\"},{\"category_id\":6160,\"name\":\"御敌反击\",\"schema\":\"dragon8662://categorySearch?categoryId=6160&categoryName=御敌反击&genreType=130&gender=1&source=detail\"},{\"category_id\":6174,\"name\":\"大男主\",\"schema\":\"dragon8662://categorySearch?categoryId=6174&categoryName=大男主&genreType=130&gender=1&source=detail\"},{\"category_id\":6192,\"name\":\"战神\",\"schema\":\"dragon8662://categorySearch?categoryId=6192&categoryName=战神&genreType=130&gender=1&source=detail\"},{\"category_id\":6295,\"name\":\"星际\",\"schema\":\"dragon8662://categorySearch?categoryId=6295&categoryName=星际&genreType=130&gender=1&source=detail\"},{\"category_id\":6278,\"name\":\"未来\",\"schema\":\"dragon8662://categorySearch?categoryId=6278&categoryName=未来&genreType=130&gender=1&source=detail\"},{\"category_id\":5996,\"name\":\"未来世界\",\"schema\":\"dragon8662://categorySearch?categoryId=5996&categoryName=未来世界&genreType=130&gender=1&source=detail\"}]",
+                "content_type": 1004,
+                "duration": 1479,
+                "series_id_str": "7693819998103424025",
+                "series_cover_uri": "novel-pic/c6ae22ef50aa1df330ef3908cd77e881",
+                "disable_insert_ad": false,
+                "pay_info": {},
+                "role": "陆忱,陈申",
+                "record_info": {
+                  "show": true,
+                  "record_number": "（番茄）微短剧备字（2026）第092729号"
+                },
+                "first_vid": "7693821974132313113",
+                "enable_vision_product": true,
+                "insert_ad_rit_type": 1,
+                "brand": "星际动漫",
+                "support_listen": true,
+                "ai_usage_type": 1
+              },
+              "horiz_cover": "",
+              "pay_info": {},
+              "rec_tags": [
+                {
+                  "content": "科幻",
+                  "data_type": 1,
+                  "rec_arrow_type": 0,
+                  "rec_reason_style": {
+                    "rec_style_background_color": "#000000",
+                    "rec_style_background_transparency": "0.03",
+                    "rec_style_text_color": "#000000",
+                    "rec_style_text_transparency": "0.4",
+                    "rec_style_dark_background_color": "#FFFFFF",
+                    "rec_style_dark_background_transparency": "0.08",
+                    "rec_style_dark_text_color": "#FFFFFF",
+                    "rec_style_dark_text_transparency": "0.5"
+                  },
+                  "rec_type": 24
+                },
+                {
+                  "content": "科幻冒险",
+                  "data_type": 1,
+                  "rec_arrow_type": 0,
+                  "rec_reason_style": {
+                    "rec_style_background_color": "#000000",
+                    "rec_style_background_transparency": "0.03",
+                    "rec_style_text_color": "#000000",
+                    "rec_style_text_transparency": "0.4",
+                    "rec_style_dark_background_color": "#FFFFFF",
+                    "rec_style_dark_background_transparency": "0.08",
+                    "rec_style_dark_text_color": "#FFFFFF",
+                    "rec_style_dark_text_transparency": "0.5"
+                  },
+                  "rec_type": 24
+                },
+                {
+                  "content": "73收藏",
+                  "data_type": 1,
+                  "rec_arrow_type": 0,
+                  "rec_reason_style": {
+                    "rec_style_background_color": "#000000",
+                    "rec_style_background_transparency": "0.03",
+                    "rec_style_text_color": "#000000",
+                    "rec_style_text_transparency": "0.4",
+                    "rec_style_dark_background_color": "#FFFFFF",
+                    "rec_style_dark_background_transparency": "0.08",
+                    "rec_style_dark_text_color": "#FFFFFF",
+                    "rec_style_dark_text_transparency": "0.5"
+                  },
+                  "rec_type": 5
+                }
+              ],
+              "rec_text_icon_type": 1,
+              "raw_book_name": "星渊战纪",
+              "support_listen": true,
+              "recommend_reason_list": "{\"rec_tags\":[{\"content\":\"科幻\",\"data_type\":1,\"rec_arrow_type\":0,\"rec_reason_style\":{\"rec_style_background_color\":\"#000000\",\"rec_style_background_transparency\":\"0.03\",\"rec_style_text_color\":\"#000000\",\"rec_style_text_transparency\":\"0.4\",\"rec_style_dark_background_color\":\"#FFFFFF\",\"rec_style_dark_background_transparency\":\"0.08\",\"rec_style_dark_text_color\":\"#FFFFFF\",\"rec_style_dark_text_transparency\":\"0.5\"},\"rec_type\":24},{\"content\":\"科幻冒险\",\"data_type\":1,\"rec_arrow_type\":0,\"rec_reason_style\":{\"rec_style_background_color\":\"#000000\",\"rec_style_background_transparency\":\"0.03\",\"rec_style_text_color\":\"#000000\",\"rec_style_text_transparency\":\"0.4\",\"rec_style_dark_background_color\":\"#FFFFFF\",\"rec_style_dark_background_transparency\":\"0.08\",\"rec_style_dark_text_color\":\"#FFFFFF\",\"rec_style_dark_text_transparency\":\"0.5\"},\"rec_type\":24},{\"content\":\"73收藏\",\"data_type\":1,\"rec_arrow_type\":0,\"rec_reason_style\":{\"rec_style_background_color\":\"#000000\",\"rec_style_background_transparency\":\"0.03\",\"rec_style_text_color\":\"#000000\",\"rec_style_text_transparency\":\"0.4\",\"rec_style_dark_background_color\":\"#FFFFFF\",\"rec_style_dark_background_transparency\":\"0.08\",\"rec_style_dark_text_color\":\"#FFFFFF\",\"rec_style_dark_text_transparency\":\"0.5\"},\"rec_type\":5}]}"
+            }
+          ],
+          "search_attached_info": "16831009384749967324:1:0:1053799301:####11@20261202025210982154232413CD9B3F34",
+          "sub_title_type": 8,
+          "more_button_position": 0,
+          "category_tag_ids": null,
+          "cell_source": 1,
+          "cell_long_press_action": {
+            "type": 4,
+            "long_press_action_card_v2_type": 10,
+            "dislike_object_type": 10,
+            "new_long_press_action_card_playlet": [
+              {
+                "selection_text": "漫剧",
+                "selection_id": 30,
+                "selection_dislike_report_extra": {
+                  "content_category_type": "1004"
+                }
+              },
+              {
+                "selection_text": "科幻",
+                "selection_id": 26,
+                "selection_dislike_report_extra": {
+                  "category_id": "5994"
+                }
+              },
+              {
+                "selection_text": "科幻冒险",
+                "selection_id": 26,
+                "selection_dislike_report_extra": {
+                  "category_id": "5995"
+                }
+              },
+              {
+                "selection_text": "系统",
+                "selection_id": 26,
+                "selection_dislike_report_extra": {
+                  "category_id": "6099"
+                }
+              }
+            ]
+          },
+          "cache_page_key": "",
+          "common_report_params": {
+            "related_book_id": "{}"
+          },
+          "ai_search_placeholder": null,
+          "push_start_info": null,
+          "book_hot_content_data": null
+        },
+        {
+          "cell_id": 1003,
+          "show_type": 572,
+          "cell_name": "",
+          "cell_operation_type": 0,
+          "use_recommend": true,
+          "book_id": "7692383702088991294",
+          "search_result_id": "7692383702088991294",
+          "search_high_light": {
+            "title": {
+              "text": "星际爱恋，双面指挥官的沦陷",
+              "rich_text": "<em>星际</em>爱恋，双面指挥官的沦陷",
+              "high_light_position": [
+                [
+                  0,
+                  2
+                ]
+              ]
+            }
+          },
+          "search_attached_info": "16831009384749967324:2:0:1369181173:####11@20261202025210982154232413CD9B3F34",
+          "more_button_position": 0,
+          "category_tag_ids": null,
+          "post_data": [
+            {
+              "post_id": "7692383702088991294",
+              "relative_id": "0",
+              "content": "{\"materials\":[{\"type\":\"img-list\",\"data\":{\"web_url\":\"\",\"web_uri\":\"\",\"mimetype\":\"\",\"width\":0,\"height\":0,\"aigc_image_id\":null,\"book_type\":0,\"text\":\"\",\"placeholder\":\"\",\"content\":\"\",\"datas\":[{\"web_url\":\"https://p3-reading-sign.fqnovelpic.com/tos-cn-i-1yzifmftcy/3b5ecf5611f746e488aab775c2471d52~tplv-s85hriknmn-jpeg.heic?lk3s=afabcc2b&x-expires=1798739493&x-signature=9XbkGAv6qwiTdNoXV%2F6UaxWQwj0%3D\",\"web_uri\":\"tos-cn-i-1yzifmftcy/3b5ecf5611f746e488aab775c2471d52\",\"mimetype\":\"\",\"width\":246,\"height\":329,\"aigc_image_id\":null,\"book_type\":0,\"text\":\"\",\"placeholder\":\"\",\"content\":\"\"},{\"web_url\":\"https://p3-reading-sign.fqnovelpic.com/tos-cn-i-1yzifmftcy/a130f6ca50bd42449d72001267b31231~tplv-s85hriknmn-jpeg.heic?lk3s=afabcc2b&x-expires=1798733061&x-signature=zfgbQpnO9zyb3FepadcKroCiOKU%3D\",\"web_uri\":\"tos-cn-i-1yzifmftcy/a130f6ca50bd42449d72001267b31231\",\"mimetype\":\"\",\"width\":272,\"height\":362,\"aigc_image_id\":null,\"book_type\":0,\"text\":\"\",\"placeholder\":\"\",\"content\":\"\"},{\"web_url\":\"https://p3-reading-sign.fqnovelpic.com/tos-cn-i-1yzifmftcy/fa7c459338db4af39f98182161cef860~tplv-s85hriknmn-jpeg.heic?lk3s=afabcc2b&x-expires=1798742621&x-signature=bivYK%2FiIZhkJbRhhn4pkMu%2Fww30%3D\",\"web_uri\":\"tos-cn-i-1yzifmftcy/fa7c459338db4af39f98182161cef860\",\"mimetype\":\"\",\"width\":256,\"height\":341,\"aigc_image_id\":null,\"book_type\":0,\"text\":\"\",\"placeholder\":\"\",\"content\":\"\"},{\"web_url\":\"https://p3-reading-sign.fqnovelpic.com/tos-cn-i-1yzifmftcy/3731cf4f3496485ebe2f3ab3a9793145~tplv-s85hriknmn-jpeg.heic?lk3s=afabcc2b&x-expires=1798739749&x-signature=%2F2sXVWoBt3wt8sOZgRfsQ4VQ%2BPY%3D\",\"web_uri\":\"tos-cn-i-1yzifmftcy/3731cf4f3496485ebe2f3ab3a9793145\",\"mimetype\":\"\",\"width\":256,\"height\":341,\"aigc_image_id\":null,\"book_type\":0,\"text\":\"\",\"placeholder\":\"\",\"content\":\"\"},{\"web_url\":\"https://p3-reading-sign.fqnovelpic.com/tos-cn-i-1yzifmftcy/9f559cd669bc447491f1c3c0ec140a4a~tplv-s85hriknmn-jpeg.heic?lk3s=afabcc2b&x-expires=1798735468&x-signature=EBiywgpDqfqAjV5WKomakAxn5e8%3D\",\"web_uri\":\"tos-cn-i-1yzifmftcy/9f559cd669bc447491f1c3c0ec140a4a\",\"mimetype\":\"\",\"width\":256,\"height\":341,\"aigc_image_id\":null,\"book_type\":0,\"text\":\"\",\"placeholder\":\"\",\"content\":\"\"},{\"web_url\":\"https://p3-reading-sign.fqnovelpic.com/tos-cn-i-1yzifmftcy/24c9a47cfabe41f48fad0932ddc0c8db~tplv-s85hriknmn-jpeg.heic?lk3s=afabcc2b&x-expires=1798739035&x-signature=JNQZm%2BL7jfVYl8GqW5UPVB7m7Q8%3D\",\"web_uri\":\"tos-cn-i-1yzifmftcy/24c9a47cfabe41f48fad0932ddc0c8db\",\"mimetype\":\"\",\"width\":263,\"height\":351,\"aigc_image_id\":null,\"book_type\":0,\"text\":\"\",\"placeholder\":\"\",\"content\":\"\"},{\"web_url\":\"https://p3-reading-sign.fqnovelpic.com/tos-cn-i-1yzifmftcy/9febc28b29c54670a54a476c8d1e6cfb~tplv-s85hriknmn-jpeg.heic?lk3s=afabcc2b&x-expires=1798741599&x-signature=xSYwxj1XossC8RFiImKNdBIahBY%3D\",\"web_uri\":\"tos-cn-i-1yzifmftcy/9febc28b29c54670a54a476c8d1e6cfb\",\"mimetype\":\"\",\"width\":256,\"height\":341,\"aigc_image_id\":null,\"book_type\":0,\"text\":\"\",\"placeholder\":\"\",\"content\":\"\"}]}},{\"type\":\"series_card_id\",\"data\":{\"web_url\":\"\",\"web_uri\":\"\",\"mimetype\":\"\",\"width\":0,\"height\":0,\"series_card_id\":\"7682730748654128153\",\"aigc_image_id\":null,\"book_type\":0,\"text\":\"\",\"placeholder\":\"\",\"content\":\"\"}},{\"type\":\"series_card_id\",\"data\":{\"web_url\":\"\",\"web_uri\":\"\",\"mimetype\":\"\",\"width\":0,\"height\":0,\"series_card_id\":\"7689116494373866558\",\"aigc_image_id\":null,\"book_type\":0,\"text\":\"\",\"placeholder\":\"\",\"content\":\"\"}},{\"type\":\"series_card_id\",\"data\":{\"web_url\":\"\",\"web_uri\":\"\",\"mimetype\":\"\",\"width\":0,\"height\":0,\"series_card_id\":\"7689724559750089752\",\"aigc_image_id\":null,\"book_type\":0,\"text\":\"\",\"placeholder\":\"\",\"content\":\"\"}}],\"skeleton\":{\"data\":\"<cc_material_0 data-type=\\\"img-list\\\" /><h1>星际爱恋，双面指挥官的沦陷</h1><p>联邦帝国主指挥官应遇，平日沉稳冷峻、生人勿近，这是顾微澜对这位上司固有的印象。一场星际战损意外过后，一切悄然改变。</p><p>一夜变故之后，应遇恢复高冷模样，对昨夜发生的种种全然断片。顾微澜照常上前为他系领带，他却扣住她的指尖，冷声吩咐，让她找出昨晚的那个女人。顾微澜当场愣住，这竟是让她，自己去找自己？</p><p>星际背景下的反差甜恋太好嗑！人前威严淡漠的高阶指挥官，私下有着不为人知的脆弱一面。身份反差、双向拉扯的氛围感拉满，剧情轻松又带着暧昧张力，节奏轻快越看越上头。</p><p>#漫剧研究社#漫剧产粮节#白天冷冰冰的指挥官晚上在我怀里哭唧唧 #顾微澜 #应遇#如此权威的漫剧红果还有很多</p><cc_material_1 data-type=\\\"series_card_id\\\" /><cc_material_2 data-type=\\\"series_card_id\\\" /><cc_material_3 data-type=\\\"series_card_id\\\" />\",\"type\":\"html\"}}",
+              "post_type": 22,
+              "book_card": [],
+              "tags": [],
+              "reply_cnt": 18,
+              "digg_cnt": 75,
+              "has_digg": false,
+              "create_time": 1791029353,
+              "title": "星际爱恋，双面指挥官的沦陷",
+              "user_info": {
+                "user_id": "3323139277992074",
+                "user_type": 12,
+                "user_name": "沐柠",
+                "user_avatar": "https://p3-reading-sign.fqnovelpic.com/tos-cn-i-1yzifmftcy/185f8269c94d4c598efca9e1ce094f49~tplv-s85hriknmn-jpeg-v1:144:0.heic?lk3s=ae45642e&x-expires=1798732835&x-signature=1%2BfrHWLaC6Gy%2FqCUiSpR0P8eMXg%3D",
+                "is_author": false,
+                "gender": 2,
+                "description": "专职挖好剧，只推值得看的把宝藏剧集安利给你",
+                "is_vip": false,
+                "is_official_cert": false,
+                "has_medal": false,
+                "relation_type": 1,
+                "can_follow": true,
+                "is_cancelled": false,
+                "fans_schema": "dragon8662://webview?loadingButHideByFront=1&hideNavigationBar=1&bounceDisable=1&hideStatusBar=1&url=https%3A%2F%2Freading.snssdk.com%2Freading_offline%2fnovelread_community%2Fpage%2Fuser-social.html%3Ftab%3Dfans%26user_id%3D3323139277992074",
+                "follow_schema": "dragon8662://webview?loadingButHideByFront=1&hideNavigationBar=1&bounceDisable=1&hideStatusBar=1&url=https%3A%2F%2Freading.snssdk.com%2Freading_offline%2fnovelread_community%2Fpage%2Fuser-social.html%3Ftab%3Dfollow%26user_id%3D3323139277992074",
+                "encode_user_id": "#c1967_MTk2NzE5NjcxOTY3MTk2N75om84DZfy+yxmXBsU8MLO3WeHqZOAboECm87KVt1uG",
+                "ugc_read_book_count": 0,
+                "profile_gender": 0,
+                "user_sticker": {
+                  "sticker": null,
+                  "expire_time": 0,
+                  "is_worn": false
+                },
+                "expand_user_avatar": "https://p3-reading-sign.fqnovelpic.com/tos-cn-i-1yzifmftcy/185f8269c94d4c598efca9e1ce094f49~tplv-s85hriknmn-jpeg.heic?lk3s=ae45642e&x-expires=1798732835&x-signature=zp4oxXFpGdtA8i2F3KAHDTydKJo%3D",
+                "user_title_infos": [
+                  {
+                    "title": "top_commentator_8662",
+                    "title_text": "神评官",
+                    "label_info": {
+                      "title_text": "神评官",
+                      "title_default_color": "#AC7630",
+                      "title_dark_color": "#AC7630",
+                      "bg_default_color": "#FFE6CD",
+                      "bg_dark_color": "#FFE6CD",
+                      "title_default_diaphaneity": "FF",
+                      "title_dark_diaphaneity": "FF",
+                      "bg_default_diaphaneity": "FF",
+                      "bg_dark_diaphaneity": "FF",
+                      "title_immersive_color": "#FFFFFF",
+                      "bg_immersive_color": "#FFE6CD",
+                      "title_immersive_diaphaneity": "FF",
+                      "bg_immersive_diaphaneity": "FF"
+                    },
+                    "icon_info": {
+                      "icon_default_url": "https://p3-novel.byteimg.com/origin/novel-static/47032dddaf82735ec3049bd3832d8b81",
+                      "icon_dark_url": "https://p3-novel.byteimg.com/origin/novel-static/47032dddaf82735ec3049bd3832d8b81",
+                      "icon_width": 35,
+                      "icon_height": 16,
+                      "jump_schema": "sslocal://lynx_popup?pop_name=general-rules-lynx-popup&customBrightnessScheme=1&first_frame_data=%7B%22page_id%22%3A%2269b267ad284bff00385896e1%22%7D&url=https%3A%2F%2Flf-normal-gr-sourcecdn.bytegecko.com%2Fobj%2Fbyte-gurd-source-gr%2Fnovel%2Fdr%2Ffe%2Fnrlynx_community%2Fgeneral-rules-lynx-popup%2Ftemplate.js"
+                    },
+                    "intro_info": {
+                      "title_name": "神评官",
+                      "title_id": "top_commentator",
+                      "icon_type": 1
+                    },
+                    "extra": "{\"priority\":5,\"tag\":\"\"}"
+                  }
+                ],
+                "profile_cover_url": "https://p3-reading-sign.fqnovelpic.com/tos-cn-i-1yzifmftcy/abddeca0ed484ef8a7aba093094b8be5~tplv-s85hriknmn-jpeg.jpeg?lk3s=ae45642e&x-expires=1798747442&x-signature=xvoShn1yvaDhB4YoAgHJD8n8DOc%3D",
+                "profile_cover_url_color": "#e8c8b0"
+              },
+              "ugc_privacy": 0,
+              "relative_type": 0,
+              "book_id": "0",
+              "pure_content": "星际爱恋，双面指挥官的沦陷 联邦帝国主指挥官应遇，平日沉稳冷峻、生人勿近，这是顾微澜对这位上司固有的印象。一场星际战损意外过后，一切悄然改变。 一夜变故之后，应遇恢复高冷模样，对昨夜发生的种种全然断片。顾微澜照常上前为他系领带，他却扣住她的指尖，冷声吩咐，让她找出昨晚的那个女人。顾微澜当场愣住，这竟是让她，自己去找自己？ 星际背景下的反差甜恋太好嗑！人前威严淡漠的高阶指挥官，私下有着不为人知的脆弱一面。身份反差、双向拉扯的氛围感拉满，剧情轻松又带着暧昧张力，节奏轻快越看越上头。 #漫剧研究社#漫剧产粮节#白天冷冰冰的指挥官晚上在我怀里哭唧唧 #顾微澜 #应遇#如此权威的漫剧红果还有很多",
+              "status": 1,
+              "ContentType": 0,
+              "origin_type": 3,
+              "post_schema": "dragon8662://seriesVideoList?post_id=7692383702088991294&cell_id=7319809168590766142&post_type=22&title=%E6%98%9F%E9%99%85%E7%88%B1%E6%81%8B%EF%BC%8C%E5%8F%8C%E9%9D%A2%E6%8C%87%E6%8C%A5%E5%AE%98%E7%9A%84%E6%B2%A6%E9%99%B7",
+              "favorite_cnt": 52,
+              "has_favorite": false,
+              "can_favorite": false,
+              "show_pv": 0,
+              "read_book_count": 0,
+              "related_topic_data": {},
+              "bg_style": {
+                "gender": -1
+              },
+              "cover_url": "https://p9-reading-sign.fqnovelpic.com/tos-cn-i-1yzifmftcy/3b5ecf5611f746e488aab775c2471d52~tplv-s85hriknmn-jpeg:0:0.heic?lk3s=ae45642e&x-expires=1798749824&x-signature=RFrOHuRn0nJNXORR10CyZbiDh7k%3D",
+              "tag_info": {
+                "text": "图文",
+                "bg_color": [],
+                "dark_bg_color": [],
+                "text_color": "#FFFFFF",
+                "dark_text_color": "#FFFFFF",
+                "position": 4,
+                "tag_type": "genre"
+              },
+              "cover_vertical": true,
+              "extra": {
+                "book_card_len": "3",
+                "image_compress_key": ""
+              },
+              "series_cover_info": {
+                "web_url": "https://p9-reading-sign.fqnovelpic.com/tos-cn-i-1yzifmftcy/3b5ecf5611f746e488aab775c2471d52~tplv-s85hriknmn-jpeg:0:0.heic?lk3s=ae45642e&x-expires=1798749824&x-signature=RFrOHuRn0nJNXORR10CyZbiDh7k%3D",
+                "width": 246,
+                "height": 329
+              },
+              "enter_pv": 69630,
+              "text_exts": [
+                {
+                  "tp": 0,
+                  "text": "星际爱恋，双面指挥官的沦陷 联邦帝国主指挥官应遇，平日沉稳冷峻、生人勿近，这是顾微澜对这位上司固有的印象。一场星际战损意外过后，一切悄然改变。 一夜变故之后，应遇恢复高冷模样，对昨夜发生的种种全然断片。顾微澜照常上前为他系领带，他却扣住她的指尖，冷声吩咐，让她找出昨晚的那个女人。顾微澜当场愣住，这竟是让她，自己去找自己？ 星际背景下的反差甜恋太好嗑！人前威严淡漠的高阶指挥官，私下有着不为人知的脆弱一面。身份反差、双向拉扯的氛围感拉满，剧情轻松又带着暧昧张力，节奏轻快越看越上头。 #漫剧研究社#漫剧产粮节#白天冷冰冰的指挥官晚上在我怀里哭唧唧 #顾微澜 #应遇#如此权威的漫剧红果还有很多"
+                }
+              ]
+            }
+          ],
+          "cell_source": 1,
+          "cell_long_press_action": {
+            "type": 2,
+            "toast": "该内容暂不支持拉黑"
+          },
+          "cache_page_key": "",
+          "common_report_params": {
+            "related_book_id": "{}"
+          },
+          "ai_search_placeholder": null,
+          "push_start_info": null,
+          "book_hot_content_data": null
+        },
+        {
+          "cell_id": 1004,
+          "show_type": 369,
+          "cell_name": "",
+          "cell_operation_type": 0,
+          "use_recommend": true,
+          "book_id": "7693465938972134425",
+          "search_result_id": "7693465938972134425",
+          "search_high_light": {
+            "brand": {
+              "text": "星际动漫",
+              "rich_text": "<em>星际动漫</em>",
+              "high_light_position": [
+                [
+                  0,
+                  4
+                ]
+              ]
+            }
+          },
+          "video_data": [
+            {
+              "vid": "7693491652211510296",
+              "cover": "https://p3-reading-sign.fqnovelpic.com/novel-pic/f27e005b2770c5eb873fc54e18559f45~tplv-81nmtwyey9-superreso-aifit:600:0.heic?lk3s=ae45642e&x-expires=1801335131&x-signature=YG6RDurCRyKprn0ch0jbilUt%2B8w%3D",
+              "duration": 1467,
+              "title": "神豪：从零开始",
+              "series_id": "7693465938972134425",
+              "episode": true,
+              "vertical": false,
+              "auto_play": false,
+              "content_type": 1004,
+              "recommend_info": "{\"channel_id\":\"94349615599\",\"request_id\":\"20261202025210982154232413CD9B3F34\",\"rank\":\"1\"}",
+              "recommend_group_id": "7693465938972134425",
+              "show_play_cnt": true,
+              "play_cnt": 961,
+              "book_exist": false,
+              "copyright": "心宇天际",
+              "sub_title": "",
+              "show_rec_text": true,
+              "rec_text": "873万热度",
+              "score": "8.1",
+              "use_video_model": true,
+              "episode_cnt": 14,
+              "video_platform": 3,
+              "disable_play": false,
+              "category_schema": "[{\"category_id\":5975,\"name\":\"奇幻\",\"schema\":\"dragon8662://categorySearch?categoryId=5975&categoryName=奇幻&genreType=130&gender=1&source=detail\"},{\"category_id\":6099,\"name\":\"系统\",\"schema\":\"dragon8662://categorySearch?categoryId=6099&categoryName=系统&genreType=130&gender=1&source=detail\"},{\"category_id\":6115,\"name\":\"任务流\",\"schema\":\"dragon8662://categorySearch?categoryId=6115&categoryName=任务流&genreType=130&gender=1&source=detail\"},{\"category_id\":6112,\"name\":\"升级流\",\"schema\":\"dragon8662://categorySearch?categoryId=6112&categoryName=升级流&genreType=130&gender=1&source=detail\"},{\"category_id\":6174,\"name\":\"大男主\",\"schema\":\"dragon8662://categorySearch?categoryId=6174&categoryName=大男主&genreType=130&gender=1&source=detail\"},{\"category_id\":6274,\"name\":\"现代\",\"schema\":\"dragon8662://categorySearch?categoryId=6274&categoryName=现代&genreType=130&gender=1&source=detail\"},{\"category_id\":6291,\"name\":\"商界\",\"schema\":\"dragon8662://categorySearch?categoryId=6291&categoryName=商界&genreType=130&gender=1&source=detail\"},{\"category_id\":5977,\"name\":\"都市脑洞\",\"schema\":\"dragon8662://categorySearch?categoryId=5977&categoryName=都市脑洞&genreType=130&gender=1&source=detail\"}]",
+              "color_dominate": "#101840",
+              "video_detail": {
+                "series_id": 7693465938972134425,
+                "followed": false,
+                "series_play_cnt": 961,
+                "episode_right_text": "更新到第14集",
+                "series_title": "神豪：从零开始",
+                "series_intro": "苏辰被公司裁员当天，发现女友林小雅与富二代陈浩宇关系暧昧。还没缓过神，催债人马哥的电话紧逼而来。父亲留下的300万债务月底前必须还清。绝境中，一个神秘商业系统意外激活。从负债300万到建立商业帝国，苏辰凭借系统辅助与人脉积累，在星辰城的金融丛林中杀出血路。背叛、算计、反杀，每一步都是赌命。",
+                "episode": true,
+                "episode_cnt": 14,
+                "series_status": 0,
+                "series_cover": "https://p3-reading-sign.fqnovelpic.com/novel-pic/f27e005b2770c5eb873fc54e18559f45~tplv-81nmtwyey9-superreso-aifit:600:0.heic?lk3s=ae45642e&x-expires=1801335131&x-signature=YG6RDurCRyKprn0ch0jbilUt%2B8w%3D",
+                "video_platform": 3,
+                "followed_cnt": 28,
+                "series_color_hex": "#101840",
+                "status": 1,
+                "category_schema": "[{\"category_id\":5975,\"name\":\"奇幻\",\"schema\":\"dragon8662://categorySearch?categoryId=5975&categoryName=奇幻&genreType=130&gender=1&source=detail\"},{\"category_id\":6099,\"name\":\"系统\",\"schema\":\"dragon8662://categorySearch?categoryId=6099&categoryName=系统&genreType=130&gender=1&source=detail\"},{\"category_id\":6115,\"name\":\"任务流\",\"schema\":\"dragon8662://categorySearch?categoryId=6115&categoryName=任务流&genreType=130&gender=1&source=detail\"},{\"category_id\":6112,\"name\":\"升级流\",\"schema\":\"dragon8662://categorySearch?categoryId=6112&categoryName=升级流&genreType=130&gender=1&source=detail\"},{\"category_id\":6174,\"name\":\"大男主\",\"schema\":\"dragon8662://categorySearch?categoryId=6174&categoryName=大男主&genreType=130&gender=1&source=detail\"},{\"category_id\":6274,\"name\":\"现代\",\"schema\":\"dragon8662://categorySearch?categoryId=6274&categoryName=现代&genreType=130&gender=1&source=detail\"},{\"category_id\":6291,\"name\":\"商界\",\"schema\":\"dragon8662://categorySearch?categoryId=6291&categoryName=商界&genreType=130&gender=1&source=detail\"},{\"category_id\":5977,\"name\":\"都市脑洞\",\"schema\":\"dragon8662://categorySearch?categoryId=5977&categoryName=都市脑洞&genreType=130&gender=1&source=detail\"}]",
+                "content_type": 1004,
+                "duration": 1467,
+                "series_id_str": "7693465938972134425",
+                "series_cover_uri": "novel-pic/f27e005b2770c5eb873fc54e18559f45",
+                "disable_insert_ad": false,
+                "pay_info": {},
+                "role": "苏辰,沈雨薇",
+                "record_info": {
+                  "show": true,
+                  "record_number": "（番茄）微短剧备字（2026）第088223号"
+                },
+                "first_vid": "7693491652211510296",
+                "enable_vision_product": true,
+                "insert_ad_rit_type": 1,
+                "brand": "星际动漫",
+                "support_listen": true,
+                "ai_usage_type": 1
+              },
+              "horiz_cover": "",
+              "pay_info": {},
+              "rec_tags": [
+                {
+                  "content": "奇幻",
+                  "data_type": 1,
+                  "rec_arrow_type": 0,
+                  "rec_reason_style": {
+                    "rec_style_background_color": "#000000",
+                    "rec_style_background_transparency": "0.03",
+                    "rec_style_text_color": "#000000",
+                    "rec_style_text_transparency": "0.4",
+                    "rec_style_dark_background_color": "#FFFFFF",
+                    "rec_style_dark_background_transparency": "0.08",
+                    "rec_style_dark_text_color": "#FFFFFF",
+                    "rec_style_dark_text_transparency": "0.5"
+                  },
+                  "rec_type": 24
+                },
+                {
+                  "content": "系统",
+                  "data_type": 1,
+                  "rec_arrow_type": 0,
+                  "rec_reason_style": {
+                    "rec_style_background_color": "#000000",
+                    "rec_style_background_transparency": "0.03",
+                    "rec_style_text_color": "#000000",
+                    "rec_style_text_transparency": "0.4",
+                    "rec_style_dark_background_color": "#FFFFFF",
+                    "rec_style_dark_background_transparency": "0.08",
+                    "rec_style_dark_text_color": "#FFFFFF",
+                    "rec_style_dark_text_transparency": "0.5"
+                  },
+                  "rec_type": 24
+                },
+                {
+                  "content": "28收藏",
+                  "data_type": 1,
+                  "rec_arrow_type": 0,
+                  "rec_reason_style": {
+                    "rec_style_background_color": "#000000",
+                    "rec_style_background_transparency": "0.03",
+                    "rec_style_text_color": "#000000",
+                    "rec_style_text_transparency": "0.4",
+                    "rec_style_dark_background_color": "#FFFFFF",
+                    "rec_style_dark_background_transparency": "0.08",
+                    "rec_style_dark_text_color": "#FFFFFF",
+                    "rec_style_dark_text_transparency": "0.5"
+                  },
+                  "rec_type": 5
+                }
+              ],
+              "rec_text_icon_type": 1,
+              "raw_book_name": "神豪：从零开始",
+              "support_listen": true,
+              "recommend_reason_list": "{\"rec_tags\":[{\"content\":\"奇幻\",\"data_type\":1,\"rec_arrow_type\":0,\"rec_reason_style\":{\"rec_style_background_color\":\"#000000\",\"rec_style_background_transparency\":\"0.03\",\"rec_style_text_color\":\"#000000\",\"rec_style_text_transparency\":\"0.4\",\"rec_style_dark_background_color\":\"#FFFFFF\",\"rec_style_dark_background_transparency\":\"0.08\",\"rec_style_dark_text_color\":\"#FFFFFF\",\"rec_style_dark_text_transparency\":\"0.5\"},\"rec_type\":24},{\"content\":\"系统\",\"data_type\":1,\"rec_arrow_type\":0,\"rec_reason_style\":{\"rec_style_background_color\":\"#000000\",\"rec_style_background_transparency\":\"0.03\",\"rec_style_text_color\":\"#000000\",\"rec_style_text_transparency\":\"0.4\",\"rec_style_dark_background_color\":\"#FFFFFF\",\"rec_style_dark_background_transparency\":\"0.08\",\"rec_style_dark_text_color\":\"#FFFFFF\",\"rec_style_dark_text_transparency\":\"0.5\"},\"rec_type\":24},{\"content\":\"28收藏\",\"data_type\":1,\"rec_arrow_type\":0,\"rec_reason_style\":{\"rec_style_background_color\":\"#000000\",\"rec_style_background_transparency\":\"0.03\",\"rec_style_text_color\":\"#000000\",\"rec_style_text_transparency\":\"0.4\",\"rec_style_dark_background_color\":\"#FFFFFF\",\"rec_style_dark_background_transparency\":\"0.08\",\"rec_style_dark_text_color\":\"#FFFFFF\",\"rec_style_dark_text_transparency\":\"0.5\"},\"rec_type\":5}]}"
+            }
+          ],
+          "search_attached_info": "16831009384749967324:3:0:3586693933:####11@20261202025210982154232413CD9B3F34",
+          "sub_title_type": 8,
+          "more_button_position": 0,
+          "category_tag_ids": null,
+          "cell_source": 1,
+          "cell_long_press_action": {
+            "type": 4,
+            "long_press_action_card_v2_type": 10,
+            "dislike_object_type": 10,
+            "new_long_press_action_card_playlet": [
+              {
+                "selection_text": "漫剧",
+                "selection_id": 30,
+                "selection_dislike_report_extra": {
+                  "content_category_type": "1004"
+                }
+              },
+              {
+                "selection_text": "奇幻",
+                "selection_id": 26,
+                "selection_dislike_report_extra": {
+                  "category_id": "5975"
+                }
+              },
+              {
+                "selection_text": "系统",
+                "selection_id": 26,
+                "selection_dislike_report_extra": {
+                  "category_id": "6099"
+                }
+              },
+              {
+                "selection_text": "任务流",
+                "selection_id": 26,
+                "selection_dislike_report_extra": {
+                  "category_id": "6115"
+                }
+              }
+            ]
+          },
+          "cache_page_key": "",
+          "common_report_params": {
+            "related_book_id": "{}"
+          },
+          "ai_search_placeholder": null,
+          "push_start_info": null,
+          "book_hot_content_data": null
+        },
+        {
+          "cell_id": 1005,
+          "show_type": 369,
+          "cell_name": "",
+          "cell_operation_type": 0,
+          "use_recommend": true,
+          "book_id": "7701671106964360216",
+          "search_result_id": "7701671106964360216",
+          "search_high_light": {
+            "title": {
+              "text": "穿越星际兽世：我靠空间成团宠",
+              "rich_text": "穿越<em>星际</em>兽世：我靠空间成团宠",
+              "high_light_position": [
+                [
+                  2,
+                  2
+                ]
+              ]
+            }
+          },
+          "video_data": [
+            {
+              "vid": "7701671113197095998",
+              "cover": "https://p3-reading-sign.fqnovelpic.com/novel-pic/ce222b04091aee0b2a042d73d1a72d19~tplv-81nmtwyey9-superreso-aifit:600:0.heic?lk3s=ae45642e&x-expires=1801335131&x-signature=ogkgTzBdxe1jY2nZ1xI0zZIiV5g%3D",
+              "duration": 7994,
+              "title": "穿越星际兽世：我靠空间成团宠",
+              "series_id": "7701671106964360216",
+              "episode": true,
+              "vertical": false,
+              "auto_play": false,
+              "content_type": 1004,
+              "recommend_info": "{\"channel_id\":\"94349615599\",\"request_id\":\"20261202025210982154232413CD9B3F34\",\"rank\":\"1\"}",
+              "recommend_group_id": "7701671106964360216",
+              "show_play_cnt": true,
+              "play_cnt": 2217904,
+              "book_exist": false,
+              "copyright": "南京数影漫创科技有限公司",
+              "sub_title": "",
+              "show_rec_text": true,
+              "rec_text": "4423万热度",
+              "score": "8.2",
+              "use_video_model": true,
+              "episode_cnt": 130,
+              "video_platform": 3,
+              "disable_play": false,
+              "category_schema": "[{\"category_id\":5975,\"name\":\"奇幻\",\"schema\":\"dragon8662://categorySearch?categoryId=5975&categoryName=奇幻&genreType=130&gender=0&source=detail\"},{\"category_id\":5976,\"name\":\"奇幻脑洞\",\"schema\":\"dragon8662://categorySearch?categoryId=5976&categoryName=奇幻脑洞&genreType=130&gender=0&source=detail\"},{\"category_id\":6090,\"name\":\"穿越\",\"schema\":\"dragon8662://categorySearch?categoryId=6090&categoryName=穿越&genreType=130&gender=0&source=detail\"},{\"category_id\":6104,\"name\":\"异能\",\"schema\":\"dragon8662://categorySearch?categoryId=6104&categoryName=异能&genreType=130&gender=0&source=detail\"},{\"category_id\":6100,\"name\":\"空间\",\"schema\":\"dragon8662://categorySearch?categoryId=6100&categoryName=空间&genreType=130&gender=0&source=detail\"},{\"category_id\":6171,\"name\":\"大女主\",\"schema\":\"dragon8662://categorySearch?categoryId=6171&categoryName=大女主&genreType=130&gender=0&source=detail\"},{\"category_id\":6179,\"name\":\"团宠\",\"schema\":\"dragon8662://categorySearch?categoryId=6179&categoryName=团宠&genreType=130&gender=0&source=detail\"},{\"category_id\":6295,\"name\":\"星际\",\"schema\":\"dragon8662://categorySearch?categoryId=6295&categoryName=星际&genreType=130&gender=0&source=detail\"}]",
+              "color_dominate": "#887068",
+              "video_detail": {
+                "series_id": 7701671106964360216,
+                "followed": false,
+                "series_play_cnt": 2217904,
+                "episode_right_text": "共130集",
+                "series_title": "穿越星际兽世：我靠空间成团宠",
+                "series_intro": "超市杀鱼能手孟瑜穿越星际兽世，成了饱受家族欺凌的孟家少主。她果断脱离家族，拿到补偿自立门户。她是稀缺净化者，能安抚失控兽人的精神海，还觉醒了木系异能与随身空间。主脑为她匹配了一众顶尖强者。她深入秘境采摘灵植，奔赴战场救治伤兵，一边抵挡旧家族和敌对贵族的刁难，一边追查自身精神力封印之谜，还要应对神秘古藤带来的星际危机，一路打破偏见，强势逆袭",
+                "episode": true,
+                "episode_cnt": 130,
+                "series_status": 1,
+                "series_cover": "https://p3-reading-sign.fqnovelpic.com/novel-pic/ce222b04091aee0b2a042d73d1a72d19~tplv-81nmtwyey9-superreso-aifit:600:0.heic?lk3s=ae45642e&x-expires=1801335131&x-signature=ogkgTzBdxe1jY2nZ1xI0zZIiV5g%3D",
+                "video_platform": 3,
+                "followed_cnt": 369391,
+                "series_color_hex": "#887068",
+                "status": 1,
+                "category_schema": "[{\"category_id\":5975,\"name\":\"奇幻\",\"schema\":\"dragon8662://categorySearch?categoryId=5975&categoryName=奇幻&genreType=130&gender=0&source=detail\"},{\"category_id\":5976,\"name\":\"奇幻脑洞\",\"schema\":\"dragon8662://categorySearch?categoryId=5976&categoryName=奇幻脑洞&genreType=130&gender=0&source=detail\"},{\"category_id\":6090,\"name\":\"穿越\",\"schema\":\"dragon8662://categorySearch?categoryId=6090&categoryName=穿越&genreType=130&gender=0&source=detail\"},{\"category_id\":6104,\"name\":\"异能\",\"schema\":\"dragon8662://categorySearch?categoryId=6104&categoryName=异能&genreType=130&gender=0&source=detail\"},{\"category_id\":6100,\"name\":\"空间\",\"schema\":\"dragon8662://categorySearch?categoryId=6100&categoryName=空间&genreType=130&gender=0&source=detail\"},{\"category_id\":6171,\"name\":\"大女主\",\"schema\":\"dragon8662://categorySearch?categoryId=6171&categoryName=大女主&genreType=130&gender=0&source=detail\"},{\"category_id\":6179,\"name\":\"团宠\",\"schema\":\"dragon8662://categorySearch?categoryId=6179&categoryName=团宠&genreType=130&gender=0&source=detail\"},{\"category_id\":6295,\"name\":\"星际\",\"schema\":\"dragon8662://categorySearch?categoryId=6295&categoryName=星际&genreType=130&gender=0&source=detail\"}]",
+                "content_type": 1004,
+                "duration": 7994,
+                "series_id_str": "7701671106964360216",
+                "series_cover_uri": "novel-pic/ce222b04091aee0b2a042d73d1a72d19",
+                "disable_insert_ad": false,
+                "pay_info": {},
+                "role": "孟瑜,冥灭",
+                "actor": "孟瑜,冥灭",
+                "celebrities": [
+                  {
+                    "celebrity_id": "7704551072538299416",
+                    "encrypted_celebrity_id": "#c8662_V/65Ew/7BhxtQTvFSgyXoLv0tIy+eYuk6MU8Iu9yiBA4FtbYVvWGu5G/sGGC1G+E",
+                    "celebrity_type": 2,
+                    "nickname": "孟瑜",
+                    "avatar": "https://p3-novel-sign.byteimg.com/novel-pic/8287590cb51a1953f52ad50cc4a79599~tplv-resize:200:0.heic?lk3s=ae45642e&x-expires=1803927131&x-signature=IXtA8q%2BhCWlQdaQfAlk6u1TgOFg%3D",
+                    "intro": "孟瑜，杀鱼能手穿越成孟家少主，眉眼清亮，面容清秀，清醒果决。穿越而来的她果断脱离家族自立门户，凭稀缺净化体质安抚兽人精神海、采灵植救伤兵，打破偏见强势逆袭。",
+                    "role_name": "孟瑜",
+                    "schema": "dragon8662://lynxview?hideNavigationBar=1&hideStatusBar=1&loadingButHideByFront=1&customBrightnessScheme=1&url=sslocal%3A%2F%2Flynxview%3Floader_name%3Dforest%26surl%3Dhttps%253A%252F%252Flf-normal-gr-sourcecdn.bytegecko.com%252Fobj%252Fbyte-gurd-source-gr%252Fnovel%252Fdr%252Ffe%252Fnrlynx_distribution%252Fcelebrity-profile%252Ftemplate.js%3Fencrypted_celebrity_id%253D%252523c8662_V%25252F65Ew%25252F7BhxtQTvFSgyXoLv0tIy%25252BeYuk6MU8Iu9yiBA4FtbYVvWGu5G%25252FsGGC1G%25252BE",
+                    "sub_title": "饰 孟瑜",
+                    "role_type": 0
+                  },
+                  {
+                    "celebrity_id": "7704551076992650264",
+                    "encrypted_celebrity_id": "#c8662_EGhaV+WkzBHoepxfS7fK8x0oy4jizsOw1rA44nN8P5uPsJeIaE5TbfEo8yQyaOZ7",
+                    "celebrity_type": 2,
+                    "nickname": "冥灭",
+                    "avatar": "https://p6-novel-sign.byteimg.com/novel-pic/7d4a5dbb08b8b5943dae8183d275579f~tplv-resize:200:0.heic?lk3s=ae45642e&x-expires=1803927131&x-signature=uBNQqywSqvZ8FWk9QCPJ4ekxShc%3D",
+                    "intro": "冥灭，凤族少主、帝国元帅，剑眉星目，面容俊朗，聪明睿智。他常年驻守城外战场对抗虫族和星兽，精神力污染高达九成以上、濒临兽化，后被孟瑜净化精神海，成为主脑为她匹配的顶尖强者之一。",
+                    "role_name": "冥灭",
+                    "schema": "dragon8662://lynxview?hideNavigationBar=1&hideStatusBar=1&loadingButHideByFront=1&customBrightnessScheme=1&url=sslocal%3A%2F%2Flynxview%3Floader_name%3Dforest%26surl%3Dhttps%253A%252F%252Flf-normal-gr-sourcecdn.bytegecko.com%252Fobj%252Fbyte-gurd-source-gr%252Fnovel%252Fdr%252Ffe%252Fnrlynx_distribution%252Fcelebrity-profile%252Ftemplate.js%3Fencrypted_celebrity_id%253D%252523c8662_EGhaV%25252BWkzBHoepxfS7fK8x0oy4jizsOw1rA44nN8P5uPsJeIaE5TbfEo8yQyaOZ7",
+                    "sub_title": "饰 冥灭",
+                    "role_type": 1
+                  }
+                ],
+                "record_info": {
+                  "show": true,
+                  "record_number": "（番茄）微短剧备字（2026）第244316号"
+                },
+                "first_vid": "7701671113197095998",
+                "enable_vision_product": true,
+                "insert_ad_rit_type": 1,
+                "brand": "灵动大剧场",
+                "support_listen": true,
+                "ai_usage_type": 1
+              },
+              "horiz_cover": "",
+              "pay_info": {},
+              "rec_tags": [
+                {
+                  "content": "36.9万收藏",
+                  "data_type": 1,
+                  "rec_arrow_type": 0,
+                  "rec_reason_style": {
+                    "rec_style_background_color": "#FA7705",
+                    "rec_style_background_transparency": "0.07",
+                    "rec_style_text_color": "#FA7705",
+                    "rec_style_dark_background_color": "#FA7705",
+                    "rec_style_dark_background_transparency": "0.07",
+                    "rec_style_dark_text_color": "#FA7705"
+                  },
+                  "rec_type": 5
+                },
+                {
+                  "content": "奇幻",
+                  "data_type": 1,
+                  "rec_arrow_type": 0,
+                  "rec_reason_style": {
+                    "rec_style_background_color": "#000000",
+                    "rec_style_background_transparency": "0.03",
+                    "rec_style_text_color": "#000000",
+                    "rec_style_text_transparency": "0.4",
+                    "rec_style_dark_background_color": "#FFFFFF",
+                    "rec_style_dark_background_transparency": "0.08",
+                    "rec_style_dark_text_color": "#FFFFFF",
+                    "rec_style_dark_text_transparency": "0.5"
+                  },
+                  "rec_type": 24
+                },
+                {
+                  "content": "奇幻脑洞",
+                  "data_type": 1,
+                  "rec_arrow_type": 0,
+                  "rec_reason_style": {
+                    "rec_style_background_color": "#000000",
+                    "rec_style_background_transparency": "0.03",
+                    "rec_style_text_color": "#000000",
+                    "rec_style_text_transparency": "0.4",
+                    "rec_style_dark_background_color": "#FFFFFF",
+                    "rec_style_dark_background_transparency": "0.08",
+                    "rec_style_dark_text_color": "#FFFFFF",
+                    "rec_style_dark_text_transparency": "0.5"
+                  },
+                  "rec_type": 24
+                }
+              ],
+              "rec_text_icon_type": 1,
+              "raw_book_name": "穿越星际兽世：我靠空间成团宠",
+              "support_listen": true,
+              "recommend_reason_list": "{\"rec_tags\":[{\"content\":\"36.9万收藏\",\"data_type\":1,\"rec_arrow_type\":0,\"rec_reason_style\":{\"rec_style_background_color\":\"#FA7705\",\"rec_style_background_transparency\":\"0.07\",\"rec_style_text_color\":\"#FA7705\",\"rec_style_dark_background_color\":\"#FA7705\",\"rec_style_dark_background_transparency\":\"0.07\",\"rec_style_dark_text_color\":\"#FA7705\"},\"rec_type\":5},{\"content\":\"奇幻\",\"data_type\":1,\"rec_arrow_type\":0,\"rec_reason_style\":{\"rec_style_background_color\":\"#000000\",\"rec_style_background_transparency\":\"0.03\",\"rec_style_text_color\":\"#000000\",\"rec_style_text_transparency\":\"0.4\",\"rec_style_dark_background_color\":\"#FFFFFF\",\"rec_style_dark_background_transparency\":\"0.08\",\"rec_style_dark_text_color\":\"#FFFFFF\",\"rec_style_dark_text_transparency\":\"0.5\"},\"rec_type\":24},{\"content\":\"奇幻脑洞\",\"data_type\":1,\"rec_arrow_type\":0,\"rec_reason_style\":{\"rec_style_background_color\":\"#000000\",\"rec_style_background_transparency\":\"0.03\",\"rec_style_text_color\":\"#000000\",\"rec_style_text_transparency\":\"0.4\",\"rec_style_dark_background_color\":\"#FFFFFF\",\"rec_style_dark_background_transparency\":\"0.08\",\"rec_style_dark_text_color\":\"#FFFFFF\",\"rec_style_dark_text_transparency\":\"0.5\"},\"rec_type\":24}]}"
+            }
+          ],
+          "search_attached_info": "16831009384749967324:4:0:2268635415:####11@20261202025210982154232413CD9B3F34",
+          "sub_title_type": 0,
+          "more_button_position": 0,
+          "category_tag_ids": null,
+          "cell_source": 1,
+          "cell_long_press_action": {
+            "type": 4,
+            "long_press_action_card_v2_type": 10,
+            "dislike_object_type": 10,
+            "new_long_press_action_card_playlet": [
+              {
+                "selection_text": "漫剧",
+                "selection_id": 30,
+                "selection_dislike_report_extra": {
+                  "content_category_type": "1004"
+                }
+              },
+              {
+                "selection_text": "穿越星际兽世：我靠空间成团宠_IP_SYNC_cBg0",
+                "selection_id": 35,
+                "selection_head": "同作品改编",
+                "selection_dislike_report_extra": {
+                  "ip_id": "7646707992708353049"
+                }
+              },
+              {
+                "selection_text": "穿越星际兽世：我靠空间成团宠",
+                "selection_id": 36,
+                "selection_head": "同系列",
+                "selection_dislike_report_extra": {
+                  "album_id": "7704648366935788568"
+                }
+              },
+              {
+                "selection_text": "奇幻",
+                "selection_id": 26,
+                "selection_dislike_report_extra": {
+                  "category_id": "5975"
+                }
+              }
+            ]
+          },
+          "cache_page_key": "",
+          "common_report_params": {
+            "related_book_id": "{}"
+          },
+          "ai_search_placeholder": null,
+          "push_start_info": null,
+          "book_hot_content_data": null
+        }
+      ],
+      "plan_id": 7229214050486321213,
+      "search_target_channel": "xs_short_play",
+      "has_more": true,
+      "passback": "6",
+      "search_id": "####11@20261202025210982154232413CD9B3F34",
+      "query": "星际动漫",
+      "next_offset": 6,
+      "search_scene": 0,
+      "client_template": 5,
+      "selector": {
+        "rows": [
+          {
+            "items": [
+              {
+                "show_name": "真人剧",
+                "selector_item_id": "content_type_short_play",
+                "is_default_selected": false,
+                "value": "真人剧",
+                "is_recommended": false,
+                "sub_selector": null
+              },
+              {
+                "show_name": "漫剧",
+                "selector_item_id": "content_type_dynamic_comic",
+                "is_default_selected": false,
+                "value": "漫剧",
+                "is_recommended": false,
+                "sub_selector": null
+              },
+              {
+                "show_name": "AI剧",
+                "selector_item_id": "content_type_ai_dynamic_comic",
+                "is_default_selected": false,
+                "value": "AI剧",
+                "is_recommended": false,
+                "sub_selector": null
+              },
+              {
+                "show_name": "影视剧",
+                "selector_item_id": "content_type_long_video",
+                "is_default_selected": false,
+                "value": "影视剧",
+                "is_recommended": false,
+                "sub_selector": null
+              },
+              {
+                "show_name": "短视频",
+                "selector_item_id": "content_type_pugc_video",
+                "is_default_selected": false,
+                "value": "短视频",
+                "is_recommended": false,
+                "sub_selector": null
+              },
+              {
+                "show_name": "图文",
+                "selector_item_id": "content_type_picture_post",
+                "is_default_selected": false,
+                "value": "图文",
+                "is_recommended": false,
+                "sub_selector": null
+              }
+            ],
+            "row_name": "内容类型",
+            "type": "content_type",
+            "selection_type": 1
+          },
+          {
+            "items": [
+              {
+                "show_name": "已看过",
+                "selector_item_id": "search_range_read",
+                "is_default_selected": false,
+                "value": "已看过",
+                "is_recommended": false,
+                "sub_selector": null
+              },
+              {
+                "show_name": "未看过",
+                "selector_item_id": "search_range_unread",
+                "is_default_selected": false,
+                "value": "未看过",
+                "is_recommended": false,
+                "sub_selector": null
+              }
+            ],
+            "row_name": "搜索范围",
+            "type": "search_range",
+            "selection_type": 2
+          }
+        ],
+        "type": 3,
+        "BookShelfToast": null
+      }
+    },
+    {
+      "tab_type": 1,
+      "title": "小说",
+      "data": null,
+      "plan_id": 0,
+      "search_target_channel": "",
+      "has_more": false,
+      "passback": "",
+      "search_id": "####1@20261202025210982154232413CD9B3F34",
+      "query": "",
+      "next_offset": 0,
+      "search_scene": 0
+    },
+    {
+      "tab_type": 2,
+      "title": "听书",
+      "data": null,
+      "plan_id": 0,
+      "search_target_channel": "",
+      "has_more": false,
+      "passback": "",
+      "search_id": "####2@20261202025210982154232413CD9B3F34",
+      "query": "",
+      "next_offset": 0,
+      "search_scene": 0
+    }
+  ],
+  "selected_tab_idx": 0,
+  "server_ab_params": "{\"ai_search_button_display_text\":\"没找到满意的书？试试用AI帮你\",\"ai_search_button_text_display_user_stay_duration\": 20,\"ai_search_button_text_disappear_duration\": 15}",
+  "log_id": "20261202025210982154232413CD9B3F34"
+}

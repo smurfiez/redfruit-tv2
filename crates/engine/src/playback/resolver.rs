@@ -6,10 +6,12 @@
 //! `PlayRetry.kt` from hongguoTV commit 101dc55.
 //!
 //! The order is fixed and non-recursive:
-//! 1. V5 `preload` POST (signed, gzip body, no cookies),
+//! 1. V5 `player` POST (SDK 7.4.3.32 `PlaybackV5`: `/player/v1`, `dr_scene=player`,
+//!    `device_level=1`, the 74332 fingerprint and the Cronet `PlaybackUserAgent`) —
+//!    signed, gzip body, no cookies,
 //! 2. V5 `video_tab` GET fallback (empty-bytes signature, no stub, no body) plus
 //!    the `fallback_api` VOD negotiation and one bounded pass over the alternate
-//!    hosts,
+//!    hosts (which still use the legacy `preload` scene),
 //! 3. one bounded identity recovery, then a single retry of 1–2.
 //!
 //! A business rejection (10001/10002/110001 …) or a `429` stops immediately:
@@ -35,6 +37,7 @@ use crate::identity::session::PlaybackDeviceSession;
 use crate::scope::RequestScope;
 
 /// Route names reported by [`StreamLadder::route_used`].
+pub const ROUTE_PLAYER: &str = "v5_player";
 pub const ROUTE_PRELOAD: &str = "v5_preload";
 pub const ROUTE_VIDEO_TAB: &str = "v5_video_tab";
 pub const ROUTE_ALT_HOST: &str = "v5_alt_host";
@@ -44,10 +47,12 @@ pub const ROUTE_ALT_HOST: &str = "v5_alt_host";
 pub const MAX_MODEL_BYTES: usize = 2 * 1024 * 1024;
 
 /// One upstream model answer: whether a body arrived at all (an empty 200 is the
-/// recoverable case) and the episode model it carried, if any.
+/// recoverable case), the episode model it carried, if any, and the route that
+/// produced it.
 struct ModelAnswer {
     body: bool,
     model: Option<Value>,
+    route: Option<&'static str>,
 }
 
 /// One resolver bound to a session and an HTTP client.
@@ -111,7 +116,14 @@ impl<'a> PlaybackResolver<'a> {
         };
 
         match self
-            .attempt(scope, video_id, &identity, profile, max_quality, speculative)
+            .attempt(
+                scope,
+                video_id,
+                &identity,
+                profile,
+                max_quality,
+                speculative,
+            )
             .await
         {
             Ok(ladder) => {
@@ -136,7 +148,14 @@ impl<'a> PlaybackResolver<'a> {
                 // rotation.
                 scope.ensure_active()?;
                 let ladder = self
-                    .attempt(scope, video_id, &replacement, profile, max_quality, speculative)
+                    .attempt(
+                        scope,
+                        video_id,
+                        &replacement,
+                        profile,
+                        max_quality,
+                        speculative,
+                    )
                     .await?;
                 self.session.record_playable_model();
                 Ok(ladder)
@@ -158,7 +177,10 @@ impl<'a> PlaybackResolver<'a> {
 
         // ---- Attempt 1: V5 primary POST -----------------------------------
         let primary_base = self.endpoints.ladder_base.clone();
-        match self.preload_at(&primary_base, scope, video_id, identity).await {
+        let primary = self
+            .primary_at(&primary_base, scope, video_id, identity)
+            .await;
+        match primary {
             Ok(answer) => {
                 if answer.body {
                     saw_body = true;
@@ -166,8 +188,9 @@ impl<'a> PlaybackResolver<'a> {
                     self.session.record_empty_primary(now_ms() as u64);
                 }
                 if let Some(model) = answer.model {
+                    let route = answer.route.unwrap_or(ROUTE_PRELOAD);
                     if let Some(ladder) =
-                        build_ladder(video_id, &model, profile, max_quality, ROUTE_PRELOAD)
+                        build_ladder(video_id, &model, profile, max_quality, route)
                     {
                         return Ok(ladder);
                     }
@@ -194,9 +217,13 @@ impl<'a> PlaybackResolver<'a> {
                 }
                 if let Some(model) = answer.model {
                     let mut rows = parse::renditions(&model);
-                    if let Some(ladder) =
-                        ladder_of(video_id, rows.clone(), profile, max_quality, ROUTE_VIDEO_TAB)
-                    {
+                    if let Some(ladder) = ladder_of(
+                        video_id,
+                        rows.clone(),
+                        profile,
+                        max_quality,
+                        ROUTE_VIDEO_TAB,
+                    ) {
                         return Ok(ladder);
                     }
                     // ---- Attempt 2b: `fallback_api` codec negotiation -----
@@ -248,6 +275,63 @@ impl<'a> PlaybackResolver<'a> {
 
     // ------------------------------------------------------------------ routes
 
+    /// Primary V5 POST: the SDK's `player/v1` scene (7.4.3.32 contract).
+    async fn primary_at(
+        &self,
+        base: &str,
+        scope: &RequestScope,
+        video_id: &str,
+        identity: &DeviceIdentity,
+    ) -> Result<ModelAnswer, EngineError> {
+        self.player_at(base, scope, video_id, identity).await
+    }
+
+    /// V5 player POST to `base` (SDK 7.4.3.32 `PlaybackV5`): `/player/v1`,
+    /// `dr_scene = player`, `device_level = 1`, the 74332 fingerprint and the
+    /// Cronet `PlaybackUserAgent`.
+    async fn player_at(
+        &self,
+        base: &str,
+        scope: &RequestScope,
+        video_id: &str,
+        identity: &DeviceIdentity,
+    ) -> Result<ModelAnswer, EngineError> {
+        let values = device_values(identity);
+        let query = endpoint::query_playback_v5(&values);
+        let target = endpoint::player_endpoint(base);
+        let payload = player_payload(video_id);
+        let body = gzip_json(&payload);
+        let signed = sign_playback(&values, &target, &query, Some(&body));
+        let ua = endpoint::playback_v5_ua(&values);
+
+        let mut request = self
+            .http
+            .post(&signed.url)
+            .header(reqwest::header::CONTENT_ENCODING, "gzip")
+            .body(body);
+        for (name, value) in &signed.headers {
+            request = request.header(name.as_str(), value.as_str());
+        }
+        // The signer emits PLAYER_UA; override with the 7.4.3.32 Cronet UA last
+        // so it wins over the signed header.
+        request = request.header(reqwest::header::USER_AGENT, ua);
+        let Some(root) = self.fetch_root(scope, request).await? else {
+            return Ok(ModelAnswer {
+                body: false,
+                model: None,
+                route: Some(ROUTE_PLAYER),
+            });
+        };
+        let model = root
+            .get("data")
+            .and_then(|data| parse::model(data, video_id));
+        Ok(ModelAnswer {
+            body: true,
+            model,
+            route: Some(ROUTE_PLAYER),
+        })
+    }
+
     /// Current-App ladder POST to `base` (`MobilePlayback.ladder`).
     async fn preload_at(
         &self,
@@ -259,7 +343,8 @@ impl<'a> PlaybackResolver<'a> {
         let values = device_values(identity);
         let query = endpoint::query_current_app(&values);
         let target = endpoint::ladder_endpoint(base);
-        let body = preload_body(video_id);
+        let payload = preload_payload(video_id);
+        let body = gzip_json(&payload);
         let signed = sign_playback(&values, &target, &query, Some(&body));
 
         let mut request = self
@@ -274,10 +359,17 @@ impl<'a> PlaybackResolver<'a> {
             return Ok(ModelAnswer {
                 body: false,
                 model: None,
+                route: Some(ROUTE_PRELOAD),
             });
         };
-        let model = root.get("data").and_then(|data| parse::model(data, video_id));
-        Ok(ModelAnswer { body: true, model })
+        let model = root
+            .get("data")
+            .and_then(|data| parse::model(data, video_id));
+        Ok(ModelAnswer {
+            body: true,
+            model,
+            route: Some(ROUTE_PRELOAD),
+        })
     }
 
     /// `video_tab` GET fallback (`MobilePlayback.videoTabRequest`, Issue #83).
@@ -307,12 +399,17 @@ impl<'a> PlaybackResolver<'a> {
             return Ok(ModelAnswer {
                 body: false,
                 model: None,
+                route: None,
             });
         };
         let model = root
             .get("data")
             .and_then(|data| parse::tab_model(data, video_id));
-        Ok(ModelAnswer { body: true, model })
+        Ok(ModelAnswer {
+            body: true,
+            model,
+            route: None,
+        })
     }
 
     /// VOD codec negotiation over `fallback_api` (`MobilePlayback.compatibleLadder`).
@@ -388,7 +485,9 @@ impl<'a> PlaybackResolver<'a> {
             Ok(Ok(text)) => text,
         };
         if text.len() > MAX_MODEL_BYTES {
-            return Err(EngineError::InvalidModel("playback model is too large".into()));
+            return Err(EngineError::InvalidModel(
+                "playback model is too large".into(),
+            ));
         }
         if text.trim().is_empty() {
             return Ok(None);
@@ -486,8 +585,8 @@ fn random_unit() -> f64 {
 }
 
 /// Current-App ladder body (`MobilePlayback.ladder`, `dr_scene = preload`).
-fn preload_body(video_id: &str) -> Vec<u8> {
-    let payload = serde_json::json!({
+fn preload_payload(video_id: &str) -> String {
+    serde_json::json!({
         "biz_param": {
             "detail_page_version": 0,
             "device_level": 4,
@@ -501,10 +600,34 @@ fn preload_body(video_id: &str) -> Vec<u8> {
         },
         "mixed_video_id_map": { "1004": [video_id] },
         "dr_scene": "preload"
-    });
+    })
+    .to_string()
+}
+
+/// V5 player body (SDK `PlaybackV5Body`, `dr_scene = player`, `device_level = 1`).
+fn player_payload(video_id: &str) -> String {
+    serde_json::json!({
+        "biz_param": {
+            "detail_page_version": 0,
+            "device_level": 1,
+            "disable_digg_stat": false,
+            "disable_video_relate_book": false,
+            "need_all_video_definition": true,
+            "need_mp4_align": false,
+            "use_os_player": false,
+            "use_server_dns": false,
+            "video_platform": 1024
+        },
+        "mixed_video_id_map": { "1004": [video_id] },
+        "dr_scene": "player"
+    })
+    .to_string()
+}
+
+fn gzip_json(payload: &str) -> Vec<u8> {
     let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
     encoder
-        .write_all(payload.to_string().as_bytes())
+        .write_all(payload.as_bytes())
         .expect("gzip into an in-memory buffer cannot fail");
     encoder
         .finish()
@@ -520,7 +643,13 @@ fn build_ladder(
     max_quality: i32,
     route: &str,
 ) -> Option<StreamLadder> {
-    ladder_of(video_id, parse::renditions(model), profile, max_quality, route)
+    ladder_of(
+        video_id,
+        parse::renditions(model),
+        profile,
+        max_quality,
+        route,
+    )
 }
 
 fn ladder_of(

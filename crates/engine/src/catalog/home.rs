@@ -119,10 +119,16 @@ static POSITIVE_ID: LazyLock<regex::Regex> =
 /// episode count falls back to `series_episode_info.episode_cnt`, tags fall back
 /// to `category_list`, and `episode_right_text` overrides the generated badge.
 pub fn card_from(v: &Value) -> SeriesCard {
-    let o = v.get("video_data").filter(|inner| inner.is_object()).unwrap_or(v);
+    let o = v
+        .get("video_data")
+        .filter(|inner| inner.is_object())
+        .unwrap_or(v);
     let text = |k: &str| text_of(o, &[k]).unwrap_or_default();
     let count = int_of(o, &["episode_cnt"])
-        .or_else(|| o.get("series_episode_info").and_then(|info| int_of(info, &["episode_cnt"])))
+        .or_else(|| {
+            o.get("series_episode_info")
+                .and_then(|info| int_of(info, &["episode_cnt"]))
+        })
         .unwrap_or(0)
         .max(0);
     let tags: Vec<String> = o
@@ -146,7 +152,9 @@ pub fn card_from(v: &Value) -> SeriesCard {
         .unwrap_or_default();
     let id = text("series_id");
     let id = if id.is_empty() {
-        text_of(o, &["book_id", "id"]).or_else(|| text_of(v, &["id"])).unwrap_or_default()
+        text_of(o, &["book_id", "id"])
+            .or_else(|| text_of(v, &["id"]))
+            .unwrap_or_default()
     } else {
         id
     };
@@ -163,7 +171,9 @@ pub fn card_from(v: &Value) -> SeriesCard {
                 String::new()
             }
         });
-    let first = text_of(o, &["first_vid"]).or_else(|| trial_vid(o)).unwrap_or_default();
+    let first = text_of(o, &["first_vid"])
+        .or_else(|| trial_vid(o))
+        .unwrap_or_default();
     SeriesCard {
         id,
         title,
@@ -171,13 +181,16 @@ pub fn card_from(v: &Value) -> SeriesCard {
         badge,
         tags,
         episode_count: count as u32,
-        score: text_of(o, &["score"]).or_else(|| text_of(v, &["score"])).unwrap_or_default(),
-        first_episode_id: if EPISODE_ID.is_match(&first) { first } else { String::new() },
+        score: text_of(o, &["score"])
+            .or_else(|| text_of(v, &["score"]))
+            .unwrap_or_default(),
+        first_episode_id: if EPISODE_ID.is_match(&first) {
+            first
+        } else {
+            String::new()
+        },
         synopsis: text_of(o, &["series_intro", "video_desc", "description"]),
-        upcoming: v
-            .get("upcoming")
-            .and_then(Value::as_bool)
-            .unwrap_or(false),
+        upcoming: v.get("upcoming").and_then(Value::as_bool).unwrap_or(false),
     }
 }
 
@@ -237,7 +250,10 @@ pub fn home_cell_feed(body: &str, page: i32) -> Result<CatalogPage, EngineError>
 pub fn cell_flow_from(body: &str) -> Option<CellFlow> {
     let root: Value = serde_json::from_str(body.trim()).ok()?;
     let tab = tab_item(&root)?;
-    if !tab.get("bottom_unlimited").and_then(Value::as_bool).unwrap_or(false)
+    if !tab
+        .get("bottom_unlimited")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
         || int_of(tab, &["client_template"]) != Some(7)
     {
         return None;
@@ -270,12 +286,16 @@ pub fn cell_flow_from(body: &str) -> Option<CellFlow> {
 /// Parse the category/topic landpage into tabs.
 ///
 /// The landpage carries category tabs with topic chips; both `name` and `label`
-/// spellings appear upstream, so either is accepted.
+/// spellings appear upstream, so either is accepted. The live category-front
+/// endpoint (`/reading/bookapi/new_category/front/v1/`) nests the tabs under
+/// `data.category_tab_config.tab_list[]` with numeric `category_tab` ids and
+/// `tab_name` labels; that shape is read first, then the legacy envelopes.
 pub fn categories_from(body: &str) -> Result<Vec<CategoryTab>, EngineError> {
     let j = parse_body(body)?;
     let groups = find_array(
         &j,
         &[
+            &["data", "category_tab_config", "tab_list"],
             &["data", "categories"],
             &["data", "tabs"],
             &["categories"],
@@ -288,14 +308,21 @@ pub fn categories_from(body: &str) -> Result<Vec<CategoryTab>, EngineError> {
     let tabs: Vec<CategoryTab> = groups
         .iter()
         .filter_map(|group| {
-            let id = group.get("id").and_then(|v| v.as_str())?.to_string();
+            let id = group
+                .get("id")
+                .and_then(scalar_text)
+                .or_else(|| group.get("category_tab").and_then(scalar_text))
+                .unwrap_or_default();
+            if id.is_empty() {
+                return None;
+            }
             let label = group
                 .get("label")
                 .or_else(|| group.get("name"))
                 .or_else(|| group.get("title"))
-                .and_then(|v| v.as_str())
-                .unwrap_or(&id)
-                .to_string();
+                .or_else(|| group.get("tab_name"))
+                .and_then(scalar_text)
+                .unwrap_or_else(|| id.clone());
             let topics = group
                 .get("topics")
                 .or_else(|| group.get("topic_list"))
@@ -344,8 +371,10 @@ pub fn discover_page(body: &str, page: i32) -> Result<CatalogPage, EngineError> 
     Ok(CatalogPage {
         items: cards_from(items),
         page,
-        next_cursor: text_of(&j, &["next_cursor"])
-            .or_else(|| j.get("data").and_then(|data| text_of(data, &["next_cursor"]))),
+        next_cursor: text_of(&j, &["next_cursor", "next_offset"]).or_else(|| {
+            j.get("data")
+                .and_then(|data| text_of(data, &["next_cursor", "next_offset"]))
+        }),
         has_more: flag_of(j.get("data").and_then(|d| d.get("has_more")))
             || flag_of(j.get("has_more")),
     })
@@ -364,9 +393,7 @@ fn parse_body(body: &str) -> Result<Value, EngineError> {
 fn check_code(root: &Value) -> Result<(), EngineError> {
     let code = int_of(root, &["code", "Code"]).unwrap_or(-1);
     if code != 0 {
-        return Err(EngineError::UpstreamRejected {
-            code: code as i32,
-        });
+        return Err(EngineError::UpstreamRejected { code: code as i32 });
     }
     Ok(())
 }
@@ -487,7 +514,12 @@ fn video_rows(tab: &Value) -> Vec<&Value> {
                 continue;
             };
             for video in videos {
-                rows.push(video.get("video_detail").filter(|d| d.is_object()).unwrap_or(video));
+                rows.push(
+                    video
+                        .get("video_detail")
+                        .filter(|d| d.is_object())
+                        .unwrap_or(video),
+                );
             }
         }
     }

@@ -116,6 +116,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Uint8List dco_decode_list_prim_u_8_strict(dynamic raw);
 
   @protected
+  List<RankBoardDto> dco_decode_list_rank_board_dto(dynamic raw);
+
+  @protected
   List<RelatedWorkDto> dco_decode_list_related_work_dto(dynamic raw);
 
   @protected
@@ -150,6 +153,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   QrStatusDto dco_decode_qr_status_dto(dynamic raw);
+
+  @protected
+  RankBoardDto dco_decode_rank_board_dto(dynamic raw);
+
+  @protected
+  RankSelectorDto dco_decode_rank_selector_dto(dynamic raw);
 
   @protected
   RelatedWorkDto dco_decode_related_work_dto(dynamic raw);
@@ -290,6 +299,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Uint8List sse_decode_list_prim_u_8_strict(SseDeserializer deserializer);
 
   @protected
+  List<RankBoardDto> sse_decode_list_rank_board_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<RelatedWorkDto> sse_decode_list_related_work_dto(
     SseDeserializer deserializer,
   );
@@ -336,6 +350,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   QrStatusDto sse_decode_qr_status_dto(SseDeserializer deserializer);
+
+  @protected
+  RankBoardDto sse_decode_rank_board_dto(SseDeserializer deserializer);
+
+  @protected
+  RankSelectorDto sse_decode_rank_selector_dto(SseDeserializer deserializer);
 
   @protected
   RelatedWorkDto sse_decode_related_work_dto(SseDeserializer deserializer);
@@ -517,6 +537,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_rank_board_dto(
+    List<RankBoardDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_related_work_dto(
     List<RelatedWorkDto> self,
     SseSerializer serializer,
@@ -572,6 +598,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_qr_status_dto(QrStatusDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_rank_board_dto(RankBoardDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_rank_selector_dto(
+    RankSelectorDto self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_related_work_dto(

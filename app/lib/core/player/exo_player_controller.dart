@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Media3 ExoPlayer backend over the Kotlin platform channels.
 //
-// Mirrors the surface discipline of `hongguoTV` (`commit 101dc55`)
-// `kotlin-tv/app/src/main/java/com/hongguo/tv/ui/player/ExoPlayerManager.kt`
-// (SurfaceView at 0°, TextureView for quarter turns).
+// Uses a single TextureView across all rotations so video composites cleanly
+// inside Flutter's AndroidView VirtualDisplay on API 28+.
 
 import 'dart:async';
 

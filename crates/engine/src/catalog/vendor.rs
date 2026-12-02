@@ -61,7 +61,10 @@ pub fn catalog_params(device: &BTreeMap<String, String>, now_ms: i64) -> Vec<(St
     push("version_name", VERSION_NAME);
     push("manifest_version_code", VERSION_CODE);
     push("update_version_code", VERSION_CODE);
-    push("device_id", device.get("device_id").map(String::as_str).unwrap_or(""));
+    push(
+        "device_id",
+        device.get("device_id").map(String::as_str).unwrap_or(""),
+    );
     push(
         "iid",
         device
@@ -200,6 +203,136 @@ pub fn suggest_params(
     params
 }
 
+/// Query for the detail page's related-video feed (`SignedPlanPairsFrom`).
+///
+/// The plan endpoint is the generic feed the related-video rail reuses; `from`
+/// is the scene discriminator (`select_panel_recommend`) and `session_uuid` is a
+/// fresh random UUID minted per call, exactly as the shipped client sends it.
+pub fn plan_params(
+    device: &BTreeMap<String, String>,
+    now_ms: i64,
+    from: &str,
+    book_id: &str,
+    session_uuid: &str,
+) -> Vec<(String, String)> {
+    let mut params = catalog_params(device, now_ms);
+    params.push(("book_id".into(), book_id.to_string()));
+    params.push(("from".into(), from.to_string()));
+    params.push(("scene".into(), "10".into()));
+    params.push(("session_uuid".into(), session_uuid.to_string()));
+    params.push(("user_is_login".into(), "0".into()));
+    params
+}
+
+/// Query for a creator / producer profile page (`SignedProfilePairs`).
+///
+/// `user_id` is the profile owner (a studio's media/user id) and the call is
+/// signed with the guest device identity.
+pub fn profile_params(
+    device: &BTreeMap<String, String>,
+    now_ms: i64,
+    user_id: &str,
+) -> Vec<(String, String)> {
+    let mut params = catalog_params(device, now_ms);
+    params.push(("user_id".into(), user_id.to_string()));
+    params.push(("user_is_login".into(), "0".into()));
+    params
+}
+
+/// A fresh random v4 UUID for the plan feed's `session_uuid` field.
+pub fn random_session_uuid() -> String {
+    use rand::RngCore;
+    let mut raw = [0u8; 16];
+    rand::thread_rng().fill_bytes(&mut raw);
+    raw[6] = (raw[6] & 0x0f) | 0x40; // version 4
+    raw[8] = (raw[8] & 0x3f) | 0x80; // RFC 4122 variant
+    let hex = crate::crypto::hex_encode(&raw);
+    format!(
+        "{}-{}-{}-{}-{}",
+        &hex[0..8],
+        &hex[8..12],
+        &hex[12..16],
+        &hex[16..20],
+        &hex[20..32]
+    )
+}
+
+/// Creator profile path (`PathProfile` — `GET /reading/user/profile/get/v1/`).
+pub const PROFILE_PATH: &str = "/reading/user/profile/get/v1/";
+
+/// Category-front path: the tab list the discover screen reads
+/// (`ParseCategoryFront` — `data.category_tab_config`).
+pub const CATEGORY_FRONT_PATH: &str = "/reading/bookapi/new_category/front/v1/";
+
+/// Discover landpage path: the short-drama filter feed
+/// (`ParseShortFilter` — `data.video_data`, `data.selector_rows`).
+pub const DISCOVER_LANDPAGE_PATH: &str = "/reading/distribution/category/landpage/v1/";
+
+/// Build the per-user works path. The tabs list and the works items share it;
+/// the POST body selects which one the server answers.
+pub fn user_works_path(user_id: &str) -> String {
+    format!("/novel/commentapi/user/profile/{user_id}/v1")
+}
+
+/// `UserWorksTabsBody`: list a creator's work tabs (剧作 / 喜欢 / 收藏 …).
+///
+/// Live-verified against `星际动漫` — the response's `data.tabs[]` names the
+/// 剧作 tab (`tab_type` 11) with `total` works.
+pub fn user_works_tabs_body(user_id: &str) -> String {
+    serde_json::json!({
+        "aid": 8662,
+        "comment_source": 1506,
+        "extra_param": { "enter_source": "12" },
+        "locate_album_id": "",
+        "sort": "time_desc",
+        "target_user_id": user_id
+    })
+    .to_string()
+}
+
+/// `UserWorksBody`: one page of a creator's works under `tab_type` / `sub_tab_type`.
+///
+/// `cursor` is the opaque pagination string from the previous page's
+/// `common_list_info.cursor`; pass `""` for the first page. Live-verified with
+/// `tab_type = 11, sub_tab_type = 0` → `data.data_list[].video{…}`.
+pub fn user_works_body(user_id: &str, cursor: &str, tab_type: i64, sub_tab_type: i64) -> String {
+    serde_json::json!({
+        "comment_source": 1506,
+        "count": 18,
+        "cursor": cursor,
+        "extra_param": { "is_video_tab_comment": "1" },
+        "locate_post_id": "",
+        "profile_user_type": 0,
+        "sort": "time_desc",
+        "sub_tab_type": sub_tab_type,
+        "tab_type": tab_type,
+        "target_user_id": user_id
+    })
+    .to_string()
+}
+
+/// `ShortFilterBody`: the discover landpage feed.
+///
+/// `offset` / `limit` paginate `data.video_data`; `session_id` threads the
+/// server-issued session across pages (empty on the first request). The live
+/// endpoint ignores `select_items` for the default feed, so category filtering
+/// is best-effort until the server returns `selector_rows` to key it on.
+pub fn short_filter_body(offset: i64, limit: i64, session_id: &str) -> String {
+    serde_json::json!({
+        "panel": { "req_scene": "", "need_selector_panel": false, "req_type": "only_panel" },
+        "content": {
+            "req_scene": "",
+            "offset": offset,
+            "limit": limit,
+            "need_selector_panel": false,
+            "select_items": {},
+            "session_id": session_id,
+            "req_type": "only_content"
+        }
+    })
+    .to_string()
+}
+
 /// Search entered from the home page (first result screen).
 const SEARCH_SOURCE_HOME: &str = "1";
 
@@ -282,7 +415,11 @@ pub fn short_rank_params(
     params.push(("tab_type".into(), "26".into()));
     params.push((
         "selected_items".into(),
-        if content.is_empty() { "all".into() } else { content.to_string() },
+        if content.is_empty() {
+            "all".into()
+        } else {
+            content.to_string()
+        },
     ));
     if !board.is_empty() {
         params.push(("sub_selected_items".into(), board.to_string()));
@@ -372,10 +509,7 @@ pub fn signed_get(
         .map(|(key, value)| ((*key).to_string(), value.clone()))
         .collect();
     pairs.extend(catalog_params(
-        &device
-            .iter()
-            .map(|(k, v)| (k.clone(), v.clone()))
-            .collect(),
+        &device.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
         now_ms(),
     ));
     signed_get_pairs(signer, base, &pairs, device)
@@ -543,7 +677,10 @@ mod tests {
     fn with_query_encodes_and_keeps_a_bare_host() {
         let url = with_query(
             "https://api5-normal-sinfonlinea.fqnovel.com/reading/bookapi/bookmall/tab/v1/",
-            &[("aid".into(), "8662".into()), ("session_id".into(), "a b".into())],
+            &[
+                ("aid".into(), "8662".into()),
+                ("session_id".into(), "a b".into()),
+            ],
         );
         assert!(url.starts_with("https://api5-normal-sinfonlinea.fqnovel.com/"));
         assert!(url.contains("aid=8662"));

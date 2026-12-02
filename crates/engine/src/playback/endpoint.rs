@@ -16,10 +16,17 @@ pub const ALT_MODEL_HOSTS: [&str; 3] = [
     "api5-normal-hl.fqnovel.com",
     "api5-normal-lf.fqnovel.com",
 ];
-/// Path of the current-App ladder POST.
+/// Path of the current-App ladder POST (legacy `preload` scene).
 pub const LADDER_PATH: &str = "/novel/player/multi_video_model/preload/v1";
+/// Path of the V5 player POST (SDK 7.4.3.32 `PlaybackV5` primary).
+pub const PLAYER_PATH: &str = "/novel/player/multi_video_model/player/v1";
 /// Path of the `video_tab` GET fallback.
 pub const VIDEO_TAB_PATH: &str = "/reading/bookapi/video_tab/multi_video_model/v1/";
+
+/// Version the 7.4.3.32 client advertises on the V5 player request
+/// (`PlaybackVersionCode` / `PlaybackVersionName` in the openhongguo SDK).
+pub const PLAYBACK_V5_VERSION_CODE: &str = "74332";
+pub const PLAYBACK_V5_VERSION_NAME: &str = "7.4.3.32";
 
 /// Query values for the current-app (v5) protocol (MobilePlayback.query currentApp=true).
 pub fn query_current_app(device: &BTreeMap<String, String>) -> Vec<(String, String)> {
@@ -61,6 +68,82 @@ pub fn video_tab_values(id: &str) -> Vec<(String, String)> {
         ("source".into(), "0".into()),
         ("from_video_id".into(), String::new()),
     ]
+}
+
+/// V5 player query in the exact order the 7.4.3.32 client sends it
+/// (`PlaybackV5Pairs`). `_rticket` is emitted empty so the signer fills its slot
+/// in place; order is part of the Medusa signature.
+pub fn query_playback_v5(device: &BTreeMap<String, String>) -> Vec<(String, String)> {
+    let g = |k: &str| device.get(k).cloned().unwrap_or_default();
+    let v = PLAYBACK_V5_VERSION_CODE;
+    vec![
+        ("device_platform".into(), "android".into()),
+        ("os".into(), "android".into()),
+        ("ssmix".into(), "a".into()),
+        ("_rticket".into(), String::new()),
+        ("cdid".into(), g("cdid")),
+        ("channel".into(), g("channel")),
+        ("aid".into(), "8662".into()),
+        ("app_name".into(), "novelread".into()),
+        ("version_code".into(), v.into()),
+        ("version_name".into(), PLAYBACK_V5_VERSION_NAME.into()),
+        ("manifest_version_code".into(), v.into()),
+        ("update_version_code".into(), v.into()),
+        ("resolution".into(), g("resolution")),
+        ("dpi".into(), g("dpi")),
+        ("device_type".into(), g("device_type")),
+        ("device_brand".into(), g("device_brand")),
+        ("language".into(), "zh".into()),
+        ("os_api".into(), g("os_api")),
+        ("os_version".into(), g("os_version")),
+        ("ac".into(), "wifi".into()),
+        ("host_abi".into(), "arm64-v8a".into()),
+        ("dragon_device_type".into(), g("dragon_device_type")),
+        ("pv_player".into(), v.into()),
+        ("compliance_status".into(), "0".into()),
+        ("need_personal_recommend".into(), "1".into()),
+        ("player_so_load".into(), "1".into()),
+        ("is_android_pad_screen".into(), g("is_android_pad_screen")),
+        ("iid".into(), g("iid")),
+        ("device_id".into(), g("device_id")),
+    ]
+}
+
+/// Cronet User-Agent the 7.4.3.32 client sends with the V5 player request
+/// (`protocol.PlaybackUserAgent`).
+pub fn playback_v5_ua(device: &BTreeMap<String, String>) -> String {
+    let g = |k: &str| {
+        device
+            .get(k)
+            .map(String::as_str)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("")
+    };
+    let os_version = if g("os_version").is_empty() {
+        "16"
+    } else {
+        g("os_version")
+    };
+    let model = if g("device_type").is_empty() {
+        "25053RT47C"
+    } else {
+        g("device_type")
+    };
+    let build = if g("build").is_empty() {
+        "BP2A.250605.031.A3"
+    } else {
+        g("build")
+    };
+    format!(
+        "com.phoenix.read/{PLAYBACK_V5_VERSION_CODE} (Linux; U; Android {os_version}; zh_CN; \
+         {model}; Build/{build}; Cronet/TTNetVersion:8d40f833 2026-03-03 \
+         QuicVersion:21ac1950 2025-11-18)"
+    )
+}
+
+/// Query-free V5 player POST endpoint (`sign_playback` appends the signed query).
+pub fn player_endpoint(base: &str) -> String {
+    format!("{}{PLAYER_PATH}", origin(base))
 }
 
 /// Accept either a bare host ("example.com") or a full base URL

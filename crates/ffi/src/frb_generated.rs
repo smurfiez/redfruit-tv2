@@ -39,7 +39,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 1368305267;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 402873057;
 
 // Section: executor
 
@@ -744,12 +744,50 @@ fn wire__crate__api__ranking_impl(
             let mut deserializer =
                 flutter_rust_bridge::for_generated::SseDeserializer::new(message);
             let api_board = <String>::sse_decode(&mut deserializer);
+            let api_sub_board = <Option<String>>::sse_decode(&mut deserializer);
             let api_page = <i32>::sse_decode(&mut deserializer);
             deserializer.end();
             move |context| async move {
                 transform_result_sse::<_, flutter_rust_bridge::for_generated::anyhow::Error>(
                     (move || async move {
-                        let output_ok = crate::api::ranking(api_board, api_page).await?;
+                        let output_ok =
+                            crate::api::ranking(api_board, api_sub_board, api_page).await?;
+                        std::result::Result::Ok(output_ok)
+                    })()
+                    .await,
+                )
+            }
+        },
+    )
+}
+fn wire__crate__api__ranking_boards_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec, _, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "ranking_boards",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_outer = <String>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| async move {
+                transform_result_sse::<_, flutter_rust_bridge::for_generated::anyhow::Error>(
+                    (move || async move {
+                        let output_ok = crate::api::ranking_boards(api_outer).await?;
                         std::result::Result::Ok(output_ok)
                     })()
                     .await,
@@ -1626,6 +1664,18 @@ impl SseDecode for Vec<u8> {
     }
 }
 
+impl SseDecode for Vec<crate::dto::RankBoardDto> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<crate::dto::RankBoardDto>::sse_decode(deserializer));
+        }
+        return ans_;
+    }
+}
+
 impl SseDecode for Vec<crate::dto::RelatedWorkDto> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -1766,6 +1816,34 @@ impl SseDecode for crate::dto::QrStatusDto {
         return crate::dto::QrStatusDto {
             state: var_state,
             credentials_json: var_credentialsJson,
+        };
+    }
+}
+
+impl SseDecode for crate::dto::RankBoardDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_id = <String>::sse_decode(deserializer);
+        let mut var_label = <String>::sse_decode(deserializer);
+        let mut var_selected = <bool>::sse_decode(deserializer);
+        return crate::dto::RankBoardDto {
+            id: var_id,
+            label: var_label,
+            selected: var_selected,
+        };
+    }
+}
+
+impl SseDecode for crate::dto::RankSelectorDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_outerSelectedId = <String>::sse_decode(deserializer);
+        let mut var_outer = <Vec<crate::dto::RankBoardDto>>::sse_decode(deserializer);
+        let mut var_inner = <Vec<crate::dto::RankBoardDto>>::sse_decode(deserializer);
+        return crate::dto::RankSelectorDto {
+            outer_selected_id: var_outerSelectedId,
+            outer: var_outer,
+            inner: var_inner,
         };
     }
 }
@@ -1941,20 +2019,21 @@ fn pde_ffi_dispatcher_primary_impl(
         17 => wire__crate__api__qr_begin_impl(port, ptr, rust_vec_len, data_len),
         18 => wire__crate__api__qr_poll_impl(port, ptr, rust_vec_len, data_len),
         19 => wire__crate__api__ranking_impl(port, ptr, rust_vec_len, data_len),
-        20 => wire__crate__api__related_works_impl(port, ptr, rust_vec_len, data_len),
-        21 => wire__crate__api__reserve_upcoming_impl(port, ptr, rust_vec_len, data_len),
-        22 => wire__crate__api__reset_device_identity_impl(port, ptr, rust_vec_len, data_len),
-        23 => wire__crate__api__resolve_stream_impl(port, ptr, rust_vec_len, data_len),
-        24 => wire__crate__api__search_impl(port, ptr, rust_vec_len, data_len),
-        25 => wire__crate__api__series_detail_impl(port, ptr, rust_vec_len, data_len),
-        26 => wire__crate__api__set_cloud_favorite_impl(port, ptr, rust_vec_len, data_len),
-        27 => wire__crate__api__start_phone_input_impl(port, ptr, rust_vec_len, data_len),
-        28 => wire__crate__api__start_stream_proxy_impl(port, ptr, rust_vec_len, data_len),
-        29 => wire__crate__api__stop_phone_input_impl(port, ptr, rust_vec_len, data_len),
-        30 => wire__crate__api__stop_stream_proxy_impl(port, ptr, rust_vec_len, data_len),
-        31 => wire__crate__api__suggest_impl(port, ptr, rust_vec_len, data_len),
-        32 => wire__crate__api__timed_danmaku_impl(port, ptr, rust_vec_len, data_len),
-        33 => wire__crate__api__upload_cloud_progress_impl(port, ptr, rust_vec_len, data_len),
+        20 => wire__crate__api__ranking_boards_impl(port, ptr, rust_vec_len, data_len),
+        21 => wire__crate__api__related_works_impl(port, ptr, rust_vec_len, data_len),
+        22 => wire__crate__api__reserve_upcoming_impl(port, ptr, rust_vec_len, data_len),
+        23 => wire__crate__api__reset_device_identity_impl(port, ptr, rust_vec_len, data_len),
+        24 => wire__crate__api__resolve_stream_impl(port, ptr, rust_vec_len, data_len),
+        25 => wire__crate__api__search_impl(port, ptr, rust_vec_len, data_len),
+        26 => wire__crate__api__series_detail_impl(port, ptr, rust_vec_len, data_len),
+        27 => wire__crate__api__set_cloud_favorite_impl(port, ptr, rust_vec_len, data_len),
+        28 => wire__crate__api__start_phone_input_impl(port, ptr, rust_vec_len, data_len),
+        29 => wire__crate__api__start_stream_proxy_impl(port, ptr, rust_vec_len, data_len),
+        30 => wire__crate__api__stop_phone_input_impl(port, ptr, rust_vec_len, data_len),
+        31 => wire__crate__api__stop_stream_proxy_impl(port, ptr, rust_vec_len, data_len),
+        32 => wire__crate__api__suggest_impl(port, ptr, rust_vec_len, data_len),
+        33 => wire__crate__api__timed_danmaku_impl(port, ptr, rust_vec_len, data_len),
+        34 => wire__crate__api__upload_cloud_progress_impl(port, ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -2265,6 +2344,42 @@ impl flutter_rust_bridge::IntoDart for crate::dto::QrStatusDto {
 impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::dto::QrStatusDto {}
 impl flutter_rust_bridge::IntoIntoDart<crate::dto::QrStatusDto> for crate::dto::QrStatusDto {
     fn into_into_dart(self) -> crate::dto::QrStatusDto {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::dto::RankBoardDto {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.id.into_into_dart().into_dart(),
+            self.label.into_into_dart().into_dart(),
+            self.selected.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::dto::RankBoardDto {}
+impl flutter_rust_bridge::IntoIntoDart<crate::dto::RankBoardDto> for crate::dto::RankBoardDto {
+    fn into_into_dart(self) -> crate::dto::RankBoardDto {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::dto::RankSelectorDto {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.outer_selected_id.into_into_dart().into_dart(),
+            self.outer.into_into_dart().into_dart(),
+            self.inner.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::dto::RankSelectorDto {}
+impl flutter_rust_bridge::IntoIntoDart<crate::dto::RankSelectorDto>
+    for crate::dto::RankSelectorDto
+{
+    fn into_into_dart(self) -> crate::dto::RankSelectorDto {
         self
     }
 }
@@ -2623,6 +2738,16 @@ impl SseEncode for Vec<u8> {
     }
 }
 
+impl SseEncode for Vec<crate::dto::RankBoardDto> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <crate::dto::RankBoardDto>::sse_encode(item, serializer);
+        }
+    }
+}
+
 impl SseEncode for Vec<crate::dto::RelatedWorkDto> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -2734,6 +2859,24 @@ impl SseEncode for crate::dto::QrStatusDto {
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <String>::sse_encode(self.state, serializer);
         <Option<String>>::sse_encode(self.credentials_json, serializer);
+    }
+}
+
+impl SseEncode for crate::dto::RankBoardDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.id, serializer);
+        <String>::sse_encode(self.label, serializer);
+        <bool>::sse_encode(self.selected, serializer);
+    }
+}
+
+impl SseEncode for crate::dto::RankSelectorDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.outer_selected_id, serializer);
+        <Vec<crate::dto::RankBoardDto>>::sse_encode(self.outer, serializer);
+        <Vec<crate::dto::RankBoardDto>>::sse_encode(self.inner, serializer);
     }
 }
 

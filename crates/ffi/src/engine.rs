@@ -45,7 +45,8 @@ engine_api_methods! {
     discover_feed(category_id: String, topic_id: Option<String>, page: i32, cursor: Option<String>) -> CatalogPageDto;
     search(query: String, page: i32) -> CatalogPageDto;
     suggest(query: String) -> Vec<String>;
-    ranking(board: String, page: i32) -> CatalogPageDto;
+    ranking_boards(outer: String) -> RankSelectorDto;
+    ranking(board: String, sub_board: Option<String>, page: i32) -> CatalogPageDto;
     series_detail(series_id: String) -> SeriesDetailDto;
     related_works(series_id: String) -> Vec<RelatedWorkDto>;
     producer_works(producer_id: String, producer_name: String, page: i32) -> CatalogPageDto;

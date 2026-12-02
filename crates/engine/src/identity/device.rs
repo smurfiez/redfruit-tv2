@@ -168,6 +168,12 @@ pub fn url() -> String {
     format!("{REGISTER_HOST}{REGISTER_PATH}{REGISTER_QUERY}")
 }
 
+/// Like [`url`] but with the host replaced, so tests (or a proxy) can point
+/// anonymous registration at a local server without rebuilding.
+pub fn url_with_base(base: &str) -> String {
+    format!("{base}{REGISTER_PATH}{REGISTER_QUERY}")
+}
+
 /// Build the registration body: `ttEncrypt(gzip(JSON))` (`DeviceRegister.payload`).
 pub fn payload(device: &BTreeMap<String, String>, now: i64, rnd: &[u8; 32]) -> Vec<u8> {
     let json = body_json(device, now, rnd);

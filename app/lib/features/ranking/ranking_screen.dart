@@ -22,17 +22,12 @@ class RankingScreen extends ConsumerWidget {
   static const int _columns = 5;
   static const double _gap = 12;
 
-  static String _boardLabel(AppLocalizations l10n, RankingBoard board) {
-    switch (board) {
-      case RankingBoard.all:
-        return l10n.rankingBoardAll;
-      case RankingBoard.real:
-        return l10n.rankingBoardReal;
-      case RankingBoard.comic:
-        return l10n.rankingBoardComic;
-      case RankingBoard.ai:
-        return l10n.rankingBoardAi;
-    }
+  static String _fallbackLabel(AppLocalizations l10n, String id) {
+    if (id == RankingBoard.all.slug) return l10n.rankingBoardAll;
+    if (id == RankingBoard.real.slug) return l10n.rankingBoardReal;
+    if (id == RankingBoard.comic.slug) return l10n.rankingBoardComic;
+    if (id == RankingBoard.ai.slug) return l10n.rankingBoardAi;
+    return id;
   }
 
   @override
@@ -40,6 +35,16 @@ class RankingScreen extends ConsumerWidget {
     final RedfruitTokens tokens = RedfruitTokens.of(context);
     final AppLocalizations l10n = AppLocalizations.of(context);
     final RankingState state = ref.watch(rankingControllerProvider);
+    final List<RankBoardDto> outerBoards = state.outerBoards.isNotEmpty
+        ? state.outerBoards
+        : <RankBoardDto>[
+            for (final RankingBoard board in RankingBoard.values)
+              RankBoardDto(
+                id: board.slug,
+                label: _fallbackLabel(l10n, board.slug),
+                selected: board.slug == state.board,
+              ),
+          ];
 
     return Scaffold(
       backgroundColor: tokens.bgBase,
@@ -61,28 +66,77 @@ class RankingScreen extends ConsumerWidget {
                   ),
                   const SizedBox(width: 24),
                   Expanded(
-                    child: Wrap(
-                      spacing: 10,
-                      runSpacing: 8,
-                      children: <Widget>[
-                        for (final RankingBoard board in RankingBoard.values)
-                          _BoardPill(
-                            key: ValueKey<String>(
-                              'ranking-board-${board.slug}',
-                            ),
-                            label: _boardLabel(l10n, board),
-                            selected: board == state.board,
-                            onSelect: () => ref
-                                .read(rankingControllerProvider.notifier)
-                                .selectBoard(board),
-                          ),
-                      ],
+                    child: FocusTraversalGroup(
+                      policy: WidgetOrderTraversalPolicy(),
+                      child: SingleChildScrollView(
+                        scrollDirection: Axis.horizontal,
+                        child: Row(
+                          children: <Widget>[
+                            for (int i = 0; i < outerBoards.length; i++)
+                              Padding(
+                                padding: EdgeInsets.only(
+                                  right: i == outerBoards.length - 1 ? 0 : 10,
+                                ),
+                                child: _BoardPill(
+                                  key: ValueKey<String>(
+                                    'ranking-board-${outerBoards[i].id}',
+                                  ),
+                                  label: outerBoards[i].label.isNotEmpty
+                                      ? outerBoards[i].label
+                                      : _fallbackLabel(l10n, outerBoards[i].id),
+                                  selected: outerBoards[i].id == state.board,
+                                  onSelect: () => ref
+                                      .read(rankingControllerProvider.notifier)
+                                      .selectOuterBoard(outerBoards[i].id),
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
                     ),
                   ),
                 ],
               ),
-              const SizedBox(height: 16),
-              Expanded(child: _body(context, ref, l10n, tokens, state)),
+              if (state.innerBoards.isNotEmpty) ...<Widget>[
+                const SizedBox(height: 10),
+                FocusTraversalGroup(
+                  policy: WidgetOrderTraversalPolicy(),
+                  child: SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: Row(
+                      children: <Widget>[
+                        for (int i = 0; i < state.innerBoards.length; i++)
+                          Padding(
+                            padding: EdgeInsets.only(
+                              right: i == state.innerBoards.length - 1 ? 0 : 8,
+                            ),
+                            child: _BoardPill(
+                              key: ValueKey<String>(
+                                'ranking-sub-board-${state.innerBoards[i].id}',
+                              ),
+                              label: state.innerBoards[i].label.isNotEmpty
+                                  ? state.innerBoards[i].label
+                                  : state.innerBoards[i].id,
+                              selected: state.subBoard != null
+                                  ? state.innerBoards[i].id == state.subBoard
+                                  : state.innerBoards[i].selected,
+                              compact: true,
+                              onSelect: () => ref
+                                  .read(rankingControllerProvider.notifier)
+                                  .selectInnerBoard(state.innerBoards[i].id),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+              const SizedBox(height: 14),
+              Expanded(
+                child: FocusTraversalGroup(
+                  child: _body(context, ref, l10n, tokens, state),
+                ),
+              ),
             ],
           ),
         ),
@@ -197,11 +251,13 @@ class _BoardPill extends StatefulWidget {
     required this.label,
     required this.selected,
     required this.onSelect,
+    this.compact = false,
   });
 
   final String label;
   final bool selected;
   final VoidCallback onSelect;
+  final bool compact;
 
   @override
   State<_BoardPill> createState() => _BoardPillState();
@@ -230,11 +286,25 @@ class _BoardPillState extends State<_BoardPill> {
   Widget build(BuildContext context) {
     final RedfruitTokens tokens = RedfruitTokens.of(context);
     final bool disableAnimations = MediaQuery.disableAnimationsOf(context);
+    final double height = widget.compact ? 34 : 38;
 
     return Focus(
       focusNode: _node,
       onKeyEvent: _onKey,
-      onFocusChange: (bool focused) => setState(() => _focused = focused),
+      onFocusChange: (bool focused) {
+        setState(() => _focused = focused);
+        if (focused && mounted) {
+          unawaited(
+            Scrollable.ensureVisible(
+              context,
+              alignment: 0.5,
+              duration: disableAnimations
+                  ? Duration.zero
+                  : const Duration(milliseconds: 140),
+            ),
+          );
+        }
+      },
       child: GestureDetector(
         onTap: () {
           _node.requestFocus();
@@ -244,12 +314,12 @@ class _BoardPillState extends State<_BoardPill> {
           duration: disableAnimations
               ? Duration.zero
               : const Duration(milliseconds: 140),
-          height: 38,
-          padding: const EdgeInsets.symmetric(horizontal: 16),
+          height: height,
+          padding: EdgeInsets.symmetric(horizontal: widget.compact ? 14 : 16),
           alignment: Alignment.center,
           decoration: BoxDecoration(
             color: widget.selected ? tokens.bgElevated : Colors.transparent,
-            borderRadius: BorderRadius.circular(19),
+            borderRadius: BorderRadius.circular(height / 2),
             border: Border.all(
               color: _focused ? tokens.focusRim : tokens.separator,
               width: _focused ? 2 : 1,
@@ -260,7 +330,7 @@ class _BoardPillState extends State<_BoardPill> {
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: TextStyle(
-              fontSize: 15,
+              fontSize: widget.compact ? 14 : 15,
               fontWeight: widget.selected ? FontWeight.w600 : FontWeight.w500,
               color: widget.selected
                   ? tokens.labelPrimary

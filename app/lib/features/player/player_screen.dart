@@ -283,7 +283,8 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
   }
 }
 
-/// The decoded picture; its key only changes when the rotation does.
+/// The decoded picture; keeps the native platform view mounted across
+/// rotation changes while exposing `player-surface-<rotation>` for tests.
 class _VideoLayer extends StatelessWidget {
   const _VideoLayer({required this.player, required this.rotation});
 
@@ -291,9 +292,12 @@ class _VideoLayer extends StatelessWidget {
   final int rotation;
 
   @override
-  Widget build(BuildContext context) => KeyedSubtree(
-        key: ValueKey<String>('player-surface-$rotation'),
-        child: player.buildVideoSurface(context),
+  Widget build(BuildContext context) => Stack(
+        fit: StackFit.expand,
+        children: <Widget>[
+          player.buildVideoSurface(context),
+          SizedBox.shrink(key: ValueKey<String>('player-surface-$rotation')),
+        ],
       );
 }
 

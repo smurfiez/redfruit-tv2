@@ -251,7 +251,9 @@ pub fn prepare(data: &[u8], key: Option<&[u8; 16]>) -> Result<Prepared, crate::e
         return Err(crate::error::EngineError::InvalidModel("视频索引不完整".into()));
     }
     let mut samples: Vec<Sample> = Vec::new();
-    let mut header = data.to_vec();
+    // The range probe can extend into encrypted mdat bytes. Only ftyp + moov
+    // are a clear header; media samples must always pass through decrypt().
+    let mut header = data[..moov.end].to_vec();
     let mut cursor = moov.body;
     while cursor < moov.end {
         let track = read_box(data, cursor, moov.end)

@@ -3,9 +3,9 @@
 //! image proxy + cache, decrypted stream proxy, LAN phone input, cloud sync and
 //! device re-registration. Every upstream is a local `wiremock`.
 
+use redfruit_engine::local_srv::image_proxy::ImageCache;
 use redfruit_ffi::api;
 use redfruit_ffi::dto::{CloudProgressDto, DiagnosticsDto};
-use redfruit_engine::local_srv::image_proxy::ImageCache;
 use wiremock::matchers::{header, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -120,12 +120,23 @@ async fn stream_proxy_serves_the_source_and_stops() {
         .await;
     let ladder = ladder_json("1001", &format!("{}/media.mp4", server.uri()));
     Mock::given(method("POST"))
-        .and(path("/novel/player/multi_video_model/preload/v1"))
+        .and(path("/novel/player/multi_video_model/player/v1"))
         .respond_with(ResponseTemplate::new(200).set_body_string(ladder))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/service/2/device_register/"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(
+            r#"{"device_id":"1905892595378491","install_id":"1905892595382587","device_token":"t"}"#,
+        ))
         .mount(&server)
         .await;
 
     std::env::set_var("REDFRUIT_MODEL_BASE", server.uri());
+    std::env::set_var(
+        "REDFRUIT_DEVICE_BASE",
+        format!("{}/service/2/device_register/", server.uri()),
+    );
     init_cache(&temp_cache("stream")).await;
 
     let active = api::start_stream_proxy("1001".to_string(), 1080, true, 1080)
@@ -133,7 +144,11 @@ async fn stream_proxy_serves_the_source_and_stops() {
         .expect("active stream");
     assert_eq!("720P", active.quality);
     assert!(active.local_url.starts_with("http://127.0.0.1:"));
-    assert!(active.local_url.contains("/stream/"), "{}", active.local_url);
+    assert!(
+        active.local_url.contains("/stream/"),
+        "{}",
+        active.local_url
+    );
 
     let body = reqwest::get(active.local_url.clone())
         .await
@@ -151,12 +166,15 @@ async fn stream_proxy_serves_the_source_and_stops() {
         .expect("stop");
 
     // The slot is gone, so the token 404s even though the engine keeps serving.
-    let after = reqwest::get(&active.local_url).await.expect("listener alive");
+    let after = reqwest::get(&active.local_url)
+        .await
+        .expect("listener alive");
     assert_eq!(404, after.status().as_u16());
 
     // Stopping an unknown token is an error, not a silent success.
     assert!(api::stop_stream_proxy(active.token).await.is_err());
     std::env::remove_var("REDFRUIT_MODEL_BASE");
+    std::env::remove_var("REDFRUIT_DEVICE_BASE");
 }
 
 // ------------------------------------------------------------------ phone input

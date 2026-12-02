@@ -9,6 +9,10 @@ pub mod resolver;
 pub mod select;
 
 pub use endpoint::Endpoints;
-pub use parse::{candidates, candidates_for, model, renditions, Rendition, StreamInfo, StreamLadder};
-pub use resolver::{resolve, PlaybackResolver, ROUTE_ALT_HOST, ROUTE_PRELOAD, ROUTE_VIDEO_TAB};
+pub use parse::{
+    candidates, candidates_for, model, renditions, Rendition, StreamInfo, StreamLadder,
+};
+pub use resolver::{
+    resolve, PlaybackResolver, ROUTE_ALT_HOST, ROUTE_PLAYER, ROUTE_PRELOAD, ROUTE_VIDEO_TAB,
+};
 pub use select::{ceiling, is_playable, marked_label, pick, select, DeviceCodecProfile};

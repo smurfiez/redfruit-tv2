@@ -21,7 +21,10 @@ use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate};
 
 const REGISTER_PATH: &str = "/service/2/device_register/";
-const LADDER_PATH: &str = "/novel/player/multi_video_model/preload/v1";
+/// The resolver's primary V5 POST (SDK 7.4.3.32 `player` scene).
+const PRIMARY_PATH: &str = "/novel/player/multi_video_model/player/v1";
+/// The legacy `preload` scene, kept as the alternate-host fallback.
+const PRELOAD_PATH: &str = "/novel/player/multi_video_model/preload/v1";
 const VIDEO_TAB_PATH: &str = "/reading/bookapi/video_tab/multi_video_model/v1/";
 const VIDEO_ID: &str = "1001";
 
@@ -78,7 +81,10 @@ fn gunzip(data: &[u8]) -> Vec<u8> {
 }
 
 fn header<'a>(request: &'a Request, name: &str) -> Option<&'a str> {
-    request.headers.get(name).and_then(|value| value.to_str().ok())
+    request
+        .headers
+        .get(name)
+        .and_then(|value| value.to_str().ok())
 }
 
 fn query_param(request: &Request, key: &str) -> Option<String> {
@@ -114,17 +120,18 @@ async fn requests(server: &MockServer) -> Vec<Request> {
 // ------------------------------------------------------- 1. primary V5 ladder
 
 #[tokio::test]
-async fn v5_preload_resolves_ladder_with_medusa_and_helios_headers() {
+async fn v5_player_resolves_ladder_with_medusa_and_helios_headers() {
     let server = MockServer::start().await;
     Mock::given(method("POST"))
-        .and(path(LADDER_PATH))
+        .and(path(PRIMARY_PATH))
         .respond_with(ResponseTemplate::new(200).set_body_string(preload_model(VIDEO_ID)))
         .mount(&server)
         .await;
 
     let playback = session(Some(identity("1111", "2222")), &server);
     let http = reqwest::Client::new();
-    let resolver = PlaybackResolver::with_endpoints(&playback, &http, Endpoints::pinned(&server.uri()));
+    let resolver =
+        PlaybackResolver::with_endpoints(&playback, &http, Endpoints::pinned(&server.uri()));
     let ladder = resolver
         .resolve(
             &RequestScope::foreground(),
@@ -136,7 +143,7 @@ async fn v5_preload_resolves_ladder_with_medusa_and_helios_headers() {
         .await
         .expect("ladder");
 
-    assert_eq!("v5_preload", ladder.route_used);
+    assert_eq!("v5_player", ladder.route_used);
     assert_eq!(VIDEO_ID, ladder.video_id);
     assert_eq!(2, ladder.renditions.len());
     assert_eq!(1080, ladder.renditions[0].quality);
@@ -157,8 +164,18 @@ async fn v5_preload_resolves_ladder_with_medusa_and_helios_headers() {
         Some("application/json; charset=utf-8"),
         header(request, "content-type")
     );
+    // The 7.4.3.32 client's Cronet User-Agent overrides the signer's PLAYER_UA.
+    let ua = header(request, "user-agent").expect("user-agent");
+    assert!(ua.contains("com.phoenix.read/74332"), "ua={ua}");
+    assert!(ua.contains("Cronet"), "ua={ua}");
+    // The V5 query advertises the 7.4.3.32 build.
+    assert_eq!(
+        Some("74332".to_string()),
+        query_param(request, "version_code")
+    );
     // `x-ss-stub` is the MD5 of the (gzip) body the request carries.
-    let expected = redfruit_engine::crypto::hex_encode_upper(&redfruit_engine::crypto::md5(&request.body));
+    let expected =
+        redfruit_engine::crypto::hex_encode_upper(&redfruit_engine::crypto::md5(&request.body));
     assert_eq!(Some(expected.as_str()), header(request, "x-ss-stub"));
 
     let body: Value = serde_json::from_slice(&gunzip(&request.body)).expect("gzip JSON body");
@@ -166,8 +183,8 @@ async fn v5_preload_resolves_ladder_with_medusa_and_helios_headers() {
         serde_json::json!([VIDEO_ID]),
         body["mixed_video_id_map"]["1004"]
     );
-    assert_eq!("preload", body["dr_scene"]);
-    assert_eq!(4, body["biz_param"]["device_level"]);
+    assert_eq!("player", body["dr_scene"]);
+    assert_eq!(1, body["biz_param"]["device_level"]);
     assert_eq!(1024, body["biz_param"]["video_platform"]);
     // The signed query names the registered identity, never the static default.
     assert_eq!(Some("2222".to_string()), query_param(request, "iid"));
@@ -180,7 +197,7 @@ async fn v5_preload_resolves_ladder_with_medusa_and_helios_headers() {
 async fn empty_200_on_preload_falls_back_to_v5_video_tab_get_without_stub() {
     let server = MockServer::start().await;
     Mock::given(method("POST"))
-        .and(path(LADDER_PATH))
+        .and(path(PRIMARY_PATH))
         .respond_with(ResponseTemplate::new(200).set_body_string(""))
         .mount(&server)
         .await;
@@ -192,7 +209,8 @@ async fn empty_200_on_preload_falls_back_to_v5_video_tab_get_without_stub() {
 
     let playback = session(Some(identity("1111", "2222")), &server);
     let http = reqwest::Client::new();
-    let resolver = PlaybackResolver::with_endpoints(&playback, &http, Endpoints::pinned(&server.uri()));
+    let resolver =
+        PlaybackResolver::with_endpoints(&playback, &http, Endpoints::pinned(&server.uri()));
     let ladder = resolver
         .resolve(
             &RequestScope::foreground(),
@@ -217,7 +235,10 @@ async fn empty_200_on_preload_falls_back_to_v5_video_tab_get_without_stub() {
     assert_eq!(VIDEO_TAB_PATH, tab.url.path());
     assert_eq!(Some(VIDEO_ID.to_string()), query_param(tab, "video_id"));
     // Empty bytes are signing input only: no stub, no body headers, no cookies.
-    assert!(header(tab, "x-ss-stub").is_none(), "GET must not carry x-ss-stub");
+    assert!(
+        header(tab, "x-ss-stub").is_none(),
+        "GET must not carry x-ss-stub"
+    );
     assert!(
         header(tab, "content-type").is_none(),
         "GET must not carry Content-Type"
@@ -238,7 +259,7 @@ async fn empty_200_on_preload_falls_back_to_v5_video_tab_get_without_stub() {
 async fn all_empty_200_triggers_single_identity_recovery_then_succeeds() {
     let server = MockServer::start().await;
     Mock::given(method("POST"))
-        .and(path(LADDER_PATH))
+        .and(path(PRIMARY_PATH))
         .respond_with(AfterEmpty {
             calls: AtomicUsize::new(0),
             empty: 1,
@@ -264,7 +285,8 @@ async fn all_empty_200_triggers_single_identity_recovery_then_succeeds() {
     // Only a session that once served playback is rotated.
     playback.record_playable_model();
     let http = reqwest::Client::new();
-    let resolver = PlaybackResolver::with_endpoints(&playback, &http, Endpoints::pinned(&server.uri()));
+    let resolver =
+        PlaybackResolver::with_endpoints(&playback, &http, Endpoints::pinned(&server.uri()));
     let ladder = resolver
         .resolve(
             &RequestScope::foreground(),
@@ -276,13 +298,16 @@ async fn all_empty_200_triggers_single_identity_recovery_then_succeeds() {
         .await
         .expect("recovered ladder");
 
-    assert_eq!("v5_preload", ladder.route_used);
-    assert_eq!("9999", playback.existing().expect("rotated identity").device_id);
+    assert_eq!("v5_player", ladder.route_used);
+    assert_eq!(
+        "9999",
+        playback.existing().expect("rotated identity").device_id
+    );
 
     let recorded = requests(&server).await;
     let posts: Vec<&Request> = recorded
         .iter()
-        .filter(|request| request.url.path() == LADDER_PATH)
+        .filter(|request| request.url.path() == PRIMARY_PATH)
         .collect();
     let tabs = recorded
         .iter()
@@ -307,14 +332,15 @@ async fn all_empty_200_triggers_single_identity_recovery_then_succeeds() {
 async fn rejection_code_10001_stops_immediately_without_fallback() {
     let server = MockServer::start().await;
     Mock::given(method("POST"))
-        .and(path(LADDER_PATH))
+        .and(path(PRIMARY_PATH))
         .respond_with(ResponseTemplate::new(200).set_body_string(r#"{"code":10001,"data":{}}"#))
         .mount(&server)
         .await;
 
     let playback = session(Some(identity("1111", "2222")), &server);
     let http = reqwest::Client::new();
-    let resolver = PlaybackResolver::with_endpoints(&playback, &http, Endpoints::pinned(&server.uri()));
+    let resolver =
+        PlaybackResolver::with_endpoints(&playback, &http, Endpoints::pinned(&server.uri()));
     let error = resolver
         .resolve(
             &RequestScope::foreground(),
@@ -336,14 +362,15 @@ async fn rejection_code_10001_stops_immediately_without_fallback() {
 async fn rate_limit_429_stops_immediately_with_retry_after() {
     let server = MockServer::start().await;
     Mock::given(method("POST"))
-        .and(path(LADDER_PATH))
+        .and(path(PRIMARY_PATH))
         .respond_with(ResponseTemplate::new(429).insert_header("retry-after", "7"))
         .mount(&server)
         .await;
 
     let playback = session(Some(identity("1111", "2222")), &server);
     let http = reqwest::Client::new();
-    let resolver = PlaybackResolver::with_endpoints(&playback, &http, Endpoints::pinned(&server.uri()));
+    let resolver =
+        PlaybackResolver::with_endpoints(&playback, &http, Endpoints::pinned(&server.uri()));
     let error = resolver
         .resolve(
             &RequestScope::foreground(),
@@ -371,7 +398,7 @@ async fn wrong_episode_id_in_batch_response_is_rejected() {
     let server = MockServer::start().await;
     // Both routes answer with a batch for a *different* episode.
     Mock::given(method("POST"))
-        .and(path(LADDER_PATH))
+        .and(path(PRIMARY_PATH))
         .respond_with(ResponseTemplate::new(200).set_body_string(preload_model("999")))
         .mount(&server)
         .await;
@@ -383,7 +410,8 @@ async fn wrong_episode_id_in_batch_response_is_rejected() {
 
     let playback = session(Some(identity("1111", "2222")), &server);
     let http = reqwest::Client::new();
-    let resolver = PlaybackResolver::with_endpoints(&playback, &http, Endpoints::pinned(&server.uri()));
+    let resolver =
+        PlaybackResolver::with_endpoints(&playback, &http, Endpoints::pinned(&server.uri()));
     let error = resolver
         .resolve(
             &RequestScope::foreground(),
@@ -417,7 +445,8 @@ async fn speculative_prefetch_never_triggers_fallback_or_registration() {
         .await;
     let playback = session(None, &server);
     let http = reqwest::Client::new();
-    let resolver = PlaybackResolver::with_endpoints(&playback, &http, Endpoints::pinned(&server.uri()));
+    let resolver =
+        PlaybackResolver::with_endpoints(&playback, &http, Endpoints::pinned(&server.uri()));
     let error = resolver
         .resolve(
             &RequestScope::speculative(),
@@ -432,18 +461,22 @@ async fn speculative_prefetch_never_triggers_fallback_or_registration() {
         error,
         redfruit_engine::error::EngineError::AuthRequired
     ));
-    assert!(requests(&server).await.is_empty(), "no registration, no probe");
+    assert!(
+        requests(&server).await.is_empty(),
+        "no registration, no probe"
+    );
 
     // (b) An empty primary is returned as-is: no video_tab GET, no rotation.
     let server = MockServer::start().await;
     Mock::given(method("POST"))
-        .and(path(LADDER_PATH))
+        .and(path(PRIMARY_PATH))
         .respond_with(ResponseTemplate::new(200).set_body_string(""))
         .mount(&server)
         .await;
     let playback = session(Some(identity("1111", "2222")), &server);
     playback.record_playable_model();
-    let resolver = PlaybackResolver::with_endpoints(&playback, &http, Endpoints::pinned(&server.uri()));
+    let resolver =
+        PlaybackResolver::with_endpoints(&playback, &http, Endpoints::pinned(&server.uri()));
     let error = resolver
         .resolve(
             &RequestScope::speculative(),
@@ -459,7 +492,61 @@ async fn speculative_prefetch_never_triggers_fallback_or_registration() {
         redfruit_engine::error::EngineError::EmptyResponse
     ));
     let recorded = requests(&server).await;
-    assert_eq!(1, recorded.len(), "speculative prefetch touches one endpoint");
-    assert_eq!(LADDER_PATH, recorded[0].url.path());
+    assert_eq!(
+        1,
+        recorded.len(),
+        "speculative prefetch touches one endpoint"
+    );
+    assert_eq!(PRIMARY_PATH, recorded[0].url.path());
     assert_eq!("1111", playback.existing().expect("identity").device_id);
+}
+
+// -------------------------- 8. legacy preload alt-host fallback
+#[tokio::test]
+async fn empty_primary_and_tab_falls_back_to_preload_alt_host() {
+    let server = MockServer::start().await;
+    // The primary (player) and the video_tab fallback both answer empty; the
+    // alternate host's legacy `preload` POST carries the model.
+    Mock::given(method("POST"))
+        .and(path(PRIMARY_PATH))
+        .respond_with(ResponseTemplate::new(200).set_body_string(""))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(VIDEO_TAB_PATH))
+        .respond_with(ResponseTemplate::new(200).set_body_string(""))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path(PRELOAD_PATH))
+        .respond_with(ResponseTemplate::new(200).set_body_string(preload_model(VIDEO_ID)))
+        .mount(&server)
+        .await;
+
+    let playback = session(Some(identity("1111", "2222")), &server);
+    let http = reqwest::Client::new();
+    let uri = server.uri();
+    let resolver = PlaybackResolver::with_endpoints(
+        &playback,
+        &http,
+        Endpoints {
+            ladder_base: uri.clone(),
+            video_tab_base: uri.clone(),
+            alt_hosts: vec![uri],
+        },
+    );
+    let ladder = resolver
+        .resolve(
+            &RequestScope::foreground(),
+            VIDEO_ID,
+            hevc_device(),
+            1080,
+            false,
+        )
+        .await
+        .expect("alt-host ladder");
+
+    assert_eq!("v5_alt_host", ladder.route_used);
+    assert_eq!(2, ladder.renditions.len());
+    assert_eq!("https://cdn.test/1001-1080.mp4", ladder.renditions[0].url);
 }

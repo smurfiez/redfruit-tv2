@@ -50,6 +50,20 @@ pub struct CategoryTabDto {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct RankBoardDto {
+    pub id: String,
+    pub label: String,
+    pub selected: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct RankSelectorDto {
+    pub outer_selected_id: String,
+    pub outer: Vec<RankBoardDto>,
+    pub inner: Vec<RankBoardDto>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct EpisodeRefDto {
     pub id: String,
     pub number: u32,

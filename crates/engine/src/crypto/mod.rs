@@ -65,7 +65,15 @@ pub fn b64_decode(s: &str) -> Vec<u8> {
     use base64::Engine;
     let normalized: String = s
         .chars()
-        .map(|c| if c == '-' { '+' } else if c == '_' { '/' } else { c })
+        .map(|c| {
+            if c == '-' {
+                '+'
+            } else if c == '_' {
+                '/'
+            } else {
+                c
+            }
+        })
         .collect();
     assert!(normalized.len() % 4 != 1, "Invalid Base64 length");
     let padded = match normalized.len() % 4 {
@@ -160,8 +168,7 @@ pub const PLAYER_UA: &str = "com.phoenix.read/71532 (Linux; U; Android 9; SM-N98
 pub const V5_MAGIC_HEX: &str = "2d4b4fca49750d433fb5ae2c226dcc56";
 pub const V5_LICENSE: &str = "646637794";
 pub const V5_FIELD21: i64 = 312;
-pub const V5_SIGNKEY_HEX: &str =
-    "b23c2a470a20d105dc3f8c4438f8272ed46d6c89ffdcdedd5108698d26e9489d";
+pub const V5_SIGNKEY_HEX: &str = "b23c2a470a20d105dc3f8c4438f8272ed46d6c89ffdcdedd5108698d26e9489d";
 
 const V5_SBOX_HEX: &str = concat!(
     "53290fe9e51f316f90f74a7e034d367784ab49237cd0135cdc632c322fd3be0e2624a417ecd9151a7ff64f60730a87f9445ec6ada2f865d22b696c4188f24c0d",
@@ -229,15 +236,69 @@ pub fn vendor_device() -> Vec<(String, String)> {
 }
 
 pub const HASH_TABLE: [u32; 64] = [
-    0xebb6_4faf, 0x07aa_dcc2, 0xcf31_87bf, 0xe011_38ff, 0x6d0b_fcff, 0x5a30_a3be, 0xb41a_d638,
-    0x3418_0eb8, 0xf233_eb6f, 0xb1a5_84cc, 0xccc3_0dc7, 0x47d1_db51, 0xd556_53de, 0x70a8_4fa1,
-    0x5747_3c12, 0xf76f_0288, 0x2c07_7f0a, 0xda0d_cad0, 0xfbb8_6f6c, 0xfdc4_cf00, 0x688a_020d,
-    0xe676_c6a6, 0x8cd6_338b, 0x1a3c_8d0e, 0xcce8_b06b, 0x6ad0_ed0b, 0xa052_2717, 0xdc71_ac83,
-    0x2285_db71, 0xd5b4_dda6, 0x736f_8650, 0x6560_306c, 0x617c_e2a6, 0xe423_417e, 0x0a40_e143,
-    0x544e_4032, 0x88df_fb2a, 0x716c_1ae0, 0x4c46_7a88, 0x05b2_3bb3, 0xe1d0_b866, 0xbaa3_dcb8,
-    0xae33_74d3, 0xc338_1a50, 0x1702_f75b, 0xfe6d_a368, 0xf0b4_cf48, 0x4e0f_fbb8, 0x72aa_d10d,
-    0x26c5_3a3d, 0xf2bc_e0f6, 0xb455_7581, 0x4a25_7fdd, 0x8c31_82a2, 0xab0b_3b86, 0x3d5d_fb14,
-    0x4f10_3634, 0xd37b_52d7, 0x444e_ff16, 0xeb0a_33d1, 0x6ca8_6f6e, 0x0028_4ba7, 0x0838_7cfa,
+    0xebb6_4faf,
+    0x07aa_dcc2,
+    0xcf31_87bf,
+    0xe011_38ff,
+    0x6d0b_fcff,
+    0x5a30_a3be,
+    0xb41a_d638,
+    0x3418_0eb8,
+    0xf233_eb6f,
+    0xb1a5_84cc,
+    0xccc3_0dc7,
+    0x47d1_db51,
+    0xd556_53de,
+    0x70a8_4fa1,
+    0x5747_3c12,
+    0xf76f_0288,
+    0x2c07_7f0a,
+    0xda0d_cad0,
+    0xfbb8_6f6c,
+    0xfdc4_cf00,
+    0x688a_020d,
+    0xe676_c6a6,
+    0x8cd6_338b,
+    0x1a3c_8d0e,
+    0xcce8_b06b,
+    0x6ad0_ed0b,
+    0xa052_2717,
+    0xdc71_ac83,
+    0x2285_db71,
+    0xd5b4_dda6,
+    0x736f_8650,
+    0x6560_306c,
+    0x617c_e2a6,
+    0xe423_417e,
+    0x0a40_e143,
+    0x544e_4032,
+    0x88df_fb2a,
+    0x716c_1ae0,
+    0x4c46_7a88,
+    0x05b2_3bb3,
+    0xe1d0_b866,
+    0xbaa3_dcb8,
+    0xae33_74d3,
+    0xc338_1a50,
+    0x1702_f75b,
+    0xfe6d_a368,
+    0xf0b4_cf48,
+    0x4e0f_fbb8,
+    0x72aa_d10d,
+    0x26c5_3a3d,
+    0xf2bc_e0f6,
+    0xb455_7581,
+    0x4a25_7fdd,
+    0x8c31_82a2,
+    0xab0b_3b86,
+    0x3d5d_fb14,
+    0x4f10_3634,
+    0xd37b_52d7,
+    0x444e_ff16,
+    0xeb0a_33d1,
+    0x6ca8_6f6e,
+    0x0028_4ba7,
+    0x0838_7cfa,
     0x5fb3_7586,
 ];
 
@@ -260,13 +321,22 @@ pub struct PField {
 }
 
 fn p_s(tag: i32, v: i64) -> PField {
-    PField { tag, value: PVal::SInt(v) }
+    PField {
+        tag,
+        value: PVal::SInt(v),
+    }
 }
 fn p_str(tag: i32, v: &str) -> PField {
-    PField { tag, value: PVal::Str(v.to_string()) }
+    PField {
+        tag,
+        value: PVal::Str(v.to_string()),
+    }
 }
 fn p_bytes(tag: i32, v: Vec<u8>) -> PField {
-    PField { tag, value: PVal::Bytes(v) }
+    PField {
+        tag,
+        value: PVal::Bytes(v),
+    }
 }
 
 fn varint(mut n: u64, out: &mut Vec<u8>) {
@@ -555,12 +625,30 @@ impl Signer {
             p_str(12, "Asia/Shanghai,8"),
             p_str(13, "zh_CN"),
             p_s(14, 4),
-            PField { tag: 16, value: PVal::Float(0f32) },
-            PField { tag: 17, value: PVal::Float(0f32) },
-            PField { tag: 18, value: PVal::Float(0f32) },
-            PField { tag: 19, value: PVal::Float(0f32) },
-            PField { tag: 20, value: PVal::Float(0f32) },
-            PField { tag: 21, value: PVal::Float(0f32) },
+            PField {
+                tag: 16,
+                value: PVal::Float(0f32),
+            },
+            PField {
+                tag: 17,
+                value: PVal::Float(0f32),
+            },
+            PField {
+                tag: 18,
+                value: PVal::Float(0f32),
+            },
+            PField {
+                tag: 19,
+                value: PVal::Float(0f32),
+            },
+            PField {
+                tag: 20,
+                value: PVal::Float(0f32),
+            },
+            PField {
+                tag: 21,
+                value: PVal::Float(0f32),
+            },
             p_str(22, "16"),
             p_s(23, 41),
             p_s(24, 36),
@@ -619,7 +707,13 @@ impl Signer {
 
     // medusa (V3) -----------------------------------------------------------
 
-    pub fn medusa(&self, url: &str, body: Option<&[u8]>, ts: i32, identity: Option<&DeviceMap>) -> String {
+    pub fn medusa(
+        &self,
+        url: &str,
+        body: Option<&[u8]>,
+        ts: i32,
+        identity: Option<&DeviceMap>,
+    ) -> String {
         if self.mobile_v5 {
             return self.medusa_v5(url, body, ts, identity.unwrap_or(&self.device));
         }
@@ -644,11 +738,7 @@ impl Signer {
             p_bytes(12, self.device_proto(Some(who))),
             p_bytes(
                 13,
-                proto(&[
-                    p_s(1, (self.clock)() / 1000),
-                    p_s(2, -2),
-                    p_s(4, 200),
-                ]),
+                proto(&[p_s(1, (self.clock)() / 1000), p_s(2, -2), p_s(4, 200)]),
             ),
             p_str(14, &version),
         ]);
@@ -680,13 +770,13 @@ impl Signer {
             ),
         ]);
         let r = self.rand();
-        let sign_key = hex_decode("8ebdfa3806ecc5cee79423e6029ed82540bc2218bb7eaef71cb691f7aa8aa2f5");
+        let sign_key =
+            hex_decode("8ebdfa3806ecc5cee79423e6029ed82540bc2218bb7eaef71cb691f7aa8aa2f5");
         let hash = sm3(&[sign_key.clone(), le32(r).to_vec(), sign_key.clone()].concat());
         let d1 = ((r as u32) >> 16) & 0xff;
-        let seed = le32(
-            (!(((d1 << 11) | ((r as u32) >> 24)) ^ (d1 >> 5) ^ d1)) as i32,
-        );
-        let mut transformed = [hex_decode("4001000000000000"), Self::xmxor(&message, &hash)].concat();
+        let seed = le32((!(((d1 << 11) | ((r as u32) >> 24)) ^ (d1 >> 5) ^ d1)) as i32);
+        let mut transformed =
+            [hex_decode("4001000000000000"), Self::xmxor(&message, &hash)].concat();
         transformed.reverse();
         for i in 0..transformed.len() {
             transformed[i] = (transformed[i] as i32 ^ seed[(!i) & 3] as i32) as u8;
@@ -700,8 +790,9 @@ impl Signer {
         packed.extend_from_slice(&transformed);
         packed.push((r >> 16) as u8);
         packed.push((r >> 24) as u8);
-        let encrypted = aes_v3::AesV3::new(&hex_decode("f1593376766ea98d34f31b057a9d5be4"), ts, false)
-            .encrypt(&packed, &hex_decode("1fe109a4125283f418de9e051a969e12"));
+        let encrypted =
+            aes_v3::AesV3::new(&hex_decode("f1593376766ea98d34f31b057a9d5be4"), ts, false)
+                .encrypt(&packed, &hex_decode("1fe109a4125283f418de9e051a969e12"));
         let version_bytes = hex_decode("03000000f7e85ffad7d7dc3bd62ac87057cf6118");
         let mut prefix = Vec::new();
         let mut i = 0;
@@ -787,12 +878,30 @@ impl Signer {
                 p_str(12, "Asia/Shanghai,8"),
                 p_str(13, "zh_CN"),
                 p_s(14, 4),
-                PField { tag: 16, value: PVal::Float(0f32) },
-                PField { tag: 17, value: PVal::Float(0f32) },
-                PField { tag: 18, value: PVal::Float(0f32) },
-                PField { tag: 19, value: PVal::Float(0f32) },
-                PField { tag: 20, value: PVal::Float(0f32) },
-                PField { tag: 21, value: PVal::Float(0f32) },
+                PField {
+                    tag: 16,
+                    value: PVal::Float(0f32),
+                },
+                PField {
+                    tag: 17,
+                    value: PVal::Float(0f32),
+                },
+                PField {
+                    tag: 18,
+                    value: PVal::Float(0f32),
+                },
+                PField {
+                    tag: 19,
+                    value: PVal::Float(0f32),
+                },
+                PField {
+                    tag: 20,
+                    value: PVal::Float(0f32),
+                },
+                PField {
+                    tag: 21,
+                    value: PVal::Float(0f32),
+                },
                 p_str(22, &get("os_version")),
                 p_s(23, 41),
                 p_s(24, 36),
@@ -858,24 +967,21 @@ impl Signer {
         let key = hex_decode(V5_SIGNKEY_HEX);
         let hash = sm3(&[key.clone(), le32(nonce).to_vec(), key.clone()].concat());
         let high = ((nonce as u32) >> 16) & 0xff;
-        let seed = le32(
-            (!(((high << 11) | ((nonce as u32) >> 24)) ^ (high >> 5) ^ high)) as i32,
-        );
+        let seed = le32((!(((high << 11) | ((nonce as u32) >> 24)) ^ (high >> 5) ^ high)) as i32);
         let mut transformed = [flags.clone(), Self::xmxor(&message, &hash)].concat();
         transformed.reverse();
         for i in 0..transformed.len() {
             transformed[i] = (transformed[i] as i32 ^ seed[(!i) & 3] as i32) as u8;
         }
-        let check = 0x1800_0001
-            | ((query[0] as i32 & 63) << 14)
-            | ((f13[0] as i32 & 63) << 8);
+        let check = 0x1800_0001 | ((query[0] as i32 & 63) << 14) | ((f13[0] as i32 & 63) << 8);
         let mut packed = vec![0xcau8];
         packed.extend_from_slice(&le32(self.rand()));
         packed.extend_from_slice(&le32(check));
         packed.extend_from_slice(&transformed);
         packed.push((nonce >> 16) as u8);
         packed.push((nonce >> 24) as u8);
-        let encrypted = aes_v3::AesV3::new(&md5(&key[..16]), ts, true).encrypt(&packed, &md5(&key[16..32]));
+        let encrypted =
+            aes_v3::AesV3::new(&md5(&key[..16]), ts, true).encrypt(&packed, &md5(&key[16..32]));
         let mut prefix = le32(5).to_vec();
         prefix.extend_from_slice(&hex_decode(V5_MAGIC_HEX));
         let tsl = le32(ts);
@@ -901,21 +1007,51 @@ impl Signer {
             .join("&")
     }
 
-    pub fn sign(&self, base: &str, values: &DeviceMap, body: Option<&[u8]>, identity: Option<&DeviceMap>, playback: bool) -> (String, Vec<(String, String)>, Option<Vec<u8>>) {
+    /// Fill the signer's ticket into an existing `_rticket` slot (preserving the
+    /// client's parameter order) or append one when absent.
+    fn set_ticket(values: &mut DeviceMap, ticket: i64) {
+        if let Some(slot) = values.iter_mut().find(|(k, _)| k == "_rticket") {
+            slot.1 = ticket.to_string();
+        } else {
+            values.push(("_rticket".to_string(), ticket.to_string()));
+        }
+    }
+
+    pub fn sign(
+        &self,
+        base: &str,
+        values: &DeviceMap,
+        body: Option<&[u8]>,
+        identity: Option<&DeviceMap>,
+        playback: bool,
+    ) -> (String, Vec<(String, String)>, Option<Vec<u8>>) {
         let now = (self.clock)();
         let ts = (now / 1000) as i32;
         for offset in 0..=127 {
             let ticket = now + offset;
             let mut q = values.clone();
             q.push(("ts".to_string(), ts.to_string()));
-            q.push(("_rticket".to_string(), ticket.to_string()));
+            Self::set_ticket(&mut q, ticket);
             let query = Self::encode_query(&q);
             if self.branch(&query, body, ts) == 0 {
                 let url = format!("{base}?{query}");
                 let random = (self.rand_f64() * 65536.0) as i32;
                 let mut headers: Vec<(String, String)> = vec![
-                    ("User-Agent".to_string(), if playback { PLAYER_UA } else if body.is_some() { VIDEO_UA } else { APP_UA }.to_string()),
-                    ("Accept".to_string(), "application/json; charset=utf-8,application/x-protobuf".to_string()),
+                    (
+                        "User-Agent".to_string(),
+                        if playback {
+                            PLAYER_UA
+                        } else if body.is_some() {
+                            VIDEO_UA
+                        } else {
+                            APP_UA
+                        }
+                        .to_string(),
+                    ),
+                    (
+                        "Accept".to_string(),
+                        "application/json; charset=utf-8,application/x-protobuf".to_string(),
+                    ),
                     ("x-ss-req-ticket".to_string(), ticket.to_string()),
                 ];
                 if !playback {
@@ -927,18 +1063,30 @@ impl Signer {
                 headers.push(("x-khronos".to_string(), ts.to_string()));
                 headers.push(("x-ladon".to_string(), b64_encode(&be32(ts))));
                 headers.push(("x-argus".to_string(), b64_encode(&le32(ts))));
-                headers.push(("x-gorgon".to_string(), self.gorgon(&query, body, ts, random)));
+                headers.push((
+                    "x-gorgon".to_string(),
+                    self.gorgon(&query, body, ts, random),
+                ));
                 headers.push(("x-helios".to_string(), self.helios(ts)));
-                headers.push(("x-medusa".to_string(), self.medusa(&url, body, ts, identity)));
+                headers.push((
+                    "x-medusa".to_string(),
+                    self.medusa(&url, body, ts, identity),
+                ));
                 headers.push(("x-tt-dt".to_string(), String::new()));
                 if playback {
                     headers.push(("x-tt-store-region".to_string(), "cn".to_string()));
                     headers.push(("x-tt-store-region-src".to_string(), "did".to_string()));
                 }
                 if let Some(b) = body {
-                    headers.push(("Content-Type".to_string(), "application/json; charset=UTF-8".to_string()));
+                    headers.push((
+                        "Content-Type".to_string(),
+                        "application/json; charset=UTF-8".to_string(),
+                    ));
                     if !playback {
-                        headers.push(("x-vc-bdturing-sdk-version".to_string(), "3.7.2.cn".to_string()));
+                        headers.push((
+                            "x-vc-bdturing-sdk-version".to_string(),
+                            "3.7.2.cn".to_string(),
+                        ));
                         headers.push(("x-ss-stub".to_string(), hex_encode_upper(&md5(b))));
                     }
                 }
@@ -950,13 +1098,18 @@ impl Signer {
 
     /// V5 `video_tab` GET fallback (Issue #83): signs with empty bytes `Some(&[])`
     /// but emits NO body, NO Content-Type, NO Content-Encoding, NO x-ss-stub.
-    pub fn sign_video_tab_get(&self, base: &str, values: &DeviceMap, now: i64) -> (String, Vec<(String, String)>, Option<Vec<u8>>) {
+    pub fn sign_video_tab_get(
+        &self,
+        base: &str,
+        values: &DeviceMap,
+        now: i64,
+    ) -> (String, Vec<(String, String)>, Option<Vec<u8>>) {
         let ts = (now / 1000) as i32;
         let empty: &[u8] = &[];
         for offset in 0..=1023 {
             let ticket = now + offset;
             let mut q = values.clone();
-            q.push(("_rticket".to_string(), ticket.to_string()));
+            Self::set_ticket(&mut q, ticket);
             let query = Self::encode_query(&q);
             if self.branch(&query, Some(empty), ts) != 0 {
                 continue;
@@ -964,16 +1117,30 @@ impl Signer {
             let url = format!("{base}?{query}");
             let mut headers: Vec<(String, String)> = vec![
                 ("User-Agent".to_string(), PLAYER_UA.to_string()),
-                ("Accept".to_string(), "application/json; charset=utf-8,application/x-protobuf".to_string()),
+                (
+                    "Accept".to_string(),
+                    "application/json; charset=utf-8,application/x-protobuf".to_string(),
+                ),
                 ("x-ss-req-ticket".to_string(), ticket.to_string()),
                 ("sdk-version".to_string(), "2".to_string()),
                 ("x-xs-from-web".to_string(), "0".to_string()),
                 ("x-khronos".to_string(), ts.to_string()),
                 ("x-ladon".to_string(), b64_encode(&be32(ts))),
                 ("x-argus".to_string(), b64_encode(&le32(ts))),
-                ("x-gorgon".to_string(), self.gorgon(&query, Some(empty), ts, (self.rand_f64() * 65536.0) as i32)),
+                (
+                    "x-gorgon".to_string(),
+                    self.gorgon(&query, Some(empty), ts, (self.rand_f64() * 65536.0) as i32),
+                ),
                 ("x-helios".to_string(), self.helios(ts)),
-                ("x-medusa".to_string(), self.medusa(&url, Some(empty), ts, if self.mobile_v5 { Some(values) } else { None })),
+                (
+                    "x-medusa".to_string(),
+                    self.medusa(
+                        &url,
+                        Some(empty),
+                        ts,
+                        if self.mobile_v5 { Some(values) } else { None },
+                    ),
+                ),
             ];
             if self.mobile_v5 {
                 headers.retain(|(k, _)| k == "x-khronos" || k == "x-helios" || k == "x-medusa");
@@ -983,12 +1150,18 @@ impl Signer {
         panic!("无法生成 video_tab 签名");
     }
 
-    pub fn sign_playback(&self, base: &str, values: &DeviceMap, body: Option<&[u8]>, now: i64) -> (String, Vec<(String, String)>, Option<Vec<u8>>) {
+    pub fn sign_playback(
+        &self,
+        base: &str,
+        values: &DeviceMap,
+        body: Option<&[u8]>,
+        now: i64,
+    ) -> (String, Vec<(String, String)>, Option<Vec<u8>>) {
         let ts = (now / 1000) as i32;
         for offset in 0..=1023 {
             let ticket = now + offset;
             let mut q = values.clone();
-            q.push(("_rticket".to_string(), ticket.to_string()));
+            Self::set_ticket(&mut q, ticket);
             let query = Self::encode_query(&q);
             if self.branch(&query, body, ts) != 0 {
                 continue;
@@ -996,22 +1169,39 @@ impl Signer {
             let url = format!("{base}?{query}");
             let mut headers: Vec<(String, String)> = vec![
                 ("User-Agent".to_string(), PLAYER_UA.to_string()),
-                ("Accept".to_string(), "application/json; charset=utf-8,application/x-protobuf".to_string()),
+                (
+                    "Accept".to_string(),
+                    "application/json; charset=utf-8,application/x-protobuf".to_string(),
+                ),
                 ("x-ss-req-ticket".to_string(), ticket.to_string()),
                 ("sdk-version".to_string(), "2".to_string()),
                 ("x-xs-from-web".to_string(), "0".to_string()),
                 ("x-khronos".to_string(), ts.to_string()),
                 ("x-ladon".to_string(), b64_encode(&be32(ts))),
                 ("x-argus".to_string(), b64_encode(&le32(ts))),
-                ("x-gorgon".to_string(), self.gorgon(&query, body, ts, (self.rand_f64() * 65536.0) as i32)),
+                (
+                    "x-gorgon".to_string(),
+                    self.gorgon(&query, body, ts, (self.rand_f64() * 65536.0) as i32),
+                ),
                 ("x-helios".to_string(), self.helios(ts)),
-                ("x-medusa".to_string(), self.medusa(&url, body, ts, if self.mobile_v5 { Some(values) } else { None })),
+                (
+                    "x-medusa".to_string(),
+                    self.medusa(
+                        &url,
+                        body,
+                        ts,
+                        if self.mobile_v5 { Some(values) } else { None },
+                    ),
+                ),
             ];
             if self.mobile_v5 {
                 headers.retain(|(k, _)| k == "x-khronos" || k == "x-helios" || k == "x-medusa");
             }
             if let Some(b) = body {
-                headers.push(("Content-Type".to_string(), "application/json; charset=utf-8".to_string()));
+                headers.push((
+                    "Content-Type".to_string(),
+                    "application/json; charset=utf-8".to_string(),
+                ));
                 headers.push(("x-ss-stub".to_string(), hex_encode_upper(&md5(b))));
             }
             return (url, headers, body.map(|b| b.to_vec()));

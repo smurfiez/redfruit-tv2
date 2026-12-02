@@ -68,7 +68,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => 1368305267;
+  int get rustContentHash => 402873057;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -148,8 +148,11 @@ abstract class RustLibApi extends BaseApi {
 
   Future<CatalogPageDto> crateApiRanking({
     required String board,
+    String? subBoard,
     required int page,
   });
+
+  Future<RankSelectorDto> crateApiRankingBoards({required String outer});
 
   Future<List<RelatedWorkDto>> crateApiRelatedWorks({required String seriesId});
 
@@ -785,6 +788,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   @override
   Future<CatalogPageDto> crateApiRanking({
     required String board,
+    String? subBoard,
     required int page,
   }) {
     return handler.executeNormal(
@@ -792,6 +796,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         callFfi: (port_) {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_String(board, serializer);
+          sse_encode_opt_String(subBoard, serializer);
           sse_encode_i_32(page, serializer);
           pdeCallFfi(
             generalizedFrbRustBinding,
@@ -805,14 +810,44 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeErrorData: sse_decode_AnyhowException,
         ),
         constMeta: kCrateApiRankingConstMeta,
-        argValues: [board, page],
+        argValues: [board, subBoard, page],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiRankingConstMeta =>
-      const TaskConstMeta(debugName: "ranking", argNames: ["board", "page"]);
+  TaskConstMeta get kCrateApiRankingConstMeta => const TaskConstMeta(
+    debugName: "ranking",
+    argNames: ["board", "subBoard", "page"],
+  );
+
+  @override
+  Future<RankSelectorDto> crateApiRankingBoards({required String outer}) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(outer, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 20,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_rank_selector_dto,
+          decodeErrorData: sse_decode_AnyhowException,
+        ),
+        constMeta: kCrateApiRankingBoardsConstMeta,
+        argValues: [outer],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiRankingBoardsConstMeta =>
+      const TaskConstMeta(debugName: "ranking_boards", argNames: ["outer"]);
 
   @override
   Future<List<RelatedWorkDto>> crateApiRelatedWorks({
@@ -826,7 +861,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 20,
+            funcId: 21,
             port: port_,
           );
         },
@@ -858,7 +893,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 21,
+            funcId: 22,
             port: port_,
           );
         },
@@ -887,7 +922,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 22,
+            funcId: 23,
             port: port_,
           );
         },
@@ -923,7 +958,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 23,
+            funcId: 24,
             port: port_,
           );
         },
@@ -957,7 +992,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 24,
+            funcId: 25,
             port: port_,
           );
         },
@@ -985,7 +1020,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 25,
+            funcId: 26,
             port: port_,
           );
         },
@@ -1019,7 +1054,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 26,
+            funcId: 27,
             port: port_,
           );
         },
@@ -1051,7 +1086,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 27,
+            funcId: 28,
             port: port_,
           );
         },
@@ -1089,7 +1124,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 28,
+            funcId: 29,
             port: port_,
           );
         },
@@ -1118,7 +1153,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 29,
+            funcId: 30,
             port: port_,
           );
         },
@@ -1146,7 +1181,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 30,
+            funcId: 31,
             port: port_,
           );
         },
@@ -1174,7 +1209,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 31,
+            funcId: 32,
             port: port_,
           );
         },
@@ -1212,7 +1247,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 32,
+            funcId: 33,
             port: port_,
           );
         },
@@ -1248,7 +1283,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 33,
+            funcId: 34,
             port: port_,
           );
         },
@@ -1556,6 +1591,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  List<RankBoardDto> dco_decode_list_rank_board_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_rank_board_dto).toList();
+  }
+
+  @protected
   List<RelatedWorkDto> dco_decode_list_related_work_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return (raw as List<dynamic>).map(dco_decode_related_work_dto).toList();
@@ -1650,6 +1691,32 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     return QrStatusDto(
       state: dco_decode_String(arr[0]),
       credentialsJson: dco_decode_opt_String(arr[1]),
+    );
+  }
+
+  @protected
+  RankBoardDto dco_decode_rank_board_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 3)
+      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
+    return RankBoardDto(
+      id: dco_decode_String(arr[0]),
+      label: dco_decode_String(arr[1]),
+      selected: dco_decode_bool(arr[2]),
+    );
+  }
+
+  @protected
+  RankSelectorDto dco_decode_rank_selector_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 3)
+      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
+    return RankSelectorDto(
+      outerSelectedId: dco_decode_String(arr[0]),
+      outer: dco_decode_list_rank_board_dto(arr[1]),
+      inner: dco_decode_list_rank_board_dto(arr[2]),
     );
   }
 
@@ -2115,6 +2182,20 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  List<RankBoardDto> sse_decode_list_rank_board_dto(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <RankBoardDto>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_rank_board_dto(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
   List<RelatedWorkDto> sse_decode_list_related_work_dto(
     SseDeserializer deserializer,
   ) {
@@ -2255,6 +2336,28 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_state = sse_decode_String(deserializer);
     var var_credentialsJson = sse_decode_opt_String(deserializer);
     return QrStatusDto(state: var_state, credentialsJson: var_credentialsJson);
+  }
+
+  @protected
+  RankBoardDto sse_decode_rank_board_dto(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_id = sse_decode_String(deserializer);
+    var var_label = sse_decode_String(deserializer);
+    var var_selected = sse_decode_bool(deserializer);
+    return RankBoardDto(id: var_id, label: var_label, selected: var_selected);
+  }
+
+  @protected
+  RankSelectorDto sse_decode_rank_selector_dto(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_outerSelectedId = sse_decode_String(deserializer);
+    var var_outer = sse_decode_list_rank_board_dto(deserializer);
+    var var_inner = sse_decode_list_rank_board_dto(deserializer);
+    return RankSelectorDto(
+      outerSelectedId: var_outerSelectedId,
+      outer: var_outer,
+      inner: var_inner,
+    );
   }
 
   @protected
@@ -2688,6 +2791,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_list_rank_board_dto(
+    List<RankBoardDto> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_rank_board_dto(item, serializer);
+    }
+  }
+
+  @protected
   void sse_encode_list_related_work_dto(
     List<RelatedWorkDto> self,
     SseSerializer serializer,
@@ -2815,6 +2930,25 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_String(self.state, serializer);
     sse_encode_opt_String(self.credentialsJson, serializer);
+  }
+
+  @protected
+  void sse_encode_rank_board_dto(RankBoardDto self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.id, serializer);
+    sse_encode_String(self.label, serializer);
+    sse_encode_bool(self.selected, serializer);
+  }
+
+  @protected
+  void sse_encode_rank_selector_dto(
+    RankSelectorDto self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.outerSelectedId, serializer);
+    sse_encode_list_rank_board_dto(self.outer, serializer);
+    sse_encode_list_rank_board_dto(self.inner, serializer);
   }
 
   @protected

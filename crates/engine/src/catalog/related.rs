@@ -2,8 +2,8 @@
 //! Related works — franchise/season rows for the Detail screen.
 //! Ported from hongguoTV commit 101dc55 (`RelatedWorks.kt:25-80`). GPL-3.0-only.
 
-use crate::catalog::home::SeriesCard;
 use crate::catalog::clean_url;
+use crate::catalog::home::SeriesCard;
 use crate::catalog::search::is_series_id;
 use crate::error::EngineError;
 use serde_json::Value;
@@ -42,9 +42,7 @@ pub fn parse_related(body: &str, current_id: &str) -> Result<Vec<RelatedWork>, E
     })?;
     let code = int_of(&root, &["code", "Code"]).unwrap_or(-1);
     if code != 0 {
-        return Err(EngineError::UpstreamRejected {
-            code: code as i32,
-        });
+        return Err(EngineError::UpstreamRejected { code: code as i32 });
     }
     let cells = root
         .get("data")
@@ -53,8 +51,15 @@ pub fn parse_related(body: &str, current_id: &str) -> Result<Vec<RelatedWork>, E
 
     let mut works: Vec<RelatedWork> = Vec::new();
     for cell in cells {
-        let is_related = int_of(cell, &["show_type"]) == Some(547)
-            || text_of(cell, "cell_name").as_deref() == Some("相关作品");
+        // The legacy `/related/v1` envelope tags the rail `show_type 547` /
+        // `相关作品`; the signed plan feed (`from=select_panel_recommend`) ships
+        // the same rail as `show_type 401` / `更多好剧`. Accept both; any other
+        // cell (e.g. `show_type 3` 编辑推荐) is not the related rail.
+        let is_related = matches!(int_of(cell, &["show_type"]), Some(547) | Some(401))
+            || matches!(
+                text_of(cell, "cell_name").as_deref(),
+                Some("相关作品") | Some("更多好剧")
+            );
         if !is_related {
             continue;
         }
@@ -65,10 +70,14 @@ pub fn parse_related(body: &str, current_id: &str) -> Result<Vec<RelatedWork>, E
             let id = text_of(row, "series_id").unwrap_or_default();
             let title = text_of(row, "title").unwrap_or_default();
             let content_type = int_of(row, &["content_type"]).unwrap_or(0);
+            // The plan feed tags playable dramas `content_type 1` (the same
+            // value the home feed uses); the legacy envelope uses `1004`
+            // (playable) and `1007` (upcoming). Novels/audio (`1001`, …) are
+            // intentionally excluded.
             if id == current_id
                 || !is_series_id(&id)
                 || title.is_empty()
-                || !matches!(content_type, 1004 | 1007)
+                || !matches!(content_type, 1 | 1004 | 1007)
             {
                 continue;
             }
@@ -125,7 +134,12 @@ pub fn related_works(body: &str) -> Result<Vec<RelatedWork>, EngineError> {
 /// Order related works chronologically (season, then title stem).
 pub fn order_by_season(works: Vec<RelatedWork>) -> Vec<RelatedWork> {
     let mut sorted = works;
-    sorted.sort_by_key(|work| (work.season_number.unwrap_or(u32::MAX), title_stem(&work.series.title)));
+    sorted.sort_by_key(|work| {
+        (
+            work.season_number.unwrap_or(u32::MAX),
+            title_stem(&work.series.title),
+        )
+    });
     sorted
 }
 
@@ -168,10 +182,7 @@ pub fn next_season(current_series: &SeriesCard, rows: &[RelatedWork]) -> Option<
         .filter(|row| {
             let candidate = row.series.title.trim();
             let from_title = season_marker(candidate).and_then(|(_, number)| number);
-            let index = row
-                .season_number
-                .filter(|index| *index > 0)
-                .or(from_title);
+            let index = row.season_number.filter(|index| *index > 0).or(from_title);
             !row.upcoming
                 && row.series.id != current_series.id
                 && index == Some(number + 1)
@@ -219,7 +230,11 @@ pub fn title_stem(title: &str) -> String {
 /// `RelatedWorks.seasonNumber`: Arabic digits or a Chinese numeral (十/百/两/〇).
 fn season_number(value: &str) -> Option<u32> {
     if let Ok(number) = value.parse::<i64>() {
-        return if number > 0 { Some(number as u32) } else { None };
+        return if number > 0 {
+            Some(number as u32)
+        } else {
+            None
+        };
     }
     let digits = "零一二三四五六七八九";
     let mut total = 0i64;
@@ -303,5 +318,53 @@ mod tests {
     fn stems_drop_the_marker_and_punctuation() {
         assert_eq!(title_stem("重返1993·第二季"), "重返1993");
         assert_eq!(title_stem("重返 1993"), "重返1993");
+    }
+
+    /// Live plan feed shape (`from=select_panel_recommend`): the rail is a
+    /// `show_type 401` / `更多好剧` cell whose playable rows carry
+    /// `content_type 1` or `1004`, while `show_type 3` cells and novels stay out.
+    const PLAN_RELATED_BODY: &str = r#"{
+      "code": 0,
+      "data": [
+        {
+          "show_type": 401,
+          "cell_name": "更多好剧",
+          "video_data": [
+            {"series_id": "211", "title": "推荐剧一", "content_type": 1, "episode_cnt": 80, "cover": "https://cdn.test/211.jpg", "video_desc": "简介一"},
+            {"series_id": "212", "title": "推荐剧二", "content_type": 1004, "episode_cnt": 60},
+            {"series_id": "213", "title": "同名小说", "content_type": 1001, "episode_cnt": 10},
+            {"series_id": "214", "title": "已下架", "content_type": 1, "episode_cnt": 0, "disable_play": true}
+          ]
+        },
+        {
+          "show_type": 3,
+          "cell_name": "编辑推荐",
+          "video_data": [
+            {"series_id": "215", "title": "无关推荐", "content_type": 1, "episode_cnt": 10}
+          ]
+        }
+      ]
+    }"#;
+
+    #[test]
+    fn parse_related_accepts_the_live_plan_feed_cell() {
+        let ids = |body: &str, current: &str| {
+            parse_related(body, current)
+                .unwrap()
+                .into_iter()
+                .map(|w| w.series.id)
+                .collect::<Vec<_>>()
+        };
+        // Only the 401 更多好剧 cell contributes; novels and disable_play rows drop.
+        assert_eq!(
+            ids(PLAN_RELATED_BODY, ""),
+            vec!["211".to_string(), "212".to_string()]
+        );
+        // The current series is excluded from its own related rail.
+        assert_eq!(ids(PLAN_RELATED_BODY, "211"), vec!["212".to_string()]);
+        let first = parse_related(PLAN_RELATED_BODY, "").unwrap().remove(0);
+        assert_eq!(first.series.title, "推荐剧一");
+        assert_eq!(first.series.synopsis.as_deref(), Some("简介一"));
+        assert_eq!(first.series.episode_count, 80);
     }
 }

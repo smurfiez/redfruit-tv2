@@ -11,14 +11,13 @@ use std::sync::{Arc, RwLock};
 
 use anyhow::{bail, Context};
 use redfruit_engine::catalog::home::{
-    cell_flow_from, categories_from, discover_page, home_cell_feed, CellFlow, CELL_CHANGE_PATH,
+    categories_from, cell_flow_from, discover_page, home_cell_feed, CellFlow, CELL_CHANGE_PATH,
     TAB_PATH,
 };
-use redfruit_engine::catalog::ranking::ranking_page;
+use redfruit_engine::catalog::ranking::{rank_selector_from, ranking_page};
 use redfruit_engine::catalog::suggest::suggest_from;
 use redfruit_engine::catalog::vendor;
 use redfruit_engine::catalog::{detail_merge, home_feed, search_feed, CatalogHosts};
-use redfruit_engine::social::comments::{app_comments, timed_danmaku};
 use redfruit_engine::crypto::media_crypto::{prepare, Prepared};
 use redfruit_engine::error::EngineError;
 use redfruit_engine::http::{build_http_client, HttpClient};
@@ -33,9 +32,10 @@ use redfruit_engine::playback::{
 };
 use redfruit_engine::scope::RequestScope;
 use redfruit_engine::social::account::{
-    favorites as parse_favorites, history as parse_history, profile as parse_profile,
-    qr_begin_at, qr_poll_at, reservations as parse_reservations, QrStatus,
+    favorites as parse_favorites, history as parse_history, profile as parse_profile, qr_begin_at,
+    qr_poll_at, reservations as parse_reservations, QrStatus,
 };
+use redfruit_engine::social::comments::{app_comments, timed_danmaku};
 
 use crate::local::{stream_server, ImageProxy, PhoneInput, Server};
 
@@ -261,11 +261,17 @@ impl RealEngine {
         if let Some(existing) = slot.as_ref() {
             return Ok(existing.clone());
         }
-        let registered = redfruit_engine::identity::register::register_new_with(&self.client)
-            .await
-            .map_err(engine_error_to_anyhow)?;
+        let registered = redfruit_engine::identity::register::register_new_with_at(
+            &self.client,
+            &self.device_url(),
+        )
+        .await
+        .map_err(engine_error_to_anyhow)?;
         let mut map = BTreeMap::new();
-        map.insert("device_id".to_string(), registered.registered.device_id.clone());
+        map.insert(
+            "device_id".to_string(),
+            registered.registered.device_id.clone(),
+        );
         map.insert("iid".to_string(), registered.registered.install_id.clone());
         map.insert("cdid".to_string(), registered.identity.cdid.clone());
         map.insert("openudid".to_string(), registered.identity.openudid.clone());
@@ -310,11 +316,7 @@ impl RealEngine {
     /// The cookie jar equivalent of `MemoryCookies` — the vendor hands these out
     /// at registration and expects them echoed on content requests.
     fn catalog_extra_headers(&self) -> Vec<(String, String)> {
-        let cookie = self
-            .catalog_cookie
-            .read()
-            .expect("cookie lock")
-            .clone();
+        let cookie = self.catalog_cookie.read().expect("cookie lock").clone();
         if cookie.is_empty() {
             Vec::new()
         } else {
@@ -355,7 +357,12 @@ impl RealEngine {
             openudid: device.get("openudid").cloned().unwrap_or_default(),
             created_at_ms: now_ms().max(0) as u64,
         };
-        identity.is_valid().then_some(identity)
+        let defaults = redfruit_engine::identity::device::default_device();
+        let is_vendor_placeholder = defaults.get("device_id") == Some(&identity.device_id)
+            && defaults.get("iid") == Some(&identity.install_id);
+        // The compiled-in vendor pair is a signing fingerprint, not a registered
+        // session. Seeding it skips registration and upstream answers empty 200s.
+        (!is_vendor_placeholder && identity.is_valid()).then_some(identity)
     }
 
     /// The playback session for the current identity, built on first use.
@@ -394,7 +401,6 @@ impl RealEngine {
 fn engine_error_to_anyhow(error: EngineError) -> anyhow::Error {
     anyhow::anyhow!(error)
 }
-
 
 fn to_card(dto: redfruit_engine::catalog::SeriesCard) -> SeriesCardDto {
     SeriesCardDto {
@@ -550,7 +556,10 @@ impl RealEngine {
         let response = self
             .client
             .get(url)
-            .header(reqwest::header::RANGE, format!("bytes=0-{}", len.saturating_sub(1)))
+            .header(
+                reqwest::header::RANGE,
+                format!("bytes=0-{}", len.saturating_sub(1)),
+            )
             .send()
             .await
             .context("cannot reach the playback source")?;
@@ -578,9 +587,15 @@ impl RealEngine {
         if !honoured_range && total > HEADER_PROBE_LIMIT {
             bail!("playback source ignores range requests ({total} bytes)");
         }
-        let bytes = response.bytes().await.context("truncated playback source")?;
+        let bytes = response
+            .bytes()
+            .await
+            .context("truncated playback source")?;
         if bytes.len() as u64 > HEADER_PROBE_LIMIT {
-            bail!("playback source sent {} bytes for a header probe", bytes.len());
+            bail!(
+                "playback source sent {} bytes for a header probe",
+                bytes.len()
+            );
         }
         if total == 0 {
             bail!("playback source reported no length");
@@ -594,7 +609,8 @@ impl RealEngine {
         if let Some(server) = slot.as_ref() {
             return Ok(server.clone());
         }
-        let server = Arc::new(Server::start(stream_server(self.slots.clone()), "127.0.0.1:0").await?);
+        let server =
+            Arc::new(Server::start(stream_server(self.slots.clone()), "127.0.0.1:0").await?);
         *slot = Some(server.clone());
         Ok(server)
     }
@@ -636,10 +652,6 @@ impl RealEngine {
             token,
         })
     }
-
-    /// Category/topic landpage path, shared by `discover_categories` and
-    /// `discover_feed`.
-    const LANDPAGE: &'static str = "/reading/distribution/category/landpage/v/";
 
     /// Fetch the SSR player page and parse its comment blocks.
     async fn ssr_comments(
@@ -693,12 +705,7 @@ impl RealEngine {
         Ok(fetch.text)
     }
 
-    async fn cloud_post(
-        &self,
-        path: &str,
-        cookie: &str,
-        payload: &str,
-    ) -> anyhow::Result<String> {
+    async fn cloud_post(&self, path: &str, cookie: &str, payload: &str) -> anyhow::Result<String> {
         let url = self.url(path);
         let headers = [("Cookie".to_string(), cookie.to_string())];
         let fetch = RequestScope::foreground()
@@ -765,9 +772,7 @@ impl EngineApi for RealEngine {
             // attached here, which is the empty map until registration is wired.
             let identity = BTreeMap::new();
             let params = match flow.as_ref() {
-                Some(flow) => {
-                    vendor::cell_change_params(&identity, now_ms(), offset, flow, &seen)
-                }
+                Some(flow) => vendor::cell_change_params(&identity, now_ms(), offset, flow, &seen),
                 None => vendor::tab_params(&identity, now_ms(), offset, &session),
             };
             let base = match flow {
@@ -832,7 +837,10 @@ impl EngineApi for RealEngine {
             let body = self
                 .signed_get_text(
                     "/reading/bookapi/multi-detail/v1/",
-                    &[("book_id", series_id.clone()), ("book_type", "2".to_string())],
+                    &[
+                        ("book_id", series_id.clone()),
+                        ("book_type", "2".to_string()),
+                    ],
                 )
                 .await?;
             let mut detail = detail_merge(&body).map_err(engine_error_to_anyhow)?;
@@ -872,13 +880,23 @@ impl EngineApi for RealEngine {
         series_id: String,
     ) -> BoxFuture<'_, anyhow::Result<Vec<RelatedWorkDto>>> {
         Box::pin(async move {
-            let path = format!(
-                "/reading/bookapi/related/v1/?book_id={}&aid=8662",
-                series_id
+            // The related-video rail is a signed plan feed; the unsigned
+            // `/related/v1/` path answers a blank 200. Use the guest identity
+            // and a fresh `session_uuid` exactly like the shipped client.
+            let guest = self.ensure_guest().await?;
+            let session_uuid = vendor::random_session_uuid();
+            let pairs = vendor::plan_params(
+                &guest,
+                now_ms(),
+                "select_panel_recommend",
+                &series_id,
+                &session_uuid,
             );
-            let body = self.get(&self.url(&path)).await?;
-            let works =
-                redfruit_engine::catalog::related_works(&body).map_err(engine_error_to_anyhow)?;
+            let body = self
+                .signed_get_pairs("/reading/bookapi/plan/v1/", &pairs, &guest)
+                .await?;
+            let works = redfruit_engine::catalog::parse_related(&body, &series_id)
+                .map_err(engine_error_to_anyhow)?;
             let ordered = redfruit_engine::catalog::order_by_season(works);
             Ok(ordered
                 .into_iter()
@@ -898,27 +916,93 @@ impl EngineApi for RealEngine {
         page: i32,
     ) -> BoxFuture<'_, anyhow::Result<CatalogPageDto>> {
         Box::pin(async move {
-            // The rail searches the studio name and keeps only the hits the
-            // producer's own work index confirms (`Producers.verified`), which
-            // drops same-name false positives.
-            let profile_path = format!(
-                "/reading/bookapi/producer/works/v1/?producer_id={}&aid=8662",
-                urlencode(&producer_id)
-            );
-            let profile = self.get(&self.url(&profile_path)).await?;
-            let credits =
-                redfruit_engine::catalog::parse_credits(&profile).map_err(engine_error_to_anyhow)?;
-            let search_path = format!(
-                "/reading/bookapi/search/page/v1/?query={}&page={}&aid=8662",
-                urlencode(&producer_name),
-                page
-            );
-            let search = self.get(&self.url(&search_path)).await?;
+            let device = self.ensure_guest().await?;
+            let now = now_ms();
+
+            // The detail screen's producer `media_id` is *not* a profile user
+            // id — its profile resolves to a placeholder `用户…` account with
+            // no 剧作 tab. Resolve the real account from a name search's
+            // celebrity cell; fall back to the supplied id when the name is
+            // missing or yields no celebrity match.
+            let mut user_id = producer_id.clone();
+            let mut cached_search: Option<String> = None;
+            if !producer_name.trim().is_empty() {
+                let pairs = vendor::search_params(&device, now, &producer_name, 20, 0, "11");
+                let search = self
+                    .signed_get_pairs("/reading/bookapi/search/tab/v1/", &pairs, &device)
+                    .await?;
+                if let Some(resolved) =
+                    redfruit_engine::catalog::parse_celebrity_user_id(&search, &producer_name)
+                {
+                    user_id = resolved;
+                }
+                if page <= 1 {
+                    cached_search = Some(search);
+                }
+            }
+
+            // Find the 剧作 tab (defaults to 11 / 0 when the tabs call fails or
+            // the studio has no sub-tabs), then read one page of its works.
+            let works_path = vendor::user_works_path(&user_id);
+            let pairs = vendor::catalog_params(&device, now);
+            let (tab_type, sub_tab_type) = {
+                let tabs_body = vendor::user_works_tabs_body(&user_id);
+                match self
+                    .signed_post_text(&works_path, &pairs, &tabs_body, &device)
+                    .await
+                {
+                    Ok(raw) => redfruit_engine::catalog::parse_works_tab(&raw).unwrap_or((11, 0)),
+                    Err(_) => (11, 0),
+                }
+            };
+            let items_body = vendor::user_works_body(&user_id, "", tab_type, sub_tab_type);
+            let raw = self
+                .signed_post_text(&works_path, &pairs, &items_body, &device)
+                .await;
+            match raw.map(|body| redfruit_engine::catalog::parse_user_works(&body)) {
+                Ok(Ok((works, has_more))) if !works.is_empty() => {
+                    return Ok(CatalogPageDto {
+                        items: works.into_iter().map(to_card).collect(),
+                        page,
+                        next_cursor: None,
+                        has_more,
+                    });
+                }
+                Ok(Ok(_)) if !producer_name.trim().is_empty() => {}
+                Ok(Err(_)) if !producer_name.trim().is_empty() => {}
+                Err(_) if !producer_name.trim().is_empty() => {}
+                Ok(Ok((works, has_more))) => {
+                    return Ok(CatalogPageDto {
+                        items: works.into_iter().map(to_card).collect(),
+                        page,
+                        next_cursor: None,
+                        has_more,
+                    });
+                }
+                Ok(Err(err)) => return Err(engine_error_to_anyhow(err)),
+                Err(err) => return Err(err),
+            }
+
+            // Best-effort fallback: a studio whose person-page exposes no works
+            // (e.g. `data_list` absent or empty) still surfaces its catalogue
+            // via a name search verified against studio credits in the search
+            // payload.
+            let search = match cached_search {
+                Some(search) => search,
+                None => {
+                    let offset = ((page.max(1) - 1) as i64) * 20;
+                    let pairs =
+                        vendor::search_params(&device, now, &producer_name, 20, offset, "11");
+                    self.signed_get_pairs("/reading/bookapi/search/tab/v1/", &pairs, &device)
+                        .await?
+                }
+            };
             let expected = redfruit_engine::catalog::Producer {
                 id: producer_id,
                 name: producer_name,
             };
-            let works = redfruit_engine::catalog::producer_works(
+            let credits = redfruit_engine::catalog::search_credits_for(&search, &expected);
+            let found = redfruit_engine::catalog::producer_works(
                 &search,
                 &expected,
                 &credits,
@@ -927,10 +1011,10 @@ impl EngineApi for RealEngine {
             )
             .map_err(engine_error_to_anyhow)?;
             Ok(CatalogPageDto {
-                items: works.works.into_iter().map(to_card).collect(),
-                page: works.page,
+                items: found.works.into_iter().map(to_card).collect(),
+                page: found.page,
                 next_cursor: None,
-                has_more: works.has_more,
+                has_more: found.has_more,
             })
         })
     }
@@ -1024,8 +1108,14 @@ impl EngineApi for RealEngine {
 
     fn discover_categories(&self) -> BoxFuture<'_, anyhow::Result<Vec<CategoryTabDto>>> {
         Box::pin(async move {
-            let path = format!("{}?aid=8662", Self::LANDPAGE);
-            let body = self.get(&self.url(&path)).await?;
+            // The category tabs come from the signed category-front endpoint
+            // (`data.category_tab_config.tab_list[]`); the unsigned landpage
+            // answers with a blank 200.
+            let device = self.ensure_guest().await?;
+            let pairs = vendor::catalog_params(&device, now_ms());
+            let body = self
+                .signed_get_pairs(vendor::CATEGORY_FRONT_PATH, &pairs, &device)
+                .await?;
             let tabs = categories_from(&body).map_err(engine_error_to_anyhow)?;
             Ok(tabs
                 .into_iter()
@@ -1053,22 +1143,50 @@ impl EngineApi for RealEngine {
         cursor: Option<String>,
     ) -> BoxFuture<'_, anyhow::Result<CatalogPageDto>> {
         Box::pin(async move {
-            let mut path = format!(
-                "{}?aid=8662&category_id={}&page={}",
-                Self::LANDPAGE,
-                urlencode(&category_id),
-                page
-            );
-            if let Some(topic_id) = topic_id.as_deref() {
-                path.push_str(&format!("&topic_id={}", urlencode(topic_id)));
+            let device = self.ensure_guest().await?;
+            // The cursor encodes "offset:session_id" so the next page resumes
+            // on the same feed session; a missing cursor starts at offset 0.
+            let (offset, session_id) = match cursor.as_deref() {
+                Some(raw) => {
+                    let mut parts = raw.splitn(2, ':');
+                    let offset = parts
+                        .next()
+                        .and_then(|s| s.parse::<i64>().ok())
+                        .unwrap_or(0);
+                    let session = parts.next().unwrap_or("").to_string();
+                    (offset, session)
+                }
+                None => (0, String::new()),
+            };
+            let body = vendor::short_filter_body(offset, 18, &session_id);
+            let pairs = vendor::catalog_params(&device, now_ms());
+            let raw = self
+                .signed_post_text(vendor::DISCOVER_LANDPAGE_PATH, &pairs, &body, &device)
+                .await?;
+            let mut catalog_page = discover_page(&raw, page).map_err(engine_error_to_anyhow)?;
+            if catalog_page.has_more {
+                if let Some(session) = serde_json::from_str::<serde_json::Value>(&raw)
+                    .ok()
+                    .and_then(|value| {
+                        value
+                            .get("data")
+                            .and_then(|data| data.get("session_id"))
+                            .and_then(|s| s.as_str())
+                            .map(|s| s.to_string())
+                    })
+                {
+                    let next = catalog_page
+                        .next_cursor
+                        .clone()
+                        .unwrap_or_else(|| "0".to_string());
+                    catalog_page.next_cursor = Some(format!("{next}:{session}"));
+                }
             }
-            if let Some(cursor) = cursor.as_deref() {
-                path.push_str(&format!("&cursor={}", urlencode(cursor)));
-            }
-            let body = self.get(&self.url(&path)).await?;
-            discover_page(&body, page)
-                .map(to_page)
-                .map_err(engine_error_to_anyhow)
+            // Category/topic filtering is best-effort: the live landpage
+            // ignores `select_items` until it returns `selector_rows` to key
+            // on, so the default feed is served for every tab for now.
+            let _ = (&category_id, &topic_id);
+            Ok(to_page(catalog_page))
         })
     }
 
@@ -1092,26 +1210,60 @@ impl EngineApi for RealEngine {
         })
     }
 
-    fn ranking(&self, board: String, page: i32) -> BoxFuture<'_, anyhow::Result<CatalogPageDto>> {
+    fn ranking_boards(&self, outer: String) -> BoxFuture<'_, anyhow::Result<RankSelectorDto>> {
+        Box::pin(async move {
+            let guest = self.ensure_guest().await?;
+            let pairs = vendor::short_rank_params(&guest, now_ms(), &outer, "", 0, &[], "");
+            let body = self
+                .signed_get_pairs("/reading/bookapi/bookmall/cell/change/v1/", &pairs, &guest)
+                .await?;
+            let selector = rank_selector_from(&body).map_err(engine_error_to_anyhow)?;
+            Ok(RankSelectorDto {
+                outer_selected_id: selector.outer_selected_id,
+                outer: selector
+                    .outer
+                    .into_iter()
+                    .map(|item| RankBoardDto {
+                        id: item.id,
+                        label: item.label,
+                        selected: item.selected,
+                    })
+                    .collect(),
+                inner: selector
+                    .inner
+                    .into_iter()
+                    .map(|item| RankBoardDto {
+                        id: item.id,
+                        label: item.label,
+                        selected: item.selected,
+                    })
+                    .collect(),
+            })
+        })
+    }
+
+    fn ranking(
+        &self,
+        board: String,
+        sub_board: Option<String>,
+        page: i32,
+    ) -> BoxFuture<'_, anyhow::Result<CatalogPageDto>> {
         Box::pin(async move {
             // The ranking page is a bookmall cell read; `board` selects the
-            // content (`all` is the server default).
+            // outer content (`all` is the server default) and `sub_board`
+            // selects the inner board (empty for the server default).
             let guest = self.ensure_guest().await?;
             let pairs = vendor::short_rank_params(
                 &guest,
                 now_ms(),
                 &board,
-                "",
+                sub_board.as_deref().unwrap_or(""),
                 i64::from(page.max(1) - 1) * 20,
                 &[],
                 "",
             );
             let body = self
-                .signed_get_pairs(
-                    "/reading/bookapi/bookmall/cell/change/v1/",
-                    &pairs,
-                    &guest,
-                )
+                .signed_get_pairs("/reading/bookapi/bookmall/cell/change/v1/", &pairs, &guest)
                 .await?;
             ranking_page(&body, page)
                 .map(to_page)
@@ -1144,7 +1296,10 @@ impl EngineApi for RealEngine {
                 local_url: stream.url.clone(),
                 quality: stream.quality.clone(),
             };
-            self.streams.lock().await.insert(stream.token.clone(), stream);
+            self.streams
+                .lock()
+                .await
+                .insert(stream.token.clone(), stream);
             Ok(dto)
         })
     }
@@ -1260,8 +1415,9 @@ impl EngineApi for RealEngine {
             }
 
             let page = match self.get(&self.url(&path)).await {
-                Ok(body) => app_comments(&series_id, &episode_id, &body, 1)
-                    .map_err(engine_error_to_anyhow),
+                Ok(body) => {
+                    app_comments(&series_id, &episode_id, &body, 1).map_err(engine_error_to_anyhow)
+                }
                 // The app-comment endpoint is anonymous but not always reachable;
                 // the SSR player page carries the same thread.
                 Err(primary) => match self.ssr_comments(&series_id, &episode_id).await {
@@ -1351,7 +1507,10 @@ impl EngineApi for RealEngine {
         Box::pin(async move {
             let cookie = Self::cookie(&credentials_json)?;
             let body = self
-                .cloud_get("/reading/bookapi/bookshelf/video/info/v1/?aid=8662", &cookie)
+                .cloud_get(
+                    "/reading/bookapi/bookshelf/video/info/v1/?aid=8662",
+                    &cookie,
+                )
                 .await?;
             let items = parse_favorites(&body).map_err(engine_error_to_anyhow)?;
             Ok(items.into_iter().map(cloud_series_to_card).collect())
@@ -1527,7 +1686,11 @@ fn urlencode(raw: &str) -> String {
 
 /// Honour both knobs the callers pass: a quality cap and a height cap.
 fn requested_height(max_quality: i32, max_height: u32) -> u32 {
-    let quality = if max_quality > 0 { max_quality as u32 } else { u32::MAX };
+    let quality = if max_quality > 0 {
+        max_quality as u32
+    } else {
+        u32::MAX
+    };
     quality.min(max_height).min(2160)
 }
 

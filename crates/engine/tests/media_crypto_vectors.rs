@@ -328,6 +328,28 @@ fn header_restores_original_avc_and_hevc_codec_boxes() {
 }
 
 #[test]
+fn prepare_excludes_encrypted_mdat_bytes_from_clear_header() {
+    let key = [0x22u8; 16];
+    let iv8 = [0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f, 0x10, 0x11];
+    let mut iv = [0u8; 16];
+    iv[..8].copy_from_slice(&iv8);
+    let aux = aux_info(&iv8, &[]);
+    let plaintext: Vec<u8> = (0..32u8).collect();
+    let mut wire = plaintext.clone();
+    aes_ctr_for_test(&key, &iv, &mut wire);
+    let (file, chunk) = mp4_with(b"hvc1", &wire, &aux);
+    let mdat_start = type_pos(&file, b"mdat") - 4;
+
+    let prepared = prepare(&file, Some(&key)).unwrap();
+    assert!(prepared.samples[0].start < file.len() as i64);
+    assert_eq!(mdat_start, prepared.header.len());
+    assert!(prepared.header.len() as i64 <= prepared.samples[0].start);
+
+    let out = decrypt(&file[chunk..], chunk as i64, Some(&key), &prepared).unwrap();
+    assert_eq!(plaintext, out);
+}
+
+#[test]
 fn truncated_auxiliary_data_fails_closed() {
     let key = [0x33u8; 16];
     let iv8 = [0x0a; 8];

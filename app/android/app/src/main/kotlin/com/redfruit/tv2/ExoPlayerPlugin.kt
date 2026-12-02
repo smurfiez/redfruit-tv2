@@ -4,8 +4,8 @@
 // Ported from hongguoTV commit 101dc55
 // (kotlin-tv/app/src/main/java/com/hongguo/tv/ui/player/ExoPlayerManager.kt and
 // kotlin-tv/app/src/main/java/com/hongguo/tv/ui/player/PlayerSurfaceHost.kt):
-// SurfaceView at 0°, TextureView with FIT/ZOOM/FILL matrix scaling for quarter
-// turns, and one surface rebuild when crossing the 0° boundary.
+// TextureView for all rotations so video renders inside Flutter's AndroidView
+// VirtualDisplay on API 28+, with FIT/ZOOM/FILL matrix scaling.
 
 package com.redfruit.tv2
 
@@ -18,7 +18,6 @@ import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
-import android.view.SurfaceView
 import android.view.TextureView
 import android.view.View
 import android.view.ViewGroup
@@ -72,7 +71,6 @@ class ExoPlayerPlugin : FlutterPlugin, MethodChannel.MethodCallHandler,
 
     private var player: ExoPlayer? = null
     private var container: FrameLayout? = null
-    private var surfaceView: SurfaceView? = null
     private var textureView: TextureView? = null
     private var rotationDegrees = 0
     private var aspectMode = "fit"
@@ -229,7 +227,11 @@ class ExoPlayerPlugin : FlutterPlugin, MethodChannel.MethodCallHandler,
         exo.prepare()
         if (startAtMs > 0L) exo.seekTo(startAtMs)
         exo.playWhenReady = autoPlay
-        rebuildVideoSurface()
+        if (textureView == null) {
+            rebuildVideoSurface()
+        } else {
+            applyAspect()
+        }
         emit()
         result.success(null)
     }
@@ -258,8 +260,9 @@ class ExoPlayerPlugin : FlutterPlugin, MethodChannel.MethodCallHandler,
     }
 
     /**
-     * 0° keeps a SurfaceView (cheapest hardware path on Android 7 boxes);
-     * quarter turns need a TextureView so the picture can be matrix-rotated.
+     * Always use TextureView: Flutter's AndroidView renders into a VirtualDisplay
+     * on API 28, where a SurfaceView's separate SurfaceFlinger layer is invisible
+     * behind the view hierarchy's black background.
      */
     private fun rebuildVideoSurface() {
         val exo = player ?: return
@@ -269,7 +272,6 @@ class ExoPlayerPlugin : FlutterPlugin, MethodChannel.MethodCallHandler,
         val playWhenReady = exo.playWhenReady
 
         host.removeAllViews()
-        surfaceView = null
         textureView = null
         exo.clearVideoSurface()
 
@@ -277,23 +279,15 @@ class ExoPlayerPlugin : FlutterPlugin, MethodChannel.MethodCallHandler,
             ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.MATCH_PARENT,
         )
-        if (rotationDegrees == 0) {
-            val view = SurfaceView(host.context)
-            view.setBackgroundColor(Color.BLACK)
-            surfaceView = view
-            host.addView(view, params)
-            exo.setVideoSurfaceView(view)
-        } else {
-            val view = TextureView(host.context)
-            view.isOpaque = false
-            textureView = view
-            host.addView(view, params)
-            exo.setVideoTextureView(view)
-            view.post { applyAspect() }
-        }
+        val view = TextureView(host.context)
+        view.isOpaque = false
+        textureView = view
+        host.addView(view, params)
+        exo.setVideoTextureView(view)
+        view.post { applyAspect() }
 
         // Same player, same media item: only the surface was recreated.
-        exo.seekTo(position)
+        if (position > 0L) exo.seekTo(position)
         exo.setPlaybackSpeed(speed)
         exo.playWhenReady = playWhenReady
         applyAspect()
@@ -301,14 +295,8 @@ class ExoPlayerPlugin : FlutterPlugin, MethodChannel.MethodCallHandler,
 
     private fun applyRotation(degrees: Int) {
         val normalised = ((degrees % 360) + 360) % 360
-        val wasQuarterTurn = rotationDegrees != 0
-        val isQuarterTurn = normalised != 0
         rotationDegrees = normalised
-        if (wasQuarterTurn != isQuarterTurn) {
-            rebuildVideoSurface()
-        } else {
-            applyAspect()
-        }
+        applyAspect()
         emit()
     }
 
@@ -316,11 +304,13 @@ class ExoPlayerPlugin : FlutterPlugin, MethodChannel.MethodCallHandler,
     private fun applyAspect() {
         val view = textureView ?: return
         val exo = player ?: return
-        val videoWidth = exo.videoSize.width
-        val videoHeight = exo.videoSize.height
+        val size = exo.videoSize
+        val pixelRatio = if (size.pixelWidthHeightRatio > 0f) size.pixelWidthHeightRatio else 1f
+        val videoWidth = size.width * pixelRatio
+        val videoHeight = size.height.toFloat()
         val viewWidth = view.width.toFloat()
         val viewHeight = view.height.toFloat()
-        if (videoWidth <= 0 || videoHeight <= 0 || viewWidth <= 0f || viewHeight <= 0f) {
+        if (videoWidth <= 0f || videoHeight <= 0f || viewWidth <= 0f || viewHeight <= 0f) {
             return
         }
         val quarterTurn = rotationDegrees == 90 || rotationDegrees == 270
@@ -329,18 +319,32 @@ class ExoPlayerPlugin : FlutterPlugin, MethodChannel.MethodCallHandler,
         val scaleX = boxWidth / videoWidth
         val scaleY = boxHeight / videoHeight
 
-        val matrix = Matrix()
+        val targetWidth: Float
+        val targetHeight: Float
         when (aspectMode) {
             "zoom" -> {
                 val scale = maxOf(scaleX, scaleY)
-                matrix.setScale(scale, scale, viewWidth / 2f, viewHeight / 2f)
+                targetWidth = videoWidth * scale
+                targetHeight = videoHeight * scale
             }
-            "fill" -> matrix.setScale(scaleX, scaleY, viewWidth / 2f, viewHeight / 2f)
+            "fill" -> {
+                targetWidth = boxWidth
+                targetHeight = boxHeight
+            }
             else -> {
                 val scale = minOf(scaleX, scaleY)
-                matrix.setScale(scale, scale, viewWidth / 2f, viewHeight / 2f)
+                targetWidth = videoWidth * scale
+                targetHeight = videoHeight * scale
             }
         }
+
+        val matrix = Matrix()
+        matrix.setScale(
+            targetWidth / viewWidth,
+            targetHeight / viewHeight,
+            viewWidth / 2f,
+            viewHeight / 2f,
+        )
         if (rotationDegrees != 0) {
             matrix.postRotate(rotationDegrees.toFloat(), viewWidth / 2f, viewHeight / 2f)
         }
@@ -362,7 +366,6 @@ class ExoPlayerPlugin : FlutterPlugin, MethodChannel.MethodCallHandler,
         player = null
         container?.removeAllViews()
         container = null
-        surfaceView = null
         textureView = null
         eventSink = null
     }
@@ -419,8 +422,8 @@ class ExoPlayerPlugin : FlutterPlugin, MethodChannel.MethodCallHandler,
 
         override fun dispose() {
             if (container === host) {
+                player?.clearVideoSurface()
                 container = null
-                surfaceView = null
                 textureView = null
                 host.removeAllViews()
             }

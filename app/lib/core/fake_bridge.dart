@@ -33,6 +33,7 @@ class FakeBridge implements Bridge {
     List<DanmakuDto>? danmaku,
     List<CommentDto>? commentFixtures,
     List<String>? suggestions,
+    Map<String, RankSelectorDto>? rankSelectors,
     List<String> qrStates = const <String>['pending', 'scanned', 'authorized'],
     List<String?> phoneInputQueue = const <String?>[],
     this.delay = Duration.zero,
@@ -43,6 +44,7 @@ class FakeBridge implements Bridge {
         danmaku = danmaku ?? defaultDanmaku(),
         commentFixtures = commentFixtures ?? defaultComments(),
         suggestions = suggestions ?? defaultSuggestions(),
+        rankSelectors = rankSelectors ?? defaultRankSelectors(),
         qrStates = List<String>.of(qrStates),
         phoneInputQueue = List<String?>.of(phoneInputQueue),
         favorites = <String>{},
@@ -65,6 +67,9 @@ class FakeBridge implements Bridge {
   final List<CommentDto> commentFixtures;
 
   final List<String> suggestions;
+
+  /// Per-outer-board ranking selector fixtures.
+  final Map<String, RankSelectorDto> rankSelectors;
 
   /// One entry per `qrPoll`: `pending`, `scanned`, `authorized`, `expired`…
   final List<String> qrStates;
@@ -259,12 +264,27 @@ class FakeBridge implements Bridge {
   );
 
   @override
+  Future<RankSelectorDto> rankingBoards({required String outer}) => _record(
+    'ranking_boards',
+    <String, Object?>{'outer': outer},
+    () =>
+        rankSelectors[outer] ??
+        rankSelectors['all'] ??
+        const RankSelectorDto(
+          outerSelectedId: '',
+          outer: <RankBoardDto>[],
+          inner: <RankBoardDto>[],
+        ),
+  );
+
+  @override
   Future<CatalogPageDto> ranking({
     required String board,
+    String? subBoard,
     required int page,
   }) => _record(
     'ranking',
-    <String, Object?>{'board': board, 'page': page},
+    <String, Object?>{'board': board, 'subBoard': subBoard, 'page': page},
     () => CatalogPageDto(
       items: List<SeriesCardDto>.of(catalog),
       page: page,
@@ -754,6 +774,7 @@ class FakeBridge implements Bridge {
     'discover_feed',
     'search',
     'suggest',
+    'ranking_boards',
     'ranking',
     'series_detail',
     'related_works',
@@ -899,4 +920,77 @@ class FakeBridge implements Bridge {
     'fake drama',
     'fake variety',
   ];
+
+  /// Default two-level ranking selector fixtures matching live server ids.
+  static Map<String, RankSelectorDto> defaultRankSelectors() {
+    List<RankBoardDto> outerFor(String selectedId) => <RankBoardDto>[
+      RankBoardDto(id: 'all', label: '全部', selected: selectedId == 'all'),
+      RankBoardDto(
+        id: 'human',
+        label: '真人剧',
+        selected: selectedId == 'human',
+      ),
+      RankBoardDto(
+        id: 'comic_series_rank',
+        label: '漫剧',
+        selected: selectedId == 'comic_series_rank',
+      ),
+      RankBoardDto(
+        id: 'ai_playlet',
+        label: 'AI剧',
+        selected: selectedId == 'ai_playlet',
+      ),
+    ];
+
+    return <String, RankSelectorDto>{
+      'all': RankSelectorDto(
+        outerSelectedId: 'all',
+        outer: outerFor('all'),
+        inner: const <RankBoardDto>[
+          RankBoardDto(id: 'ranklist_hot_sc', label: '推荐榜', selected: true),
+          RankBoardDto(
+            id: 'ranklist_hot_play_sc',
+            label: '热播榜',
+            selected: false,
+          ),
+          RankBoardDto(
+            id: 'ranklist_new_rank_sc',
+            label: '新剧榜',
+            selected: false,
+          ),
+        ],
+      ),
+      'human': RankSelectorDto(
+        outerSelectedId: 'human',
+        outer: outerFor('human'),
+        inner: const <RankBoardDto>[
+          RankBoardDto(id: 'human_hot_sc', label: '推荐榜', selected: true),
+          RankBoardDto(id: 'human_hot_play', label: '热播榜', selected: false),
+        ],
+      ),
+      'comic_series_rank': RankSelectorDto(
+        outerSelectedId: 'comic_series_rank',
+        outer: outerFor('comic_series_rank'),
+        inner: const <RankBoardDto>[
+          RankBoardDto(
+            id: 'comic_series_hot_sc',
+            label: '漫剧推荐榜',
+            selected: true,
+          ),
+          RankBoardDto(
+            id: 'comic_series_hot_play',
+            label: '漫剧热播榜',
+            selected: false,
+          ),
+        ],
+      ),
+      'ai_playlet': RankSelectorDto(
+        outerSelectedId: 'ai_playlet',
+        outer: outerFor('ai_playlet'),
+        inner: const <RankBoardDto>[
+          RankBoardDto(id: 'ai_hot_sc', label: 'AI推荐榜', selected: true),
+        ],
+      ),
+    };
+  }
 }

@@ -1,0 +1,52 @@
+{
+  "code": 0,
+  "message": "SUCCESS",
+  "data": {
+    "rule": null,
+    "down_category": null,
+    "hot_category": null,
+    "category_tab_config": {
+      "tab_type_list": [
+        8,
+        1,
+        0
+      ],
+      "tab_name_list": [
+        "全部",
+        "男生",
+        "女生"
+      ],
+      "default_tab": 8,
+      "tab_list": [
+        {
+          "category_tab": 8,
+          "tab_name": "全部",
+          "cell_data": null,
+          "hide_side_bar": false,
+          "sub_tabs": null
+        },
+        {
+          "category_tab": 1,
+          "tab_name": "男生",
+          "cell_data": null,
+          "hide_side_bar": false,
+          "sub_tabs": null
+        },
+        {
+          "category_tab": 0,
+          "tab_name": "女生",
+          "cell_data": null,
+          "hide_side_bar": false,
+          "sub_tabs": null
+        }
+      ]
+    },
+    "category_tab_data": {
+      "category_tab": -1,
+      "tab_name": "",
+      "cell_data": null,
+      "hide_side_bar": false,
+      "sub_tabs": null
+    }
+  }
+}

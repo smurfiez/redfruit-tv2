@@ -71,9 +71,18 @@ pub async fn suggest(query: String) -> anyhow::Result<Vec<String>> {
     engine().suggest(query).await
 }
 
-pub async fn ranking(board: String, page: i32) -> anyhow::Result<CatalogPageDto> {
+pub async fn ranking_boards(outer: String) -> anyhow::Result<RankSelectorDto> {
     ensure_engine();
-    engine().ranking(board, page).await
+    engine().ranking_boards(outer).await
+}
+
+pub async fn ranking(
+    board: String,
+    sub_board: Option<String>,
+    page: i32,
+) -> anyhow::Result<CatalogPageDto> {
+    ensure_engine();
+    engine().ranking(board, sub_board, page).await
 }
 
 pub async fn series_detail(series_id: String) -> anyhow::Result<SeriesDetailDto> {

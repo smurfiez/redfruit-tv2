@@ -21,6 +21,37 @@ use std::sync::LazyLock;
 /// pages, because the public boards expose 100 entries across five pages.
 pub const MAX_BOARD_PAGES: u32 = 5;
 
+/// One ranking board the server publishes: an inner board under an outer
+/// content row, or an outer content row itself.
+///
+/// The live bookmall cell answers with `data.cell_view.cell_selector`; each
+/// selector item carries `selector_item_id`, `show_name` and `is_selected`.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct RankBoardDescriptor {
+    /// `selector_item_id` — the content/board id the request sends back.
+    pub id: String,
+    /// `show_name` — the human label for the switcher pill.
+    pub label: String,
+    /// `is_selected` — whether the server marks this row as the active one.
+    pub selected: bool,
+}
+
+/// The full selector the server publishes for a ranking cell.
+///
+/// `outer` holds every content row (id + label + selected); `inner` holds the
+/// boards of the currently-selected outer row. An empty/missing selector
+/// yields empty vectors (not an error), so a changed upstream shape surfaces as
+/// an empty switcher rather than a failed board read.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct RankSelector {
+    /// `selector_item_id` of the selected outer row (empty when none).
+    pub outer_selected_id: String,
+    /// All outer content rows, in server order.
+    pub outer: Vec<RankBoardDescriptor>,
+    /// Inner boards of the selected outer row, in server order.
+    pub inner: Vec<RankBoardDescriptor>,
+}
+
 /// Boards verified on the public first-party website (`RankBrowser.kt`).
 ///
 /// `ALL` is the 综合 board served by the `hot-drama` route; it is named
@@ -140,6 +171,93 @@ pub fn ranking_page(body: &str, page: i32) -> Result<CatalogPage, EngineError> {
     json_envelope(body).map(|(_, page)| page)
 }
 
+/// Parse the ranking cell selector out of a bookmall cell body.
+///
+/// Reads `data.cell_view.cell_selector.outer_row.items[]` (the outer content
+/// rows) and, for the selected outer row, its
+/// `sub_cell_selector.outer_row.items[]` (the inner boards). Each item yields a
+/// [`RankBoardDescriptor`] from `selector_item_id` / `show_name` /
+/// `is_selected`; items with an empty id are skipped. The selected outer row is
+/// the first with `is_selected == true`, or the first row when none is marked.
+///
+/// A missing or malformed selector returns empty vectors (not an error), so a
+/// changed upstream shape degrades to an empty switcher instead of failing the
+/// board read. Only a body that is not JSON at all is an error.
+pub fn rank_selector_from(body: &str) -> Result<RankSelector, EngineError> {
+    let j: Value = serde_json::from_str(body.trim_start_matches('\u{feff}')).map_err(|_| {
+        EngineError::InvalidModel("ranking response is not recognisable JSON".into())
+    })?;
+    let selector = j
+        .get("data")
+        .and_then(|data| data.get("cell_view"))
+        .and_then(|view| view.get("cell_selector"))
+        .filter(|value| value.is_object());
+    let Some(selector) = selector else {
+        return Ok(RankSelector {
+            outer_selected_id: String::new(),
+            outer: Vec::new(),
+            inner: Vec::new(),
+        });
+    };
+    let Some(outer_items) = selector
+        .get("outer_row")
+        .and_then(|row| row.get("items"))
+        .and_then(Value::as_array)
+    else {
+        return Ok(RankSelector {
+            outer_selected_id: String::new(),
+            outer: Vec::new(),
+            inner: Vec::new(),
+        });
+    };
+
+    // The selected outer row is the first marked item with a usable id; otherwise
+    // the first item with a usable id. `outer` keeps every usable row in order.
+    let selected = outer_items
+        .iter()
+        .find(|item| {
+            item.get("is_selected")
+                .and_then(Value::as_bool)
+                .unwrap_or(false)
+                && text_of(item, "selector_item_id").is_some()
+        })
+        .or_else(|| {
+            outer_items
+                .iter()
+                .find(|item| text_of(item, "selector_item_id").is_some())
+        });
+    let outer: Vec<RankBoardDescriptor> = outer_items.iter().filter_map(descriptor_from).collect();
+    let outer_selected_id = selected
+        .and_then(|item| text_of(item, "selector_item_id"))
+        .unwrap_or_default();
+    let inner = selected
+        .and_then(|item| item.get("sub_cell_selector"))
+        .and_then(|sub| sub.get("outer_row"))
+        .and_then(|row| row.get("items"))
+        .and_then(Value::as_array)
+        .map(|items| items.iter().filter_map(descriptor_from).collect())
+        .unwrap_or_default();
+
+    Ok(RankSelector {
+        outer_selected_id,
+        outer,
+        inner,
+    })
+}
+
+/// Build a [`RankBoardDescriptor`] from one selector item; `None` when the item
+/// has no usable `selector_item_id`.
+fn descriptor_from(item: &Value) -> Option<RankBoardDescriptor> {
+    Some(RankBoardDescriptor {
+        id: text_of(item, "selector_item_id")?,
+        label: text_of(item, "show_name").unwrap_or_default(),
+        selected: item
+            .get("is_selected")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+    })
+}
+
 /// Parse one website board page (`ComicRank.parse`).
 ///
 /// Fails instead of returning an empty board: a page whose loader payload lost
@@ -169,8 +287,12 @@ pub fn rank_page(body: &str, page: i32, board: RankBoard) -> Result<RankSnapshot
     {
         // A loader payload for another board or another page is a pagination
         // mismatch, never something to display under the requested page.
-        let rank_key = route.and_then(|route| text_of(route, "rankKey")).unwrap_or_default();
-        let page_num = route.and_then(|route| int_of(route, &["pageNum"])).unwrap_or(0);
+        let rank_key = route
+            .and_then(|route| text_of(route, "rankKey"))
+            .unwrap_or_default();
+        let page_num = route
+            .and_then(|route| int_of(route, &["pageNum"]))
+            .unwrap_or(0);
         if rank_key != board.key() || page_num != i64::from(page) {
             return Err(EngineError::InvalidModel("剧集分页信息异常".into()));
         }
@@ -183,7 +305,11 @@ pub fn rank_page(body: &str, page: i32, board: RankBoard) -> Result<RankSnapshot
     let Some(payload) = payloads.into_iter().next() else {
         return Err(EngineError::InvalidModel("页面没有剧集榜单数据".into()));
     };
-    if !payload.get("isSuccess").and_then(Value::as_bool).unwrap_or(false) {
+    if !payload
+        .get("isSuccess")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+    {
         return Err(EngineError::InvalidModel("剧集榜单暂不可用".into()));
     }
     let rows = payload
@@ -287,9 +413,7 @@ fn json_envelope(body: &str) -> Result<(RankBoard, CatalogPage), EngineError> {
     })?;
     let code = int_of(&j, &["code", "Code"]).unwrap_or(-1);
     if code != 0 {
-        return Err(EngineError::UpstreamRejected {
-            code: code as i32,
-        });
+        return Err(EngineError::UpstreamRejected { code: code as i32 });
     }
     let kind = j
         .get("data")
@@ -297,6 +421,16 @@ fn json_envelope(body: &str) -> Result<(RankBoard, CatalogPage), EngineError> {
         .and_then(Value::as_str)
         .unwrap_or("hot-drama");
     let board = RankBoard::from_slug(kind).unwrap_or(RankBoard::HotDrama);
+    // The live ranking endpoint answers a bookmall cell: the cards live under
+    // `data.cell_view.cell_data[].video_data[]` (each `cell_data` holds 1+
+    // videos) rather than a flat `data.list`/`data.items` envelope.
+    if let Some(view) = j
+        .get("data")
+        .and_then(|data| data.get("cell_view"))
+        .filter(|view| view.is_object())
+    {
+        return cell_view_page(&j, view, board);
+    }
     let items = find_array(
         &j,
         &[
@@ -320,6 +454,46 @@ fn json_envelope(body: &str) -> Result<(RankBoard, CatalogPage), EngineError> {
             items: cards_from(items),
             page: int_of(&j, &["page"]).unwrap_or(1) as i32,
             next_cursor: None,
+            has_more,
+        },
+    ))
+}
+
+/// Parse the live bookmall cell shape: `data.cell_view.cell_data[].video_data[]`.
+///
+/// Each `cell_data` holds one or more videos; flatten them into the shared card
+/// list the same way [`home::cards_from`] extracts a `video_data` row. `has_more`
+/// is read from `data` first (the endpoint advertises it there) and falls back to
+/// the cell view's own flag; `next_offset` becomes the cursor so callers that
+/// honour it can page without recomputing the offset.
+fn cell_view_page(
+    root: &Value,
+    view: &Value,
+    board: RankBoard,
+) -> Result<(RankBoard, CatalogPage), EngineError> {
+    let mut items: Vec<Value> = Vec::new();
+    if let Some(cells) = view.get("cell_data").and_then(Value::as_array) {
+        for cell in cells {
+            if let Some(videos) = cell.get("video_data").and_then(Value::as_array) {
+                items.extend(videos.iter().cloned());
+            }
+        }
+    }
+    let data = root.get("data");
+    let has_more = data
+        .and_then(|d| d.get("has_more"))
+        .or_else(|| view.get("has_more"))
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let next_offset = data
+        .and_then(|d| int_of(d, &["next_offset"]))
+        .or_else(|| int_of(view, &["next_offset"]));
+    Ok((
+        board,
+        CatalogPage {
+            items: cards_from(&items),
+            page: int_of(root, &["page"]).unwrap_or(1) as i32,
+            next_cursor: next_offset.map(|offset| offset.to_string()),
             has_more,
         },
     ))
@@ -370,9 +544,8 @@ fn extract_router(html: &str) -> Result<Value, EngineError> {
                 depth = depth.saturating_sub(1);
                 if depth == 0 {
                     let end = start + index + ch.len_utf8();
-                    return serde_json::from_str(&html[start..end]).map_err(|_| {
-                        EngineError::InvalidModel("页面数据格式错误".into())
-                    });
+                    return serde_json::from_str(&html[start..end])
+                        .map_err(|_| EngineError::InvalidModel("页面数据格式错误".into()));
                 }
             }
             _ => {}

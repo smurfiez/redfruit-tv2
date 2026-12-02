@@ -433,6 +433,55 @@ class QrStatusDto {
           credentialsJson == other.credentialsJson;
 }
 
+class RankBoardDto {
+  final String id;
+  final String label;
+  final bool selected;
+
+  const RankBoardDto({
+    required this.id,
+    required this.label,
+    required this.selected,
+  });
+
+  @override
+  int get hashCode => id.hashCode ^ label.hashCode ^ selected.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is RankBoardDto &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          label == other.label &&
+          selected == other.selected;
+}
+
+class RankSelectorDto {
+  final String outerSelectedId;
+  final List<RankBoardDto> outer;
+  final List<RankBoardDto> inner;
+
+  const RankSelectorDto({
+    required this.outerSelectedId,
+    required this.outer,
+    required this.inner,
+  });
+
+  @override
+  int get hashCode =>
+      outerSelectedId.hashCode ^ outer.hashCode ^ inner.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is RankSelectorDto &&
+          runtimeType == other.runtimeType &&
+          outerSelectedId == other.outerSelectedId &&
+          outer == other.outer &&
+          inner == other.inner;
+}
+
 class RelatedWorkDto {
   final SeriesCardDto series;
   final int? seasonNumber;

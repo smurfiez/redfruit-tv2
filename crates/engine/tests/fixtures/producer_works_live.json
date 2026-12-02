@@ -1,0 +1,115 @@
+{
+  "BaseResp": {
+    "StatusCode": 0,
+    "StatusMessage": "success"
+  },
+  "code": 0,
+  "data": {
+    "common_list_info": {
+      "cursor": "{\"next_cursor\":[{\"id\":0,\"tab\":11,\"sub_tab\":null,\"cursor\":51,\"has_more\":false,\"min_cursor\":0,\"max_cursor\":0,\"prev_cursor\":0,\"prev_has_more\":false}],\"has_more\":false,\"prev_has_more\":false}",
+      "has_more": false,
+      "prev_has_more": false
+    },
+    "data_list": [
+      {
+        "data_type": 1,
+        "video": {
+          "common": {
+            "cover": "https://p3-reading-sign.fqnovelpic.com/novel-pic/c6ae22ef50aa1df330ef3908cd77e881~tplv-81nmtwyey9-superreso-aifit:400:0.heic?lk3s=253f70db&x-expires=1801335129&x-signature=Gvc%2BrW3%2Bh6ElKHA%2B33GprdaTahA%3D",
+            "create_timestamp": 0,
+            "intro": "星际时代，人类文明扩张至九大星域。KR-7废土矿星上，19岁的孤儿陆沉驾驶被所有人嘲笑的一代机甲，却在一次生死绝境中觉醒了远古星铸系统——一个能掠夺对手数据、激活三选一战技、连接封印之力的神秘力量。从废土佣兵到太空格斗赛，从矿区阴谋到星海战争，随着真相层层揭开，陆沉发现自己是千年守护者家族的遗脉，而他体内沉睡的力量，关乎整颗封印之星的存亡。当深渊教团大军压境，一代古武甲，将如何改写星河？",
+            "title": "星渊战纪",
+            "video_content_type": 1004,
+            "video_type": 0
+          },
+          "expand": {
+            "audit_status": 1,
+            "episode_cnt": 15,
+            "extra": {},
+            "sub_title_list": [
+              {
+                "text": "科幻",
+                "text_ext": 0
+              },
+              {
+                "text": "15集",
+                "text_ext": 0
+              }
+            ]
+          },
+          "stat": {
+            "digg_cnt": 0,
+            "followed_cnt": 73,
+            "hot": 6308803,
+            "play_cnt": 999
+          },
+          "user_action": {
+            "has_digg": false
+          },
+          "video_id": "7693819998103424025"
+        }
+      },
+      {
+        "data_type": 1,
+        "video": {
+          "common": {
+            "cover": "https://p3-reading-sign.fqnovelpic.com/novel-pic/f27e005b2770c5eb873fc54e18559f45~tplv-81nmtwyey9-superreso-aifit:400:0.heic?lk3s=253f70db&x-expires=1801335129&x-signature=Bqj88LSXqhRW77J4CNCp9h6Gc30%3D",
+            "create_timestamp": 0,
+            "intro": "苏辰被公司裁员当天，发现女友林小雅与富二代陈浩宇关系暧昧。还没缓过神，催债人马哥的电话紧逼而来。父亲留下的300万债务月底前必须还清。绝境中，一个神秘商业系统意外激活。从负债300万到建立商业帝国，苏辰凭借系统辅助与人脉积累，在星辰城的金融丛林中杀出血路。背叛、算计、反杀，每一步都是赌命。",
+            "title": "神豪：从零开始",
+            "video_content_type": 1004,
+            "video_type": 0
+          },
+          "expand": {
+            "audit_status": 1,
+            "episode_cnt": 14,
+            "extra": {},
+            "sub_title_list": [
+              {
+                "text": "奇幻",
+                "text_ext": 0
+              },
+              {
+                "text": "14集",
+                "text_ext": 0
+              }
+            ]
+          },
+          "stat": {
+            "digg_cnt": 0,
+            "followed_cnt": 28,
+            "hot": 8738440,
+            "play_cnt": 961
+          },
+          "user_action": {
+            "has_digg": false
+          },
+          "video_id": "7693465938972134425"
+        }
+      }
+    ],
+    "hightlight": {
+      "extra": {},
+      "is_privacy_tab": false,
+      "name": "剧作",
+      "privacy_count": 0,
+      "sub_tabs": [],
+      "tab_type": 11,
+      "total": 2
+    },
+    "tabs": [
+      {
+        "extra": {},
+        "is_privacy_tab": false,
+        "name": "剧作",
+        "privacy_count": 0,
+        "sub_tabs": [],
+        "tab_type": 11,
+        "total": 2
+      }
+    ]
+  },
+  "debug_info": "",
+  "log_id": "20261202025209DD55B66D83D1F08E52B2",
+  "message": "请求成功"
+}

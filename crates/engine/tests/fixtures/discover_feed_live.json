@@ -1,0 +1,730 @@
+{
+  "BaseResp": {
+    "StatusCode": 0,
+    "StatusMessage": "SUCCESS"
+  },
+  "code": 0,
+  "data": {
+    "has_more": true,
+    "max_expand_num": 0,
+    "next_offset": 15,
+    "session_id": "20261202025833D8AB922DC8B441727290",
+    "video_data": [
+      {
+        "book_exist": false,
+        "category_schema": "[{\"category_id\":5010,\"name\":\"成长\",\"schema\":\"dragon8662://categorySearch?categoryId=5010&categoryName=成长&genreType=130&gender=0&source=detail\"},{\"category_id\":5045,\"name\":\"女性成长\",\"schema\":\"dragon8662://categorySearch?categoryId=5045&categoryName=女性成长&genreType=130&gender=0&source=detail\"},{\"category_id\":5061,\"name\":\"都市爱情\",\"schema\":\"dragon8662://categorySearch?categoryId=5061&categoryName=都市爱情&genreType=130&gender=0&source=detail\"},{\"category_id\":5128,\"name\":\"重生\",\"schema\":\"dragon8662://categorySearch?categoryId=5128&categoryName=重生&genreType=130&gender=0&source=detail\"},{\"category_id\":5103,\"name\":\"暗恋成真\",\"schema\":\"dragon8662://categorySearch?categoryId=5103&categoryName=暗恋成真&genreType=130&gender=0&source=detail\"},{\"category_id\":5092,\"name\":\"故人重逢\",\"schema\":\"dragon8662://categorySearch?categoryId=5092&categoryName=故人重逢&genreType=130&gender=0&source=detail\"},{\"category_id\":5260,\"name\":\"大女主\",\"schema\":\"dragon8662://categorySearch?categoryId=5260&categoryName=大女主&genreType=130&gender=0&source=detail\"},{\"category_id\":5338,\"name\":\"现代\",\"schema\":\"dragon8662://categorySearch?categoryId=5338&categoryName=现代&genreType=130&gender=0&source=detail\"},{\"category_id\":5350,\"name\":\"情感觉醒\",\"schema\":\"dragon8662://categorySearch?categoryId=5350&categoryName=情感觉醒&genreType=130&gender=0&source=detail\"}]",
+        "color_dominate": "#281818",
+        "comment_count": 0,
+        "content_type": 1,
+        "copyright": "有鱼剧场",
+        "cover": "https://p3-reading-sign.fqnovelpic.com/novel-pic/b8519d6945d5487e6843789b7f2318b7~tplv-81nmtwyey9-superreso-aifit:400:0.heic?lk3s=64477e16&x-expires=1801335514&x-signature=ivTjjW3y18m5CV49%2FqJ9qDLy9qY%3D",
+        "disable_play": false,
+        "duration": 3373,
+        "episode": true,
+        "episode_cnt": 39,
+        "horiz_cover": "",
+        "pay_info": {
+          "pay_type": 0
+        },
+        "play_cnt": 36454,
+        "recommend_group_id": "7408168010982116376",
+        "recommend_info": "{\"channel_id\":\"94349632914\",\"request_id\":\"20261202025833D8AB922DC8B441727290\",\"rank\":\"1\",\"gid\":\"7408168010982116376\",\"plan_id\":\"1\",\"is_show_ad_flag\":\"0\"}",
+        "recommend_reason_list": "{\"sub_title_list\":[{\"content\":\"1729万\",\"data_type\":27,\"rec_icon_url\":\"https://lf3-reading.fqnovelstatic.com/obj/novel-common/img_hot_value_flame_icon.png\",\"rec_icon_url_dark\":\"https://lf3-reading.fqnovelstatic.com/obj/novel-common/img_hot_value_flame_dark_icon.png\"},{\"content\":\"成长\",\"data_type\":3}]}",
+        "score": "8.3",
+        "series_id": "7408168010982116376",
+        "sub_title_list": [
+          {
+            "can_click": false,
+            "content": "1729万",
+            "data_type": 27,
+            "highlight": false,
+            "rec_icon_url": "https://lf3-reading.fqnovelstatic.com/obj/novel-common/img_hot_value_flame_icon.png",
+            "rec_icon_url_dark": "https://lf3-reading.fqnovelstatic.com/obj/novel-common/img_hot_value_flame_dark_icon.png"
+          },
+          {
+            "can_click": false,
+            "content": "成长",
+            "data_type": 3,
+            "highlight": false
+          }
+        ],
+        "support_listen": false,
+        "title": "不轨",
+        "use_video_model": true,
+        "vertical": true,
+        "vid": "7408403003125795902",
+        "video_desc": "乔星羽重生回到五年前，誓要扭转命运。曾经的她被前男友霍凯羞辱，遭到夏妍妍陷害，失去保研资格。如今重获新生，她决心揭露真相，为自己正名。面对家族的误解和责难，乔星羽毫不退缩，坚决反击。她的勇敢引起了神秘男子霍淮野的注意，两人之间似乎存在不为人知的联系。随着乔星羽逐步展露才华，家族内部的权力斗争也悄然升级。她能否成功逆袭，成为呼风唤雨的女强人？",
+        "video_platform": 3
+      },
+      {
+        "book_exist": false,
+        "category_schema": "[{\"category_id\":5024,\"name\":\"喜剧\",\"schema\":\"dragon8662://categorySearch?categoryId=5024&categoryName=喜剧&genreType=130&gender=2&source=detail\"},{\"category_id\":5082,\"name\":\"轻喜剧\",\"schema\":\"dragon8662://categorySearch?categoryId=5082&categoryName=轻喜剧&genreType=130&gender=2&source=detail\"},{\"category_id\":5119,\"name\":\"轻松搞笑\",\"schema\":\"dragon8662://categorySearch?categoryId=5119&categoryName=轻松搞笑&genreType=130&gender=2&source=detail\"},{\"category_id\":5229,\"name\":\"群像\",\"schema\":\"dragon8662://categorySearch?categoryId=5229&categoryName=群像&genreType=130&gender=2&source=detail\"},{\"category_id\":5339,\"name\":\"古代\",\"schema\":\"dragon8662://categorySearch?categoryId=5339&categoryName=古代&genreType=130&gender=2&source=detail\"},{\"category_id\":5331,\"name\":\"方言\",\"schema\":\"dragon8662://categorySearch?categoryId=5331&categoryName=方言&genreType=130&gender=2&source=detail\"}]",
+        "color_dominate": "#383028",
+        "comment_count": 0,
+        "content_type": 1,
+        "copyright": "旭林短剧",
+        "cover": "https://p3-reading-sign.fqnovelpic.com/novel-pic/9f57c2d7b034212616b9797770360122~tplv-81nmtwyey9-superreso-aifit:400:0.heic?lk3s=64477e16&x-expires=1801335514&x-signature=oOFBYxRxLNxTC48ypEpNQhkWqgI%3D",
+        "disable_play": false,
+        "duration": 4171,
+        "episode": true,
+        "episode_cnt": 29,
+        "horiz_cover": "",
+        "pay_info": {
+          "pay_type": 0
+        },
+        "play_cnt": 15934,
+        "recommend_group_id": "7565441308060306457",
+        "recommend_info": "{\"channel_id\":\"94349632914\",\"request_id\":\"20261202025833D8AB922DC8B441727290\",\"rank\":\"2\",\"gid\":\"7565441308060306457\",\"plan_id\":\"1\",\"is_show_ad_flag\":\"0\"}",
+        "recommend_reason_list": "{\"sub_title_list\":[{\"content\":\"1343万\",\"data_type\":27,\"rec_icon_url\":\"https://lf3-reading.fqnovelstatic.com/obj/novel-common/img_hot_value_flame_icon.png\",\"rec_icon_url_dark\":\"https://lf3-reading.fqnovelstatic.com/obj/novel-common/img_hot_value_flame_dark_icon.png\"},{\"content\":\"喜剧\",\"data_type\":3}]}",
+        "score": "8.1",
+        "series_id": "7565441308060306457",
+        "sub_title_list": [
+          {
+            "can_click": false,
+            "content": "1343万",
+            "data_type": 27,
+            "highlight": false,
+            "rec_icon_url": "https://lf3-reading.fqnovelstatic.com/obj/novel-common/img_hot_value_flame_icon.png",
+            "rec_icon_url_dark": "https://lf3-reading.fqnovelstatic.com/obj/novel-common/img_hot_value_flame_dark_icon.png"
+          },
+          {
+            "can_click": false,
+            "content": "喜剧",
+            "data_type": 3,
+            "highlight": false
+          }
+        ],
+        "support_listen": false,
+        "title": "白慌包办成",
+        "use_video_model": true,
+        "vertical": true,
+        "vid": "7565442236645641240",
+        "video_desc": "大昭年间倭国屡屡侵犯边境搞得民不聊生，雾隐门长老呕心沥血终于研制出秘密武器火流星，把倭寇打的节节败退不敢侵犯，自此，凡获得火流星秘方者得天下的传言四起，各方势力虎视眈眈，守护与争夺火流星秘方的暗战一触即发。",
+        "video_platform": 3
+      },
+      {
+        "book_exist": false,
+        "category_schema": "[{\"category_id\":5004,\"name\":\"悬疑\",\"schema\":\"dragon8662://categorySearch?categoryId=5004&categoryName=悬疑&genreType=130&gender=0&source=detail\"},{\"category_id\":5055,\"name\":\"悬疑推理\",\"schema\":\"dragon8662://categorySearch?categoryId=5055&categoryName=悬疑推理&genreType=130&gender=0&source=detail\"},{\"category_id\":5180,\"name\":\"反转\",\"schema\":\"dragon8662://categorySearch?categoryId=5180&categoryName=反转&genreType=130&gender=0&source=detail\"},{\"category_id\":5254,\"name\":\"揭露阴谋\",\"schema\":\"dragon8662://categorySearch?categoryId=5254&categoryName=揭露阴谋&genreType=130&gender=0&source=detail\"},{\"category_id\":5179,\"name\":\"绝地反击\",\"schema\":\"dragon8662://categorySearch?categoryId=5179&categoryName=绝地反击&genreType=130&gender=0&source=detail\"},{\"category_id\":5285,\"name\":\"天才\",\"schema\":\"dragon8662://categorySearch?categoryId=5285&categoryName=天才&genreType=130&gender=0&source=detail\"},{\"category_id\":5221,\"name\":\"女强\",\"schema\":\"dragon8662://categorySearch?categoryId=5221&categoryName=女强&genreType=130&gender=0&source=detail\"},{\"category_id\":5338,\"name\":\"现代\",\"schema\":\"dragon8662://categorySearch?categoryId=5338&categoryName=现代&genreType=130&gender=0&source=detail\"},{\"category_id\":5370,\"name\":\"推理解谜\",\"schema\":\"dragon8662://categorySearch?categoryId=5370&categoryName=推理解谜&genreType=130&gender=0&source=detail\"}]",
+        "color_dominate": "#182828",
+        "comment_count": 0,
+        "content_type": 1,
+        "copyright": "短剧版权2218922926",
+        "cover": "https://p3-reading-sign.fqnovelpic.com/novel-pic/262717236c13b3033a279ab81ca7cb11~tplv-81nmtwyey9-superreso-aifit:400:0.heic?lk3s=64477e16&x-expires=1801335514&x-signature=g5sMHT8pv4HrclUqhkm1S2zx6Fs%3D",
+        "disable_play": false,
+        "duration": 2896,
+        "episode": true,
+        "episode_cnt": 32,
+        "horiz_cover": "",
+        "pay_info": {
+          "pay_type": 0
+        },
+        "play_cnt": 2320,
+        "recommend_group_id": "7613401207788276761",
+        "recommend_info": "{\"channel_id\":\"94349632914\",\"request_id\":\"20261202025833D8AB922DC8B441727290\",\"rank\":\"3\",\"gid\":\"7613401207788276761\",\"plan_id\":\"1\",\"is_show_ad_flag\":\"0\"}",
+        "recommend_reason_list": "{\"sub_title_list\":[{\"content\":\"1148万\",\"data_type\":27,\"rec_icon_url\":\"https://lf3-reading.fqnovelstatic.com/obj/novel-common/img_hot_value_flame_icon.png\",\"rec_icon_url_dark\":\"https://lf3-reading.fqnovelstatic.com/obj/novel-common/img_hot_value_flame_dark_icon.png\"},{\"content\":\"悬疑\",\"data_type\":3}]}",
+        "score": "8.2",
+        "series_id": "7613401207788276761",
+        "sub_title_list": [
+          {
+            "can_click": false,
+            "content": "1148万",
+            "data_type": 27,
+            "highlight": false,
+            "rec_icon_url": "https://lf3-reading.fqnovelstatic.com/obj/novel-common/img_hot_value_flame_icon.png",
+            "rec_icon_url_dark": "https://lf3-reading.fqnovelstatic.com/obj/novel-common/img_hot_value_flame_dark_icon.png"
+          },
+          {
+            "can_click": false,
+            "content": "悬疑",
+            "data_type": 3,
+            "highlight": false
+          }
+        ],
+        "support_listen": false,
+        "title": "致命游戏之幕后玩家",
+        "use_video_model": true,
+        "vertical": true,
+        "vid": "7613403402684337214",
+        "video_desc": "天才顾问侦探安然，凭借超凡的观察力与逻辑演绎，与督门督长陆川联手调查多起离奇“自杀案”。死者均服毒身亡，看似绝望的现场却漏洞百出。安然抽丝剥茧，发现所有事件皆指向一名神秘私家车司机张阳——他擅长心理操控，以“生死游戏”诱导受害者自尽，背后更牵扯巨额赞助的犯罪网络。当安然以身犯险直面凶手，一场关乎智商与人性的致命博弈就此展开，而真相背后，蛰伏的黑暗组织悄然浮出水面。",
+        "video_platform": 3
+      },
+      {
+        "book_exist": false,
+        "category_schema": "[{\"category_id\":5004,\"name\":\"悬疑\",\"schema\":\"dragon8662://categorySearch?categoryId=5004&categoryName=悬疑&genreType=130&gender=0&source=detail\"},{\"category_id\":5056,\"name\":\"悬疑情感\",\"schema\":\"dragon8662://categorySearch?categoryId=5056&categoryName=悬疑情感&genreType=130&gender=0&source=detail\"},{\"category_id\":5174,\"name\":\"矛盾和解\",\"schema\":\"dragon8662://categorySearch?categoryId=5174&categoryName=矛盾和解&genreType=130&gender=0&source=detail\"},{\"category_id\":5260,\"name\":\"大女主\",\"schema\":\"dragon8662://categorySearch?categoryId=5260&categoryName=大女主&genreType=130&gender=0&source=detail\"},{\"category_id\":5338,\"name\":\"现代\",\"schema\":\"dragon8662://categorySearch?categoryId=5338&categoryName=现代&genreType=130&gender=0&source=detail\"}]",
+        "color_dominate": "#182840",
+        "comment_count": 0,
+        "content_type": 1,
+        "copyright": "快创短剧",
+        "cover": "https://p3-reading-sign.fqnovelpic.com/novel-pic/6f161b7c70e0452b6aa8874c777fa58c~tplv-81nmtwyey9-superreso-aifit:400:0.heic?lk3s=64477e16&x-expires=1801335514&x-signature=oaUxH%2BKi9X7DrArn4RMBwKTi2v8%3D",
+        "disable_play": false,
+        "duration": 5041,
+        "episode": true,
+        "episode_cnt": 71,
+        "horiz_cover": "",
+        "pay_info": {
+          "pay_type": 0
+        },
+        "play_cnt": 1729297,
+        "recommend_group_id": "7711323098749864985",
+        "recommend_info": "{\"channel_id\":\"94349632914\",\"request_id\":\"20261202025833D8AB922DC8B441727290\",\"rank\":\"4\",\"gid\":\"7711323098749864985\",\"plan_id\":\"1\",\"is_show_ad_flag\":\"0\"}",
+        "recommend_reason_list": "{\"tag_info\":{\"text\":\"新剧\",\"bg_color\":[\"#00AE83\"],\"dark_bg_color\":[\"#008060\"],\"position\":2,\"is_align_to_edge\":false},\"sub_title_list\":[{\"content\":\"4622万\",\"data_type\":27,\"rec_icon_url\":\"https://lf3-reading.fqnovelstatic.com/obj/novel-common/img_hot_value_flame_icon.png\",\"rec_icon_url_dark\":\"https://lf3-reading.fqnovelstatic.com/obj/novel-common/img_hot_value_flame_dark_icon.png\"},{\"content\":\"悬疑\",\"data_type\":3}]}",
+        "score": "8.2",
+        "series_id": "7711323098749864985",
+        "sub_title_list": [
+          {
+            "can_click": false,
+            "content": "4622万",
+            "data_type": 27,
+            "highlight": false,
+            "rec_icon_url": "https://lf3-reading.fqnovelstatic.com/obj/novel-common/img_hot_value_flame_icon.png",
+            "rec_icon_url_dark": "https://lf3-reading.fqnovelstatic.com/obj/novel-common/img_hot_value_flame_dark_icon.png"
+          },
+          {
+            "can_click": false,
+            "content": "悬疑",
+            "data_type": 3,
+            "highlight": false
+          }
+        ],
+        "support_listen": false,
+        "tag_info": {
+          "bg_color": [
+            "#00AE83"
+          ],
+          "dark_bg_color": [
+            "#008060"
+          ],
+          "is_align_to_edge": false,
+          "position": 2,
+          "text": "新剧"
+        },
+        "title": "被他丢在服务区，他和朋友五人都凭空消失了",
+        "use_video_model": true,
+        "vertical": true,
+        "vid": "7711325003236527128",
+        "video_desc": "贫寒少女戴璐惯以理性破局，元旦随男友周铭出游，却在服务区被五人抛下半山腰。她拉黑众人独自返乡，次日警方上门。车在盘山公路，五部手机俱在，人却凭空消失。报警录音里王芊芊的尖叫、老陶口中石门谷十年一轮的失踪怪谈、病榻上张梦的欲言又止。迷雾渐起，那根红绳究竟牵着谁的秘密？",
+        "video_platform": 3
+      },
+      {
+        "book_exist": false,
+        "category_schema": "[{\"category_id\":5133,\"name\":\"恐怖\",\"schema\":\"dragon8662://categorySearch?categoryId=5133&categoryName=恐怖&genreType=130&gender=2&source=detail\"},{\"category_id\":5353,\"name\":\"中式恐怖\",\"schema\":\"dragon8662://categorySearch?categoryId=5353&categoryName=中式恐怖&genreType=130&gender=2&source=detail\"},{\"category_id\":5047,\"name\":\"家庭伦理\",\"schema\":\"dragon8662://categorySearch?categoryId=5047&categoryName=家庭伦理&genreType=130&gender=2&source=detail\"},{\"category_id\":5180,\"name\":\"反转\",\"schema\":\"dragon8662://categorySearch?categoryId=5180&categoryName=反转&genreType=130&gender=2&source=detail\"},{\"category_id\":5151,\"name\":\"财产争夺\",\"schema\":\"dragon8662://categorySearch?categoryId=5151&categoryName=财产争夺&genreType=130&gender=2&source=detail\"},{\"category_id\":5314,\"name\":\"乡村\",\"schema\":\"dragon8662://categorySearch?categoryId=5314&categoryName=乡村&genreType=130&gender=2&source=detail\"},{\"category_id\":5338,\"name\":\"现代\",\"schema\":\"dragon8662://categorySearch?categoryId=5338&categoryName=现代&genreType=130&gender=2&source=detail\"},{\"category_id\":5367,\"name\":\"亲情\",\"schema\":\"dragon8662://categorySearch?categoryId=5367&categoryName=亲情&genreType=130&gender=2&source=detail\"}]",
+        "color_dominate": "#181818",
+        "comment_count": 0,
+        "content_type": 1,
+        "copyright": "九步短剧",
+        "cover": "https://p3-reading-sign.fqnovelpic.com/novel-pic/750837043baeaab91207cf8ccbd7cb29~tplv-81nmtwyey9-superreso-aifit:400:0.heic?lk3s=64477e16&x-expires=1801335514&x-signature=tC0Lvw2xRggsuL6Qj9%2FDZnxieF8%3D",
+        "disable_play": false,
+        "duration": 2133,
+        "episode": true,
+        "episode_cnt": 27,
+        "horiz_cover": "",
+        "pay_info": {
+          "pay_type": 0
+        },
+        "play_cnt": 17363,
+        "recommend_group_id": "7562014411259382846",
+        "recommend_info": "{\"channel_id\":\"94349632914\",\"request_id\":\"20261202025833D8AB922DC8B441727290\",\"rank\":\"5\",\"gid\":\"7562014411259382846\",\"plan_id\":\"1\",\"is_show_ad_flag\":\"0\"}",
+        "recommend_reason_list": "{\"sub_title_list\":[{\"content\":\"1448万\",\"data_type\":27,\"rec_icon_url\":\"https://lf3-reading.fqnovelstatic.com/obj/novel-common/img_hot_value_flame_icon.png\",\"rec_icon_url_dark\":\"https://lf3-reading.fqnovelstatic.com/obj/novel-common/img_hot_value_flame_dark_icon.png\"},{\"content\":\"恐怖\",\"data_type\":3}]}",
+        "score": "8.2",
+        "series_id": "7562014411259382846",
+        "sub_title_list": [
+          {
+            "can_click": false,
+            "content": "1448万",
+            "data_type": 27,
+            "highlight": false,
+            "rec_icon_url": "https://lf3-reading.fqnovelstatic.com/obj/novel-common/img_hot_value_flame_icon.png",
+            "rec_icon_url_dark": "https://lf3-reading.fqnovelstatic.com/obj/novel-common/img_hot_value_flame_dark_icon.png"
+          },
+          {
+            "can_click": false,
+            "content": "恐怖",
+            "data_type": 3,
+            "highlight": false
+          }
+        ],
+        "support_listen": false,
+        "title": "老宅诡事",
+        "use_video_model": true,
+        "vertical": true,
+        "vid": "7562014995458837529",
+        "video_desc": "十年前父亲离世，柱子带着新婚妻子玉兰回到阔别已久的乡下祖宅，开始新生活。然而自踏入老宅那一刻起，诡异的阴影便如影随形，夜深人静时女人的啜泣声、无故开关的老式电视机、以及角落里若隐若现的布偶人。玉兰的精神几近崩溃，柱子也开始怀疑父亲当年的死并非意外。为了揭开真相，他们决定留下，探寻中发现，这栋祖宅所隐藏的，是一个与父辈息息相关的、令人不寒而栗的黑暗秘密。而那个看似疯癫的傻子，或许是唯一知晓真相的钥匙",
+        "video_platform": 3
+      },
+      {
+        "book_exist": false,
+        "category_schema": "[{\"category_id\":5004,\"name\":\"悬疑\",\"schema\":\"dragon8662://categorySearch?categoryId=5004&categoryName=悬疑&genreType=130&gender=2&source=detail\"},{\"category_id\":5056,\"name\":\"悬疑情感\",\"schema\":\"dragon8662://categorySearch?categoryId=5056&categoryName=悬疑情感&genreType=130&gender=2&source=detail\"},{\"category_id\":5180,\"name\":\"反转\",\"schema\":\"dragon8662://categorySearch?categoryId=5180&categoryName=反转&genreType=130&gender=2&source=detail\"},{\"category_id\":5338,\"name\":\"现代\",\"schema\":\"dragon8662://categorySearch?categoryId=5338&categoryName=现代&genreType=130&gender=2&source=detail\"}]",
+        "color_dominate": "#101018",
+        "comment_count": 0,
+        "content_type": 1,
+        "copyright": "中文短剧",
+        "cover": "https://p3-reading-sign.fqnovelpic.com/novel-pic/80688b46e249216028918c2ddb42ae3b~tplv-81nmtwyey9-superreso-aifit:400:0.heic?lk3s=64477e16&x-expires=1801335514&x-signature=i%2B0Col9oKHly5EBOGzoZYGzZi94%3D",
+        "disable_play": false,
+        "duration": 2177,
+        "episode": true,
+        "episode_cnt": 30,
+        "horiz_cover": "",
+        "pay_info": {
+          "pay_type": 0
+        },
+        "play_cnt": 3637,
+        "recommend_group_id": "7417663192223992857",
+        "recommend_info": "{\"channel_id\":\"94349632914\",\"request_id\":\"20261202025833D8AB922DC8B441727290\",\"rank\":\"6\",\"gid\":\"7417663192223992857\",\"plan_id\":\"1\",\"is_show_ad_flag\":\"0\"}",
+        "recommend_reason_list": "{\"sub_title_list\":[{\"content\":\"1367万\",\"data_type\":27,\"rec_icon_url\":\"https://lf3-reading.fqnovelstatic.com/obj/novel-common/img_hot_value_flame_icon.png\",\"rec_icon_url_dark\":\"https://lf3-reading.fqnovelstatic.com/obj/novel-common/img_hot_value_flame_dark_icon.png\"},{\"content\":\"悬疑\",\"data_type\":3}]}",
+        "score": "8.2",
+        "series_id": "7417663192223992857",
+        "sub_title_list": [
+          {
+            "can_click": false,
+            "content": "1367万",
+            "data_type": 27,
+            "highlight": false,
+            "rec_icon_url": "https://lf3-reading.fqnovelstatic.com/obj/novel-common/img_hot_value_flame_icon.png",
+            "rec_icon_url_dark": "https://lf3-reading.fqnovelstatic.com/obj/novel-common/img_hot_value_flame_dark_icon.png"
+          },
+          {
+            "can_click": false,
+            "content": "悬疑",
+            "data_type": 3,
+            "highlight": false
+          }
+        ],
+        "support_listen": false,
+        "title": "消失的她之暗夜惊魂",
+        "use_video_model": true,
+        "vertical": true,
+        "vid": "7417680261350968382",
+        "video_desc": "独居女孩杨亦可与男友曹军因怀孕问题发生争执后独自在家，却感受到一股诡异的氛围笼罩着整个房间。近期连环杀人案的阴影，加上母亲的警告，让她心神不宁。突如其来的断电、衣服上异常的温热、宠物猫毛毛的反常行为，都让杨亦可陷入极度恐慌。她隐约感觉有人在暗处窥视，而曹军的工作机意外遗留在家中，似乎暗示着更多不为人知的秘密。随着夜幕降临，杨亦可能否揭开这个惊悚之夜的真相？",
+        "video_platform": 3
+      },
+      {
+        "book_exist": false,
+        "category_schema": "[{\"category_id\":5022,\"name\":\"都市\",\"schema\":\"dragon8662://categorySearch?categoryId=5022&categoryName=都市&genreType=130&gender=0&source=detail\"},{\"category_id\":5260,\"name\":\"大女主\",\"schema\":\"dragon8662://categorySearch?categoryId=5260&categoryName=大女主&genreType=130&gender=0&source=detail\"},{\"category_id\":5301,\"name\":\"职场\",\"schema\":\"dragon8662://categorySearch?categoryId=5301&categoryName=职场&genreType=130&gender=0&source=detail\"},{\"category_id\":5338,\"name\":\"现代\",\"schema\":\"dragon8662://categorySearch?categoryId=5338&categoryName=现代&genreType=130&gender=0&source=detail\"}]",
+        "color_dominate": "#303838",
+        "comment_count": 0,
+        "content_type": 1,
+        "copyright": "刚刚好影视",
+        "cover": "https://p3-reading-sign.fqnovelpic.com/novel-pic/b8626f8b43da8cc96c9fc5b52a1a4044~tplv-81nmtwyey9-superreso-aifit:400:0.heic?lk3s=64477e16&x-expires=1801335514&x-signature=7JNxp%2Fw%2FeBR2duk1eX0pIIXI6rU%3D",
+        "disable_play": false,
+        "duration": 6162,
+        "episode": true,
+        "episode_cnt": 57,
+        "horiz_cover": "",
+        "pay_info": {
+          "pay_type": 0
+        },
+        "play_cnt": 576638,
+        "recommend_group_id": "7711981516829510681",
+        "recommend_info": "{\"channel_id\":\"94349632914\",\"request_id\":\"20261202025833D8AB922DC8B441727290\",\"rank\":\"7\",\"gid\":\"7711981516829510681\",\"plan_id\":\"1\",\"is_show_ad_flag\":\"0\"}",
+        "recommend_reason_list": "{\"tag_info\":{\"text\":\"新剧\",\"bg_color\":[\"#00AE83\"],\"dark_bg_color\":[\"#008060\"],\"position\":2,\"is_align_to_edge\":false},\"sub_title_list\":[{\"content\":\"4455万\",\"data_type\":27,\"rec_icon_url\":\"https://lf3-reading.fqnovelstatic.com/obj/novel-common/img_hot_value_flame_icon.png\",\"rec_icon_url_dark\":\"https://lf3-reading.fqnovelstatic.com/obj/novel-common/img_hot_value_flame_dark_icon.png\"},{\"content\":\"都市\",\"data_type\":3}]}",
+        "score": "8.3",
+        "series_id": "7711981516829510681",
+        "sub_title_list": [
+          {
+            "can_click": false,
+            "content": "4455万",
+            "data_type": 27,
+            "highlight": false,
+            "rec_icon_url": "https://lf3-reading.fqnovelstatic.com/obj/novel-common/img_hot_value_flame_icon.png",
+            "rec_icon_url_dark": "https://lf3-reading.fqnovelstatic.com/obj/novel-common/img_hot_value_flame_dark_icon.png"
+          },
+          {
+            "can_click": false,
+            "content": "都市",
+            "data_type": 3,
+            "highlight": false
+          }
+        ],
+        "support_listen": false,
+        "tag_info": {
+          "bg_color": [
+            "#00AE83"
+          ],
+          "dark_bg_color": [
+            "#008060"
+          ],
+          "is_align_to_edge": false,
+          "position": 2,
+          "text": "新剧"
+        },
+        "title": "姐就叫昭帝",
+        "use_video_model": true,
+        "vertical": true,
+        "vid": "7711983333139303486",
+        "video_desc": "镜相传媒新人许昭帝，因名字像“招娣”被同事孟胜男当众起哄，“招娣姐”外号传遍公司。老板贺云岚冷眼旁观，孟胜男更把她当流量素材，恶意拍摄剪辑。没人知道，她的父亲是国家一级文物修复师许砚山，母亲是温氏集团总裁温知简，而公司投标的纪录片，总评审正是她亲妈。期间她还发现未婚夫高志远出轨孟胜男，她憋着不解释，直到竞标会才点破真相，打脸众人。最终孟胜男等人得到惩罚，许昭帝投身新项目纪录片《名字之外》。",
+        "video_platform": 3
+      },
+      {
+        "book_exist": false,
+        "category_schema": "[{\"category_id\":5022,\"name\":\"都市\",\"schema\":\"dragon8662://categorySearch?categoryId=5022&categoryName=都市&genreType=130&gender=0&source=detail\"},{\"category_id\":5078,\"name\":\"都市日常\",\"schema\":\"dragon8662://categorySearch?categoryId=5078&categoryName=都市日常&genreType=130&gender=0&source=detail\"},{\"category_id\":5260,\"name\":\"大女主\",\"schema\":\"dragon8662://categorySearch?categoryId=5260&categoryName=大女主&genreType=130&gender=0&source=detail\"},{\"category_id\":5338,\"name\":\"现代\",\"schema\":\"dragon8662://categorySearch?categoryId=5338&categoryName=现代&genreType=130&gender=0&source=detail\"}]",
+        "color_dominate": "#383028",
+        "comment_count": 0,
+        "content_type": 1,
+        "copyright": "短剧版权9752784573",
+        "cover": "https://p3-reading-sign.fqnovelpic.com/novel-pic/caf0102c73d527f3b12341d3a4f0b440~tplv-81nmtwyey9-superreso-aifit:400:0.heic?lk3s=64477e16&x-expires=1801335514&x-signature=HOr%2Fkvzqi3Xl3%2BCgpVJhqUnkaes%3D",
+        "disable_play": false,
+        "duration": 5675,
+        "episode": true,
+        "episode_cnt": 61,
+        "horiz_cover": "",
+        "pay_info": {
+          "pay_type": 0
+        },
+        "play_cnt": 3164988,
+        "recommend_group_id": "7700479683703344152",
+        "recommend_info": "{\"channel_id\":\"94349632914\",\"request_id\":\"20261202025833D8AB922DC8B441727290\",\"rank\":\"8\",\"gid\":\"7700479683703344152\",\"plan_id\":\"1\",\"is_show_ad_flag\":\"0\"}",
+        "recommend_reason_list": "{\"sub_title_list\":[{\"content\":\"4424万\",\"data_type\":27,\"rec_icon_url\":\"https://lf3-reading.fqnovelstatic.com/obj/novel-common/img_hot_value_flame_icon.png\",\"rec_icon_url_dark\":\"https://lf3-reading.fqnovelstatic.com/obj/novel-common/img_hot_value_flame_dark_icon.png\"},{\"content\":\"都市\",\"data_type\":3}]}",
+        "score": "8.1",
+        "series_id": "7700479683703344152",
+        "sub_title_list": [
+          {
+            "can_click": false,
+            "content": "4424万",
+            "data_type": 27,
+            "highlight": false,
+            "rec_icon_url": "https://lf3-reading.fqnovelstatic.com/obj/novel-common/img_hot_value_flame_icon.png",
+            "rec_icon_url_dark": "https://lf3-reading.fqnovelstatic.com/obj/novel-common/img_hot_value_flame_dark_icon.png"
+          },
+          {
+            "can_click": false,
+            "content": "都市",
+            "data_type": 3,
+            "highlight": false
+          }
+        ],
+        "support_listen": false,
+        "title": "不婚女孩儿不是软柿子",
+        "use_video_model": true,
+        "vertical": true,
+        "vid": "7700482553710382104",
+        "video_desc": "二十八岁的职业女性程安安事业有成，生活稳定，却因为暂时没有结婚的打算被母亲屡次逼婚，最终无奈答应去相亲，谁知相亲男何俊假装大方，点了一桌五千八的饭菜后直接逃单，程安安气不过，当即打开直播，拖着剩菜和音箱找到了相亲男的妈妈，当众直播讨债。既然你不要脸，就别怪我把你们一家的脸皮，都撕下来了！",
+        "video_platform": 3
+      },
+      {
+        "book_exist": false,
+        "category_schema": "[{\"category_id\":5046,\"name\":\"经营奋斗\",\"schema\":\"dragon8662://categorySearch?categoryId=5046&categoryName=经营奋斗&genreType=130&gender=1&source=detail\"},{\"category_id\":5224,\"name\":\"大男主\",\"schema\":\"dragon8662://categorySearch?categoryId=5224&categoryName=大男主&genreType=130&gender=1&source=detail\"},{\"category_id\":5338,\"name\":\"现代\",\"schema\":\"dragon8662://categorySearch?categoryId=5338&categoryName=现代&genreType=130&gender=1&source=detail\"},{\"category_id\":5314,\"name\":\"乡村\",\"schema\":\"dragon8662://categorySearch?categoryId=5314&categoryName=乡村&genreType=130&gender=1&source=detail\"}]",
+        "color_dominate": "#282810",
+        "comment_count": 0,
+        "content_type": 1,
+        "copyright": "酷匠小说",
+        "cover": "https://p3-reading-sign.fqnovelpic.com/novel-pic/d65b86313ad5a3135b637f959f70fff4~tplv-81nmtwyey9-superreso-aifit:400:0.heic?lk3s=64477e16&x-expires=1801335514&x-signature=Rhw5ys0FtcfkbJOors3XA1Cp%2BB8%3D",
+        "disable_play": false,
+        "duration": 6032,
+        "episode": true,
+        "episode_cnt": 61,
+        "horiz_cover": "",
+        "pay_info": {
+          "pay_type": 0
+        },
+        "play_cnt": 864103,
+        "recommend_group_id": "7699072651079191576",
+        "recommend_info": "{\"channel_id\":\"94349632914\",\"request_id\":\"20261202025833D8AB922DC8B441727290\",\"rank\":\"9\",\"gid\":\"7699072651079191576\",\"plan_id\":\"1\",\"is_show_ad_flag\":\"0\"}",
+        "recommend_reason_list": "{\"sub_title_list\":[{\"content\":\"4355万\",\"data_type\":27,\"rec_icon_url\":\"https://lf3-reading.fqnovelstatic.com/obj/novel-common/img_hot_value_flame_icon.png\",\"rec_icon_url_dark\":\"https://lf3-reading.fqnovelstatic.com/obj/novel-common/img_hot_value_flame_dark_icon.png\"},{\"content\":\"经营奋斗\",\"data_type\":3}]}",
+        "score": "8.0",
+        "series_id": "7699072651079191576",
+        "sub_title_list": [
+          {
+            "can_click": false,
+            "content": "4355万",
+            "data_type": 27,
+            "highlight": false,
+            "rec_icon_url": "https://lf3-reading.fqnovelstatic.com/obj/novel-common/img_hot_value_flame_icon.png",
+            "rec_icon_url_dark": "https://lf3-reading.fqnovelstatic.com/obj/novel-common/img_hot_value_flame_dark_icon.png"
+          },
+          {
+            "can_click": false,
+            "content": "经营奋斗",
+            "data_type": 3,
+            "highlight": false
+          }
+        ],
+        "support_listen": false,
+        "title": "乡野判官",
+        "use_video_model": true,
+        "vertical": true,
+        "vid": "7699075598391446590",
+        "video_desc": "老实农民被村霸放狗咬断腿，大学生儿子回村复仇！林墨不吵不闹，步步为营，先立警示牌再喷农药，村霸赶羊毁田，反赔三百万；贪腐村长篡改合同、私吞补偿款，被他从县档案馆调出铁证，当场带走；赵家姐弟一个入狱一个求饶。从十五亩荒地到全国示范村，林墨用法律和脑子，替父亲、替全村老实人讨回公道。欺负老实人？这代价，你承受不起！",
+        "video_platform": 3
+      },
+      {
+        "book_exist": false,
+        "category_schema": "[{\"category_id\":5007,\"name\":\"古装\",\"schema\":\"dragon8662://categorySearch?categoryId=5007&categoryName=古装&genreType=130&gender=1&source=detail\"},{\"category_id\":5074,\"name\":\"奇幻脑洞\",\"schema\":\"dragon8662://categorySearch?categoryId=5074&categoryName=奇幻脑洞&genreType=130&gender=1&source=detail\"},{\"category_id\":5123,\"name\":\"穿越\",\"schema\":\"dragon8662://categorySearch?categoryId=5123&categoryName=穿越&genreType=130&gender=1&source=detail\"},{\"category_id\":5130,\"name\":\"系统\",\"schema\":\"dragon8662://categorySearch?categoryId=5130&categoryName=系统&genreType=130&gender=1&source=detail\"},{\"category_id\":5180,\"name\":\"反转\",\"schema\":\"dragon8662://categorySearch?categoryId=5180&categoryName=反转&genreType=130&gender=1&source=detail\"},{\"category_id\":5119,\"name\":\"轻松搞笑\",\"schema\":\"dragon8662://categorySearch?categoryId=5119&categoryName=轻松搞笑&genreType=130&gender=1&source=detail\"},{\"category_id\":5224,\"name\":\"大男主\",\"schema\":\"dragon8662://categorySearch?categoryId=5224&categoryName=大男主&genreType=130&gender=1&source=detail\"},{\"category_id\":5339,\"name\":\"古代\",\"schema\":\"dragon8662://categorySearch?categoryId=5339&categoryName=古代&genreType=130&gender=1&source=detail\"}]",
+        "color_dominate": "#281808",
+        "comment_count": 0,
+        "content_type": 1,
+        "copyright": "亿梦影视",
+        "cover": "https://p3-reading-sign.fqnovelpic.com/novel-pic/346aa14ab8537f37bd643397331893ae~tplv-81nmtwyey9-superreso-aifit:400:0.heic?lk3s=64477e16&x-expires=1801335514&x-signature=Opk%2FA6HPSjye4lghtIWSfSDMgWI%3D",
+        "disable_play": false,
+        "duration": 6267,
+        "episode": true,
+        "episode_cnt": 55,
+        "horiz_cover": "",
+        "pay_info": {
+          "pay_type": 0
+        },
+        "play_cnt": 4367,
+        "recommend_group_id": "7695380093874490392",
+        "recommend_info": "{\"channel_id\":\"94349632914\",\"request_id\":\"20261202025833D8AB922DC8B441727290\",\"rank\":\"10\",\"gid\":\"7695380093874490392\",\"plan_id\":\"1\",\"is_show_ad_flag\":\"0\"}",
+        "recommend_reason_list": "{\"sub_title_list\":[{\"content\":\"1316万\",\"data_type\":27,\"rec_icon_url\":\"https://lf3-reading.fqnovelstatic.com/obj/novel-common/img_hot_value_flame_icon.png\",\"rec_icon_url_dark\":\"https://lf3-reading.fqnovelstatic.com/obj/novel-common/img_hot_value_flame_dark_icon.png\"},{\"content\":\"古装\",\"data_type\":3}]}",
+        "score": "8.2",
+        "series_id": "7695380093874490392",
+        "sub_title_list": [
+          {
+            "can_click": false,
+            "content": "1316万",
+            "data_type": 27,
+            "highlight": false,
+            "rec_icon_url": "https://lf3-reading.fqnovelstatic.com/obj/novel-common/img_hot_value_flame_icon.png",
+            "rec_icon_url_dark": "https://lf3-reading.fqnovelstatic.com/obj/novel-common/img_hot_value_flame_dark_icon.png"
+          },
+          {
+            "can_click": false,
+            "content": "古装",
+            "data_type": 3,
+            "highlight": false
+          }
+        ],
+        "support_listen": false,
+        "title": "入局我是太子爷，满堂佳人",
+        "use_video_model": true,
+        "vertical": true,
+        "vid": "7695382018045021246",
+        "video_desc": "总裁朱万明想拍短剧。被亲爹骂完之后一觉醒来发现自己在刷的短剧里成了太子。太监总管顶着他爸居然是掌管一方的系统，皇天降十四岁女儿天天追着要认爹，系统逼他三十天登基。简直乱了套了，大结局灯光一亮，原来一切暗藏玄机",
+        "video_platform": 3
+      },
+      {
+        "book_exist": false,
+        "category_schema": "[{\"category_id\":5021,\"name\":\"年代\",\"schema\":\"dragon8662://categorySearch?categoryId=5021&categoryName=年代&genreType=130&gender=1&source=detail\"},{\"category_id\":5163,\"name\":\"马甲文\",\"schema\":\"dragon8662://categorySearch?categoryId=5163&categoryName=马甲文&genreType=130&gender=1&source=detail\"},{\"category_id\":5224,\"name\":\"大男主\",\"schema\":\"dragon8662://categorySearch?categoryId=5224&categoryName=大男主&genreType=130&gender=1&source=detail\"},{\"category_id\":5346,\"name\":\"战神归来\",\"schema\":\"dragon8662://categorySearch?categoryId=5346&categoryName=战神归来&genreType=130&gender=1&source=detail\"}]",
+        "color_dominate": "#201820",
+        "comment_count": 0,
+        "content_type": 1,
+        "copyright": "匠心独运影业",
+        "cover": "https://p3-reading-sign.fqnovelpic.com/novel-pic/56982b11ec06f759d1694a452682ba52~tplv-81nmtwyey9-superreso-aifit:400:0.heic?lk3s=64477e16&x-expires=1801335514&x-signature=vJ%2FEK%2Bcue3zk3BI%2F4xPD2VxBu%2Bc%3D",
+        "disable_play": false,
+        "duration": 7839,
+        "episode": true,
+        "episode_cnt": 82,
+        "horiz_cover": "",
+        "pay_info": {
+          "pay_type": 0
+        },
+        "play_cnt": 61114,
+        "recommend_group_id": "7453675213981486105",
+        "recommend_info": "{\"channel_id\":\"94349632914\",\"request_id\":\"20261202025833D8AB922DC8B441727290\",\"rank\":\"11\",\"gid\":\"7453675213981486105\",\"plan_id\":\"1\",\"is_show_ad_flag\":\"0\"}",
+        "recommend_reason_list": "{\"sub_title_list\":[{\"content\":\"2204万\",\"data_type\":27,\"rec_icon_url\":\"https://lf3-reading.fqnovelstatic.com/obj/novel-common/img_hot_value_flame_icon.png\",\"rec_icon_url_dark\":\"https://lf3-reading.fqnovelstatic.com/obj/novel-common/img_hot_value_flame_dark_icon.png\"},{\"content\":\"年代\",\"data_type\":3}]}",
+        "score": "8.2",
+        "series_id": "7453675213981486105",
+        "sub_title_list": [
+          {
+            "can_click": false,
+            "content": "2204万",
+            "data_type": 27,
+            "highlight": false,
+            "rec_icon_url": "https://lf3-reading.fqnovelstatic.com/obj/novel-common/img_hot_value_flame_icon.png",
+            "rec_icon_url_dark": "https://lf3-reading.fqnovelstatic.com/obj/novel-common/img_hot_value_flame_dark_icon.png"
+          },
+          {
+            "can_click": false,
+            "content": "年代",
+            "data_type": 3,
+            "highlight": false
+          }
+        ],
+        "support_listen": false,
+        "title": "邪不压正",
+        "use_video_model": true,
+        "vertical": true,
+        "vid": "7454039204704570393",
+        "video_desc": "从军十年，荣归故里的大夏镇国军大帅叶天策以一名中尉士官的身份无惧险恶，与江城黑恶势力周家抗争到底。最终，邪不压正，叶天策终将周家家主周剑豪与其子周世凯及党羽绳之以法，还了江城百姓一个公正公平的朗朗青天。",
+        "video_platform": 3
+      },
+      {
+        "book_exist": false,
+        "category_schema": "[{\"category_id\":5026,\"name\":\"灾难\",\"schema\":\"dragon8662://categorySearch?categoryId=5026&categoryName=灾难&genreType=130&gender=1&source=detail\"},{\"category_id\":5084,\"name\":\"末世灾难\",\"schema\":\"dragon8662://categorySearch?categoryId=5084&categoryName=末世灾难&genreType=130&gender=1&source=detail\"},{\"category_id\":5180,\"name\":\"反转\",\"schema\":\"dragon8662://categorySearch?categoryId=5180&categoryName=反转&genreType=130&gender=1&source=detail\"}]",
+        "color_dominate": "#282828",
+        "comment_count": 0,
+        "content_type": 1,
+        "copyright": "大鱼短剧",
+        "cover": "https://p3-reading-sign.fqnovelpic.com/novel-pic/51a0c77e67a4c5c08759640208a76fca~tplv-81nmtwyey9-superreso-aifit:400:0.heic?lk3s=64477e16&x-expires=1801335514&x-signature=zjVdUEe%2B3iiTZ29dZupk2KWmW0w%3D",
+        "disable_play": false,
+        "duration": 1367,
+        "episode": true,
+        "episode_cnt": 15,
+        "horiz_cover": "",
+        "pay_info": {
+          "pay_type": 0
+        },
+        "play_cnt": 50255,
+        "recommend_group_id": "7517564197824121880",
+        "recommend_info": "{\"channel_id\":\"94349632914\",\"request_id\":\"20261202025833D8AB922DC8B441727290\",\"rank\":\"12\",\"gid\":\"7517564197824121880\",\"plan_id\":\"1\",\"is_show_ad_flag\":\"0\"}",
+        "recommend_reason_list": "{\"sub_title_list\":[{\"content\":\"1961万\",\"data_type\":27,\"rec_icon_url\":\"https://lf3-reading.fqnovelstatic.com/obj/novel-common/img_hot_value_flame_icon.png\",\"rec_icon_url_dark\":\"https://lf3-reading.fqnovelstatic.com/obj/novel-common/img_hot_value_flame_dark_icon.png\"},{\"content\":\"灾难\",\"data_type\":3}]}",
+        "score": "8.1",
+        "series_id": "7517564197824121880",
+        "sub_title_list": [
+          {
+            "can_click": false,
+            "content": "1961万",
+            "data_type": 27,
+            "highlight": false,
+            "rec_icon_url": "https://lf3-reading.fqnovelstatic.com/obj/novel-common/img_hot_value_flame_icon.png",
+            "rec_icon_url_dark": "https://lf3-reading.fqnovelstatic.com/obj/novel-common/img_hot_value_flame_dark_icon.png"
+          },
+          {
+            "can_click": false,
+            "content": "灾难",
+            "data_type": 3,
+            "highlight": false
+          }
+        ],
+        "support_listen": false,
+        "title": "末世避难所",
+        "use_video_model": true,
+        "vertical": true,
+        "vid": "7519401131911416857",
+        "video_desc": "时值炎炎夏日，看着面前人来人往的车展，苏辰冷汗津津，脸上满是难以置信的神色！他清楚地记得，就在自己参加完这次车展后的一个月，末世突然降临！侥幸存活下来的人类，面临着气候恶劣、物资短缺、丧尸肆虐等各种危机，苦苦求生着。苏辰也是其中的一员！一次外出取水苏辰偶遇林月，之后发生了更为惊人的故事！",
+        "video_platform": 3
+      },
+      {
+        "book_exist": false,
+        "category_schema": "[{\"category_id\":5022,\"name\":\"都市\",\"schema\":\"dragon8662://categorySearch?categoryId=5022&categoryName=都市&genreType=130&gender=1&source=detail\"},{\"category_id\":5224,\"name\":\"大男主\",\"schema\":\"dragon8662://categorySearch?categoryId=5224&categoryName=大男主&genreType=130&gender=1&source=detail\"},{\"category_id\":5338,\"name\":\"现代\",\"schema\":\"dragon8662://categorySearch?categoryId=5338&categoryName=现代&genreType=130&gender=1&source=detail\"},{\"category_id\":5301,\"name\":\"职场\",\"schema\":\"dragon8662://categorySearch?categoryId=5301&categoryName=职场&genreType=130&gender=1&source=detail\"},{\"category_id\":5363,\"name\":\"发家致富\",\"schema\":\"dragon8662://categorySearch?categoryId=5363&categoryName=发家致富&genreType=130&gender=1&source=detail\"}]",
+        "color_dominate": "#102040",
+        "comment_count": 0,
+        "content_type": 1,
+        "copyright": "短剧版权9743369232",
+        "cover": "https://p3-reading-sign.fqnovelpic.com/novel-pic/c0e7639d063c107829ff637724affadb~tplv-81nmtwyey9-superreso-aifit:400:0.heic?lk3s=64477e16&x-expires=1801335514&x-signature=GXCZkniuA7iAliTYHHlRSF5ns%2Fw%3D",
+        "disable_play": false,
+        "duration": 5130,
+        "episode": true,
+        "episode_cnt": 58,
+        "horiz_cover": "",
+        "pay_info": {
+          "pay_type": 0
+        },
+        "play_cnt": 1014,
+        "recommend_group_id": "7596286703426358297",
+        "recommend_info": "{\"channel_id\":\"94349632914\",\"request_id\":\"20261202025833D8AB922DC8B441727290\",\"rank\":\"13\",\"gid\":\"7596286703426358297\",\"plan_id\":\"1\",\"is_show_ad_flag\":\"0\"}",
+        "recommend_reason_list": "{\"sub_title_list\":[{\"content\":\"999万\",\"data_type\":27,\"rec_icon_url\":\"https://lf3-reading.fqnovelstatic.com/obj/novel-common/img_hot_value_flame_icon.png\",\"rec_icon_url_dark\":\"https://lf3-reading.fqnovelstatic.com/obj/novel-common/img_hot_value_flame_dark_icon.png\"},{\"content\":\"都市\",\"data_type\":3}]}",
+        "score": "8.2",
+        "series_id": "7596286703426358297",
+        "sub_title_list": [
+          {
+            "can_click": false,
+            "content": "999万",
+            "data_type": 27,
+            "highlight": false,
+            "rec_icon_url": "https://lf3-reading.fqnovelstatic.com/obj/novel-common/img_hot_value_flame_icon.png",
+            "rec_icon_url_dark": "https://lf3-reading.fqnovelstatic.com/obj/novel-common/img_hot_value_flame_dark_icon.png"
+          },
+          {
+            "can_click": false,
+            "content": "都市",
+            "data_type": 3,
+            "highlight": false
+          }
+        ],
+        "support_listen": false,
+        "title": "上岸潘多拉",
+        "use_video_model": true,
+        "vertical": true,
+        "vid": "7596288634601344025",
+        "video_desc": "邱天翼三年考公，报考天海市纪委岗位时笔试第一、面试失利，遭女友妙之的母亲提婚房彩礼要求反对婚事，他拒绝高薪工作后，获岗位递补机会。上岸后公司罗总等人欲搅黄录用，丁小美表白被拒后送表引发误会，还诬告他受贿。邱天翼自证清白，揪出公司三百万采购贪腐案。最终他入职纪委，与妙之和好结婚，妙之获科技人才称号，公司将上市，亲友各有圆满。",
+        "video_platform": 3
+      },
+      {
+        "book_exist": false,
+        "category_schema": "[{\"category_id\":5000,\"name\":\"爱情\",\"schema\":\"dragon8662://categorySearch?categoryId=5000&categoryName=爱情&genreType=130&gender=0&source=detail\"},{\"category_id\":5062,\"name\":\"奇幻爱情\",\"schema\":\"dragon8662://categorySearch?categoryId=5062&categoryName=奇幻爱情&genreType=130&gender=0&source=detail\"},{\"category_id\":5104,\"name\":\"日久生情\",\"schema\":\"dragon8662://categorySearch?categoryId=5104&categoryName=日久生情&genreType=130&gender=0&source=detail\"},{\"category_id\":5252,\"name\":\"直播\",\"schema\":\"dragon8662://categorySearch?categoryId=5252&categoryName=直播&genreType=130&gender=0&source=detail\"},{\"category_id\":5116,\"name\":\"治愈\",\"schema\":\"dragon8662://categorySearch?categoryId=5116&categoryName=治愈&genreType=130&gender=0&source=detail\"},{\"category_id\":5217,\"name\":\"主播\",\"schema\":\"dragon8662://categorySearch?categoryId=5217&categoryName=主播&genreType=130&gender=0&source=detail\"},{\"category_id\":5338,\"name\":\"现代\",\"schema\":\"dragon8662://categorySearch?categoryId=5338&categoryName=现代&genreType=130&gender=0&source=detail\"}]",
+        "color_dominate": "#483020",
+        "comment_count": 0,
+        "content_type": 1,
+        "copyright": "短剧敖丙出逃记",
+        "cover": "https://p3-reading-sign.fqnovelpic.com/novel-pic/e77ba0a9bc0980ff27748c95f815e8d9~tplv-81nmtwyey9-superreso-aifit:400:0.heic?lk3s=64477e16&x-expires=1801335514&x-signature=QPyLxA5y0f6n5b3qv5poKO3Fsag%3D",
+        "disable_play": false,
+        "duration": 4433,
+        "episode": true,
+        "episode_cnt": 20,
+        "horiz_cover": "",
+        "pay_info": {
+          "pay_type": 0
+        },
+        "play_cnt": 975,
+        "recommend_group_id": "7555047050925050905",
+        "recommend_info": "{\"channel_id\":\"94349632914\",\"request_id\":\"20261202025833D8AB922DC8B441727290\",\"rank\":\"14\",\"gid\":\"7555047050925050905\",\"plan_id\":\"1\",\"is_show_ad_flag\":\"0\"}",
+        "recommend_reason_list": "{\"sub_title_list\":[{\"content\":\"783万\",\"data_type\":27,\"rec_icon_url\":\"https://lf3-reading.fqnovelstatic.com/obj/novel-common/img_hot_value_flame_icon.png\",\"rec_icon_url_dark\":\"https://lf3-reading.fqnovelstatic.com/obj/novel-common/img_hot_value_flame_dark_icon.png\"},{\"content\":\"爱情\",\"data_type\":3}]}",
+        "score": "8.1",
+        "series_id": "7555047050925050905",
+        "sub_title_list": [
+          {
+            "can_click": false,
+            "content": "783万",
+            "data_type": 27,
+            "highlight": false,
+            "rec_icon_url": "https://lf3-reading.fqnovelstatic.com/obj/novel-common/img_hot_value_flame_icon.png",
+            "rec_icon_url_dark": "https://lf3-reading.fqnovelstatic.com/obj/novel-common/img_hot_value_flame_dark_icon.png"
+          },
+          {
+            "can_click": false,
+            "content": "爱情",
+            "data_type": 3,
+            "highlight": false
+          }
+        ],
+        "support_listen": false,
+        "title": "雷公密码之敖丙出逃记",
+        "use_video_model": true,
+        "vertical": false,
+        "vid": "7555054897117269054",
+        "video_desc": "皮影戏《哪吒闹海》里的配角敖丙觉得自己在皮影戏里不再重要，决定离开皮影的世界，意外撞上了皮影戏剧团团长的孙女。谁知途中却遇到了背负着涨粉重任、从城市回到汕尾家乡的自媒体博主嘉慧，二人在揭秘雷公精神的道路上擦出了奇妙火花。",
+        "video_platform": 3
+      },
+      {
+        "book_exist": false,
+        "category_schema": "[{\"category_id\":5004,\"name\":\"悬疑\",\"schema\":\"dragon8662://categorySearch?categoryId=5004&categoryName=悬疑&genreType=130&gender=2&source=detail\"},{\"category_id\":5055,\"name\":\"悬疑推理\",\"schema\":\"dragon8662://categorySearch?categoryId=5055&categoryName=悬疑推理&genreType=130&gender=2&source=detail\"},{\"category_id\":5339,\"name\":\"古代\",\"schema\":\"dragon8662://categorySearch?categoryId=5339&categoryName=古代&genreType=130&gender=2&source=detail\"},{\"category_id\":5370,\"name\":\"推理解谜\",\"schema\":\"dragon8662://categorySearch?categoryId=5370&categoryName=推理解谜&genreType=130&gender=2&source=detail\"}]",
+        "color_dominate": "#283830",
+        "comment_count": 0,
+        "content_type": 1,
+        "copyright": "广州影屿影业有限公司",
+        "cover": "https://p3-reading-sign.fqnovelpic.com/novel-pic/4ec3a9ed904ed010d900d2214e5a7757~tplv-81nmtwyey9-superreso-aifit:400:0.heic?lk3s=64477e16&x-expires=1801335514&x-signature=JDDOPpfSgihWPqZ3sxrrbzwTq7Q%3D",
+        "disable_play": false,
+        "duration": 2101,
+        "episode": true,
+        "episode_cnt": 30,
+        "horiz_cover": "",
+        "pay_info": {
+          "pay_type": 0
+        },
+        "play_cnt": 2940,
+        "recommend_group_id": "7662223388009565209",
+        "recommend_info": "{\"channel_id\":\"94349632914\",\"request_id\":\"20261202025833D8AB922DC8B441727290\",\"rank\":\"15\",\"gid\":\"7662223388009565209\",\"plan_id\":\"1\",\"is_show_ad_flag\":\"0\"}",
+        "recommend_reason_list": "{\"sub_title_list\":[{\"content\":\"1240万\",\"data_type\":27,\"rec_icon_url\":\"https://lf3-reading.fqnovelstatic.com/obj/novel-common/img_hot_value_flame_icon.png\",\"rec_icon_url_dark\":\"https://lf3-reading.fqnovelstatic.com/obj/novel-common/img_hot_value_flame_dark_icon.png\"},{\"content\":\"悬疑\",\"data_type\":3}]}",
+        "score": "8.1",
+        "series_id": "7662223388009565209",
+        "sub_title_list": [
+          {
+            "can_click": false,
+            "content": "1240万",
+            "data_type": 27,
+            "highlight": false,
+            "rec_icon_url": "https://lf3-reading.fqnovelstatic.com/obj/novel-common/img_hot_value_flame_icon.png",
+            "rec_icon_url_dark": "https://lf3-reading.fqnovelstatic.com/obj/novel-common/img_hot_value_flame_dark_icon.png"
+          },
+          {
+            "can_click": false,
+            "content": "悬疑",
+            "data_type": 3,
+            "highlight": false
+          }
+        ],
+        "support_listen": false,
+        "title": "包青天少年行之双钉记",
+        "use_video_model": true,
+        "vertical": true,
+        "vid": "7662225573514579006",
+        "video_desc": "百草学堂医馆内，马将军之女玉娇突患怪病，林夫子欲施失传双针定神术施救。施针后夫子骤然中毒昏迷，包拯牵头查案。线索指向徒弟韩默、柳叶儿与侍女云香，三人各有隐情受人胁迫。包拯层层深挖，揭穿济世堂赵文昌为独霸药材市场，设局利用三人布下毒计。真凶落网，众人幡然醒悟，少年们也懂得行医办案皆要守本心、辨善恶。",
+        "video_platform": 3
+      }
+    ]
+  },
+  "debug_info": "",
+  "log_id": "20261202025833D8AB922DC8B441727290",
+  "message": "SUCCESS"
+}

@@ -71,8 +71,11 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 
 /// Point one command at the mock upstream without touching process globals.
 fn pointed(server: &MockServer) -> Command {
+    let uri = server.uri();
     let mut command = cli();
-    command.env("REDFRUIT_API_BASE", server.uri());
+    command.env("REDFRUIT_API_BASE", &uri);
+    command.env("REDFRUIT_MODEL_BASE", &uri);
+    command.env("REDFRUIT_DEVICE_BASE", &uri);
     command
 }
 
@@ -143,17 +146,26 @@ const LADDER_BODY: &str = r#"{"code":0,"data":{"1004":{"1004":{"video_model":{"v
 
 fn mount_ladder(server: &MockServer) -> impl std::future::Future<Output = ()> + '_ {
     Mock::given(method("POST"))
-        .and(path("/novel/player/multi_video_model/preload/v1"))
+        .and(path("/novel/player/multi_video_model/player/v1"))
         .respond_with(ResponseTemplate::new(200).set_body_string(LADDER_BODY))
+        .mount(server)
+}
+
+fn mount_register(server: &MockServer) -> impl std::future::Future<Output = ()> + '_ {
+    Mock::given(method("POST"))
+        .and(path("/service/2/device_register/"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(
+            r#"{"device_id":"333","install_id":"444","device_token":"tok","new_user":1}"#,
+        ))
         .mount(server)
 }
 
 #[tokio::test]
 async fn resolve_no_hevc_skips_h265_rendition() {
     let server = MockServer::start().await;
+    mount_register(&server).await;
     mount_ladder(&server).await;
     pointed(&server)
-        .env("REDFRUIT_MODEL_BASE", server.uri())
         .args(["resolve", "1004", "--no-hevc"])
         .assert()
         .success()
@@ -163,9 +175,9 @@ async fn resolve_no_hevc_skips_h265_rendition() {
 #[tokio::test]
 async fn resolve_with_hevc_allowed_prefers_highest_quality() {
     let server = MockServer::start().await;
+    mount_register(&server).await;
     mount_ladder(&server).await;
     pointed(&server)
-        .env("REDFRUIT_MODEL_BASE", server.uri())
         .args(["resolve", "1004"])
         .assert()
         .success()

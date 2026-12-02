@@ -116,10 +116,14 @@ impl EngineApi for FakeEngine {
         page_number: i32,
         cursor: Option<String>,
     ) -> BoxFuture<'_, anyhow::Result<CatalogPageDto>> {
-        method!(self, "discover_feed", |category_id, topic_id, page_number, cursor| page(
-            vec![card(&category_id, "Category Pick")],
-            page_number
-        ))
+        method!(
+            self,
+            "discover_feed",
+            |category_id, topic_id, page_number, cursor| page(
+                vec![card(&category_id, "Category Pick")],
+                page_number
+            )
+        )
     }
 
     fn search(
@@ -137,12 +141,29 @@ impl EngineApi for FakeEngine {
         method!(self, "suggest", |query| vec![query])
     }
 
+    fn ranking_boards(&self, outer: String) -> BoxFuture<'_, anyhow::Result<RankSelectorDto>> {
+        method!(self, "ranking_boards", |outer| RankSelectorDto {
+            outer_selected_id: outer.clone(),
+            outer: vec![RankBoardDto {
+                id: outer,
+                label: "全部".into(),
+                selected: true,
+            }],
+            inner: vec![RankBoardDto {
+                id: "ranklist_hot_sc".into(),
+                label: "推荐榜".into(),
+                selected: true,
+            }],
+        })
+    }
+
     fn ranking(
         &self,
         board: String,
+        sub_board: Option<String>,
         page_number: i32,
     ) -> BoxFuture<'_, anyhow::Result<CatalogPageDto>> {
-        method!(self, "ranking", |board, page_number| page(
+        method!(self, "ranking", |board, sub_board, page_number| page(
             vec![card("r1", &board)],
             page_number
         ))
@@ -188,10 +209,14 @@ impl EngineApi for FakeEngine {
         producer_name: String,
         page_number: i32,
     ) -> BoxFuture<'_, anyhow::Result<CatalogPageDto>> {
-        method!(self, "producer_works", |producer_id, producer_name, page_number| page(
-            vec![card(&producer_id, &producer_name)],
-            page_number
-        ))
+        method!(
+            self,
+            "producer_works",
+            |producer_id, producer_name, page_number| page(
+                vec![card(&producer_id, &producer_name)],
+                page_number
+            )
+        )
     }
 
     fn resolve_stream(
@@ -284,16 +309,18 @@ impl EngineApi for FakeEngine {
         episode_id: String,
         cursor: Option<String>,
     ) -> BoxFuture<'_, anyhow::Result<CommentPageDto>> {
-        method!(self, "comments", |series_id, episode_id, cursor| CommentPageDto {
-            comments: vec![CommentDto {
-                id: format!("{series_id}-{episode_id}-c1"),
-                user_name: "Fan".into(),
-                text: "great".into(),
-                likes: 3,
-                created_at_ms: 1_700_000_000_000,
-            }],
-            next_cursor: None,
-            at_end: true,
+        method!(self, "comments", |series_id, episode_id, cursor| {
+            CommentPageDto {
+                comments: vec![CommentDto {
+                    id: format!("{series_id}-{episode_id}-c1"),
+                    user_name: "Fan".into(),
+                    text: "great".into(),
+                    likes: 3,
+                    created_at_ms: 1_700_000_000_000,
+                }],
+                next_cursor: None,
+                at_end: true,
+            }
         })
     }
 
@@ -341,10 +368,12 @@ impl EngineApi for FakeEngine {
         &self,
         credentials_json: String,
     ) -> BoxFuture<'_, anyhow::Result<AccountProfileDto>> {
-        method!(self, "account_profile", |credentials_json| AccountProfileDto {
-            user_id: "u1".into(),
-            name: "Viewer".into(),
-            avatar_url: "https://cdn.test/avatar.jpg".into(),
+        method!(self, "account_profile", |credentials_json| {
+            AccountProfileDto {
+                user_id: "u1".into(),
+                name: "Viewer".into(),
+                avatar_url: "https://cdn.test/avatar.jpg".into(),
+            }
         })
     }
 
@@ -353,7 +382,8 @@ impl EngineApi for FakeEngine {
         credentials_json: String,
     ) -> BoxFuture<'_, anyhow::Result<Vec<SeriesCardDto>>> {
         method!(self, "cloud_favorites", |credentials_json| vec![card(
-            "f1", "Favourite"
+            "f1",
+            "Favourite"
         )])
     }
 
@@ -379,9 +409,9 @@ impl EngineApi for FakeEngine {
         credentials_json: String,
         online: bool,
     ) -> BoxFuture<'_, anyhow::Result<Vec<SeriesCardDto>>> {
-        method!(self, "cloud_reservations", |credentials_json, online| vec![card(
-            "v1", "Upcoming"
-        )])
+        method!(self, "cloud_reservations", |credentials_json, online| vec![
+            card("v1", "Upcoming")
+        ])
     }
 
     fn set_cloud_favorite(
@@ -390,7 +420,11 @@ impl EngineApi for FakeEngine {
         series_id: String,
         add: bool,
     ) -> BoxFuture<'_, anyhow::Result<()>> {
-        method!(self, "set_cloud_favorite", |credentials_json, series_id, add| ())
+        method!(
+            self,
+            "set_cloud_favorite",
+            |credentials_json, series_id, add| ()
+        )
     }
 
     fn reserve_upcoming(
@@ -464,7 +498,9 @@ async fn every_typed_ffi_function_dispatches_through_the_seam() {
     assert_eq!(feed.page, 2);
     assert_eq!(feed.items[0].title, "Fake Drama");
 
-    let tabs = api::discover_categories().await.expect("discover_categories");
+    let tabs = api::discover_categories()
+        .await
+        .expect("discover_categories");
     assert_eq!(tabs[0].topics[0].label, "Romance");
 
     let discover = api::discover_feed("7".into(), None, 1, None)
@@ -478,14 +514,26 @@ async fn every_typed_ffi_function_dispatches_through_the_seam() {
     let suggestions = api::suggest("dr".into()).await.expect("suggest");
     assert_eq!(suggestions, vec!["dr".to_string()]);
 
-    let ranked = api::ranking("hot".into(), 1).await.expect("ranking");
+    let boards = api::ranking_boards("all".into())
+        .await
+        .expect("ranking_boards");
+    assert_eq!(boards.outer_selected_id, "all");
+    assert_eq!(boards.inner[0].id, "ranklist_hot_sc");
+
+    let ranked = api::ranking("hot".into(), Some("ranklist_hot_sc".into()), 1)
+        .await
+        .expect("ranking");
     assert_eq!(ranked.items[0].title, "hot");
 
-    let detail = api::series_detail("s1".into()).await.expect("series_detail");
+    let detail = api::series_detail("s1".into())
+        .await
+        .expect("series_detail");
     assert_eq!(detail.episodes.len(), 2);
     assert_eq!(detail.episodes[1].id, "s1-e2");
 
-    let related = api::related_works("s1".into()).await.expect("related_works");
+    let related = api::related_works("s1".into())
+        .await
+        .expect("related_works");
     assert_eq!(related[0].season_number, Some(2));
 
     let produced = api::producer_works("p1".into(), "Studio".into(), 1)
@@ -607,6 +655,7 @@ async fn every_typed_ffi_function_dispatches_through_the_seam() {
             "discover_feed",
             "search",
             "suggest",
+            "ranking_boards",
             "ranking",
             "series_detail",
             "related_works",
@@ -733,24 +782,29 @@ async fn real_engine_parses_discover_suggest_ranking_and_comments() {
     let _guard = seam().await;
     let server = MockServer::start().await;
 
+    // Discover categories: signed GET category-front
+    // (`data.category_tab_config.tab_list[]`).
     Mock::given(http_method("GET"))
-        .and(path("/reading/distribution/category/landpage/v/"))
-        .and(query_param("category_id", "7"))
+        .and(path("/reading/bookapi/new_category/front/v1/"))
         .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
-            "data": {
-                "items": [{"id": "s9", "title": "Category Pick", "episode_count": 3}],
-                "has_more": true
-            }
+            "code": 0,
+            "data": {"category_tab_config": {"tab_list": [{
+                "category_tab": 7, "tab_name": "Drama",
+                "topics": [{"id": "t1", "label": "Romance"}]
+            }]}}
         })))
         .mount(&server)
         .await;
-    Mock::given(http_method("GET"))
-        .and(path("/reading/distribution/category/landpage/v/"))
+    // Discover feed: signed POST landpage (`data.video_data[]`, `data.has_more`).
+    Mock::given(http_method("POST"))
+        .and(path("/reading/distribution/category/landpage/v1/"))
         .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
-            "data": {"categories": [{
-                "id": "7", "name": "Drama",
-                "topics": [{"id": "t1", "name": "Romance"}]
-            }]}
+            "code": 0,
+            "data": {
+                "video_data": [{"series_id": "s9", "series_name": "Category Pick", "episode_cnt": 3}],
+                "has_more": true,
+                "next_offset": 3
+            }
         })))
         .mount(&server)
         .await;
@@ -811,7 +865,7 @@ async fn real_engine_parses_discover_suggest_ranking_and_comments() {
     assert_eq!(vec!["drama".to_string(), "dragon".to_string()], terms);
 
     let ranked = engine
-        .ranking("hot_drama".into(), 1)
+        .ranking("hot_drama".into(), None, 1)
         .await
         .expect("ranking");
     assert_eq!("Ranked One", ranked.items[0].title);

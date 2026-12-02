@@ -44,8 +44,18 @@ Future<CatalogPageDto> search({required String query, required int page}) =>
 Future<List<String>> suggest({required String query}) =>
     RustLib.instance.api.crateApiSuggest(query: query);
 
-Future<CatalogPageDto> ranking({required String board, required int page}) =>
-    RustLib.instance.api.crateApiRanking(board: board, page: page);
+Future<RankSelectorDto> rankingBoards({required String outer}) =>
+    RustLib.instance.api.crateApiRankingBoards(outer: outer);
+
+Future<CatalogPageDto> ranking({
+  required String board,
+  String? subBoard,
+  required int page,
+}) => RustLib.instance.api.crateApiRanking(
+  board: board,
+  subBoard: subBoard,
+  page: page,
+);
 
 Future<SeriesDetailDto> seriesDetail({required String seriesId}) =>
     RustLib.instance.api.crateApiSeriesDetail(seriesId: seriesId);

@@ -44,7 +44,13 @@ abstract class Bridge {
 
   Future<List<String>> suggest({required String query});
 
-  Future<CatalogPageDto> ranking({required String board, required int page});
+  Future<RankSelectorDto> rankingBoards({required String outer});
+
+  Future<CatalogPageDto> ranking({
+    required String board,
+    String? subBoard,
+    required int page,
+  });
 
   Future<SeriesDetailDto> seriesDetail({required String seriesId});
 
@@ -202,8 +208,15 @@ class FfiBridge implements Bridge {
       ffi.suggest(query: query);
 
   @override
-  Future<CatalogPageDto> ranking({required String board, required int page}) =>
-      ffi.ranking(board: board, page: page);
+  Future<RankSelectorDto> rankingBoards({required String outer}) =>
+      ffi.rankingBoards(outer: outer);
+
+  @override
+  Future<CatalogPageDto> ranking({
+    required String board,
+    String? subBoard,
+    required int page,
+  }) => ffi.ranking(board: board, subBoard: subBoard, page: page);
 
   @override
   Future<SeriesDetailDto> seriesDetail({required String seriesId}) =>

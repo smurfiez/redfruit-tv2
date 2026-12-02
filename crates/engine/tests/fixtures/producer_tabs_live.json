@@ -1,0 +1,37 @@
+{
+  "BaseResp": {
+    "StatusCode": 0,
+    "StatusMessage": "success"
+  },
+  "code": 0,
+  "data": {
+    "common_list_info": {
+      "cursor": "{\"next_cursor\":[{\"id\":0,\"tab\":11,\"sub_tab\":null,\"cursor\":51,\"has_more\":false,\"min_cursor\":0,\"max_cursor\":0,\"prev_cursor\":0,\"prev_has_more\":false}],\"has_more\":false,\"prev_has_more\":false}",
+      "has_more": false,
+      "prev_has_more": false
+    },
+    "hightlight": {
+      "extra": {},
+      "is_privacy_tab": false,
+      "name": "剧作",
+      "privacy_count": 0,
+      "sub_tabs": [],
+      "tab_type": 11,
+      "total": 2
+    },
+    "tabs": [
+      {
+        "extra": {},
+        "is_privacy_tab": false,
+        "name": "剧作",
+        "privacy_count": 0,
+        "sub_tabs": [],
+        "tab_type": 11,
+        "total": 2
+      }
+    ]
+  },
+  "debug_info": "",
+  "log_id": "2026120202520892A355E68BE6A7806D56",
+  "message": "请求成功"
+}

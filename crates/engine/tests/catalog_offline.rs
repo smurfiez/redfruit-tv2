@@ -13,7 +13,7 @@ use redfruit_engine::catalog::home::{
 };
 use redfruit_engine::catalog::producers::{parse_credits, producer_works, Producer};
 use redfruit_engine::catalog::ranking::{
-    rank_page, ranking_feed, ranking_page, RankBoard,
+    rank_page, rank_selector_from, ranking_feed, ranking_page, RankBoard,
 };
 use redfruit_engine::catalog::search::{search_feed_for, search_page, SearchKind};
 use redfruit_engine::catalog::suggest::{suggest, suggest_from, MAX_SUGGESTIONS};
@@ -130,10 +130,7 @@ const HOME_CELL_SINGLE_CARD: &str = r#"{
 
 #[test]
 fn home_rejects_empty_body() {
-    assert!(matches!(
-        home_feed(""),
-        Err(EngineError::EmptyResponse)
-    ));
+    assert!(matches!(home_feed(""), Err(EngineError::EmptyResponse)));
     assert!(matches!(
         home_feed("   \n"),
         Err(EngineError::EmptyResponse)
@@ -147,7 +144,11 @@ fn home_parses_recommendation_and_paginates_cell_flow() {
     // `tab_type == "17"` is another column and must not leak into the feed.
     assert_eq!(first.items.len(), 3);
     assert_eq!(
-        first.items.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(),
+        first
+            .items
+            .iter()
+            .map(|c| c.id.as_str())
+            .collect::<Vec<_>>(),
         vec!["7001", "7002", "7004"]
     );
     // The recommendation feed always reports more: live offsets keep returning
@@ -193,7 +194,10 @@ fn home_parses_recommendation_and_paginates_cell_flow() {
     assert_eq!(single.items[0].id, "7006");
     // `home_feed` recognises the continuation body too, without a page number.
     assert_eq!(
-        home_feed(HOME_CELL_PAGE).expect("continuation parses").items[0].id,
+        home_feed(HOME_CELL_PAGE)
+            .expect("continuation parses")
+            .items[0]
+            .id,
         "7005"
     );
 
@@ -206,9 +210,13 @@ fn home_parses_recommendation_and_paginates_cell_flow() {
             version_tag: "v-2026-11-27".into(),
         })
     );
-    let opted_out = HOME_FIRST_PAGE.replace("\"bottom_unlimited\": true", "\"bottom_unlimited\": false");
+    let opted_out =
+        HOME_FIRST_PAGE.replace("\"bottom_unlimited\": true", "\"bottom_unlimited\": false");
     assert_eq!(cell_flow_from(&opted_out), None);
-    assert_eq!(CELL_CHANGE_PATH, "/reading/bookapi/bookmall/cell/change/v1/");
+    assert_eq!(
+        CELL_CHANGE_PATH,
+        "/reading/bookapi/bookmall/cell/change/v1/"
+    );
     assert_eq!(TAB_PATH, "/reading/bookapi/bookmall/tab/v1/");
 
     // A body with no card array at all is a changed upstream model, not an empty page.
@@ -260,7 +268,11 @@ async fn empty_200_never_becomes_empty_catalog() {
             .received_requests()
             .await
             .expect("wiremock records requests");
-        assert_eq!(requests.len(), 1, "each host is rotated through exactly once");
+        assert_eq!(
+            requests.len(),
+            1,
+            "each host is rotated through exactly once"
+        );
     }
 }
 
@@ -280,12 +292,8 @@ async fn host_rotation_recovers_from_a_transient_failure() {
         .await;
     let unused = MockServer::start().await;
 
-    let rotation = CatalogHosts::new(vec![
-        failing.uri(),
-        healthy.uri(),
-        unused.uri(),
-    ])
-    .expect("three hosts");
+    let rotation =
+        CatalogHosts::new(vec![failing.uri(), healthy.uri(), unused.uri()]).expect("three hosts");
     let client = build_http_client(2_000).expect("http client");
 
     let body = rotation
@@ -414,7 +422,11 @@ fn search_returns_cards_and_legitimate_empty_json_returns_empty_ok() {
         page.items.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(),
         vec!["2003", "2001"]
     );
-    let season_two = page.items.iter().find(|c| c.id == "2001").expect("season 2");
+    let season_two = page
+        .items
+        .iter()
+        .find(|c| c.id == "2001")
+        .expect("season 2");
     assert_eq!(season_two.title, "重返1993 第二季");
     assert_eq!(season_two.badge, "全 80 集");
     assert_eq!(season_two.cover_url, "https://cdn.test/2001.jpg");
@@ -422,7 +434,11 @@ fn search_returns_cards_and_legitimate_empty_json_returns_empty_ok() {
     assert_eq!(season_two.tags, vec!["穿越", "逆袭"]);
     assert_eq!(season_two.synopsis.as_deref(), Some("第二季简介"));
 
-    let embedded = page.items.iter().find(|c| c.id == "2003").expect("lynx cell");
+    let embedded = page
+        .items
+        .iter()
+        .find(|c| c.id == "2003")
+        .expect("lynx cell");
     assert_eq!(embedded.badge, "全 100 集");
     assert_eq!(embedded.cover_url, "https://cdn.test/2003.jpg");
 
@@ -509,16 +525,16 @@ fn suggest_returns_ranked_terms() {
         .expect("a request is needed");
     assert!(path.contains("count=8"), "capped at eight terms: {path}");
     assert!(path.contains("app_id=8662"), "{path}");
-    assert!(!path.contains("重返"), "the query is percent-encoded: {path}");
+    assert!(
+        !path.contains("重返"),
+        "the query is percent-encoded: {path}"
+    );
     assert!(matches!(
         suggest(&"长".repeat(81)),
         Err(EngineError::InvalidModel(_))
     ));
 
-    assert!(matches!(
-        suggest_from(""),
-        Err(EngineError::EmptyResponse)
-    ));
+    assert!(matches!(suggest_from(""), Err(EngineError::EmptyResponse)));
     // A body without a term array is a changed model, not "no suggestions".
     assert!(matches!(
         suggest_from(r#"{"code":0}"#),
@@ -635,7 +651,11 @@ fn ranking_parses_drama_and_comic_html_boards() {
     assert_eq!(position.heat, "1200 万");
     assert_eq!(position.metrics, "9.5 · 8.2 万");
     assert_eq!(
-        snapshot.positions.get("6102").expect("rank position").metrics,
+        snapshot
+            .positions
+            .get("6102")
+            .expect("rank position")
+            .metrics,
         "3.1 万"
     );
 
@@ -661,10 +681,16 @@ fn ranking_parses_drama_and_comic_html_boards() {
     assert!(second.page.has_more);
 
     // Board lookup accepts route, key and JSON kind spellings.
-    assert_eq!(RankBoard::from_slug("hot-comic-drama"), Some(RankBoard::Comic));
+    assert_eq!(
+        RankBoard::from_slug("hot-comic-drama"),
+        Some(RankBoard::Comic)
+    );
     assert_eq!(RankBoard::from_slug("comic"), Some(RankBoard::Comic));
     assert_eq!(RankBoard::from_slug("hot-drama"), Some(RankBoard::HotDrama));
-    assert_eq!(RankBoard::from_slug("rank_hot-real-drama/page"), Some(RankBoard::Real));
+    assert_eq!(
+        RankBoard::from_slug("rank_hot-real-drama/page"),
+        Some(RankBoard::Real)
+    );
     assert_eq!(RankBoard::from_slug("nope"), None);
 
     // A loader payload for another page is a pagination mismatch.
@@ -681,6 +707,86 @@ fn ranking_parses_drama_and_comic_html_boards() {
         ranking_page("", 1),
         Err(EngineError::EmptyResponse)
     ));
+}
+
+#[test]
+fn ranking_parses_the_live_bookmall_cell_shape() {
+    // Captured from GET /reading/bookapi/bookmall/cell/change/v1/
+    // (cell_id 7470092475068071998, signed guest). The live shape nests the
+    // cards under `data.cell_view.cell_data[].video_data[]`, not `data.list`.
+    let path = format!(
+        "{}/tests/fixtures/ranking_cell_change.json",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let body = std::fs::read_to_string(&path).expect("ranking cell fixture exists");
+    let page = ranking_page(&body, 1).expect("cell ranking parses");
+    assert!(!page.items.is_empty(), "cell ranking returned no cards");
+    assert!(page.has_more, "cell ranking has_more should be true");
+    assert_eq!(page.next_cursor.as_deref(), Some("10"));
+    // The first card of the captured response.
+    let first = &page.items[0];
+    assert_eq!(first.id, "7705341153675070489");
+    assert_eq!(first.title, "归国千金不好惹");
+    assert_eq!(first.episode_count, 89);
+}
+
+#[test]
+fn ranking_selector_parses_outer_and_inner_boards() {
+    // The same captured bookmall cell carries `data.cell_view.cell_selector`
+    // with the outer content rows and, under each, the inner boards.
+    let path = format!(
+        "{}/tests/fixtures/ranking_cell_change.json",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let body = std::fs::read_to_string(&path).expect("ranking cell fixture exists");
+    let selector = rank_selector_from(&body).expect("ranking selector parses");
+
+    // Outer content rows: five, in server order, `all` is selected.
+    assert_eq!(selector.outer.len(), 5);
+    let outer = |id: &str| {
+        selector
+            .outer
+            .iter()
+            .find(|d| d.id == id)
+            .unwrap_or_else(|| panic!("missing outer row {id}"))
+    };
+    assert_eq!(selector.outer_selected_id, "all");
+    assert_eq!(outer("all").label, "全部");
+    assert!(outer("all").selected);
+    assert_eq!(outer("series_album").label, "系列剧");
+    assert_eq!(outer("comic_series_rank").label, "漫剧");
+    assert_eq!(outer("human").label, "真人剧");
+    assert_eq!(outer("ai_playlet").label, "AI剧");
+    assert!(!outer("human").selected);
+
+    // Inner boards of the selected outer row (`all`): eight, in server order,
+    // `ranklist_hot_sc` is selected.
+    assert_eq!(selector.inner.len(), 8);
+    assert_eq!(selector.inner[0].id, "ranklist_hot_sc");
+    assert_eq!(selector.inner[0].label, "推荐榜");
+    assert!(selector.inner[0].selected);
+    let inner = |id: &str| {
+        selector
+            .inner
+            .iter()
+            .find(|d| d.id == id)
+            .unwrap_or_else(|| panic!("missing inner board {id}"))
+    };
+    assert_eq!(inner("ranklist_hot_play_sc").label, "热播榜");
+    assert_eq!(inner("ranklist_prestige").label, "臻果榜");
+    assert_eq!(inner("ranklist_new_rank_sc").label, "新剧榜");
+    assert_eq!(inner("ranklist_hot_search_sc").label, "热搜榜");
+    assert_eq!(inner("ranklist_chase_update").label, "追更榜");
+    assert_eq!(inner("ranklist_must_watch").label, "必看榜");
+    assert_eq!(inner("ranklist_followed").label, "收藏榜");
+    assert!(!inner("ranklist_followed").selected);
+
+    // A body with no selector is an empty switcher, not an error.
+    let empty = rank_selector_from(r#"{"code":0,"data":{"cell_view":{}}}"#)
+        .expect("missing selector is Ok");
+    assert!(empty.outer.is_empty());
+    assert!(empty.inner.is_empty());
+    assert!(empty.outer_selected_id.is_empty());
 }
 
 const PRODUCER_PROFILE: &str = r#"{
@@ -725,14 +831,8 @@ fn producer_works_excludes_unverified_candidates() {
         id: "9001".into(),
         name: "星河工作室".into(),
     };
-    let page = producer_works(
-        PRODUCER_SEARCH,
-        &expected,
-        &credits,
-        SearchKind::Short,
-        2,
-    )
-    .expect("producer search parses");
+    let page = producer_works(PRODUCER_SEARCH, &expected, &credits, SearchKind::Short, 2)
+        .expect("producer search parses");
 
     // 222 belongs to another studio and 444 has no credit row: both are search
     // false positives that the credit index removes.
@@ -755,7 +855,11 @@ fn producer_works_excludes_unverified_candidates() {
     let by_name = producer_works(PRODUCER_SEARCH, &unnamed, &credits, SearchKind::Short, 1)
         .expect("producer search parses");
     assert_eq!(
-        by_name.works.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(),
+        by_name
+            .works
+            .iter()
+            .map(|c| c.id.as_str())
+            .collect::<Vec<_>>(),
         vec!["222"],
         "a title that merely mentions the studio is not a credit"
     );
@@ -769,4 +873,48 @@ fn producer_works_excludes_unverified_candidates() {
         parse_credits(r#"{"code":7}"#),
         Err(EngineError::UpstreamRejected { code: 7 })
     ));
+}
+
+#[test]
+fn discover_categories_parse_the_live_category_front_shape() {
+    // Captured from signed GET /reading/bookapi/new_category/front/v1/. The
+    // live shape nests tabs under `data.category_tab_config.tab_list[]` with
+    // numeric `category_tab` ids (stringified) and `tab_name` labels.
+    let path = format!(
+        "{}/tests/fixtures/discover_categories_live.json",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let body = std::fs::read_to_string(&path).expect("discover categories fixture exists");
+    let tabs = categories_from(&body).expect("category front parses");
+    assert_eq!(tabs.len(), 3);
+    assert_eq!(
+        tabs.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(),
+        vec!["8", "1", "0"]
+    );
+    assert_eq!(
+        tabs.iter().map(|t| t.label.as_str()).collect::<Vec<_>>(),
+        vec!["全部", "男生", "女生"]
+    );
+}
+
+#[test]
+fn discover_feed_parses_the_live_landpage_shape() {
+    // Captured from signed POST /reading/distribution/category/landpage/v1/
+    // (ShortFilterBody). The live shape nests cards under `data.video_data[]`
+    // and paginates with `data.next_offset` (+ `data.session_id`).
+    let path = format!(
+        "{}/tests/fixtures/discover_feed_live.json",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let body = std::fs::read_to_string(&path).expect("discover feed fixture exists");
+    let page = discover_page(&body, 1).expect("landpage feed parses");
+    assert_eq!(page.items.len(), 15);
+    assert!(page.has_more);
+    assert_eq!(page.next_cursor.as_deref(), Some("15"));
+    // The first card of the captured response.
+    let first = &page.items[0];
+    assert_eq!(first.id, "7408168010982116376");
+    assert_eq!(first.title, "不轨");
+    assert_eq!(first.episode_count, 39);
+    assert!(!first.cover_url.is_empty());
 }

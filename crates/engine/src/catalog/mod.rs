@@ -21,17 +21,20 @@ pub use detail::detail_merge;
 pub use detail::EpisodeRef;
 pub use detail::ProducerInfo;
 pub use detail::SeriesDetail;
+pub use home::CatalogPage as CatalogPageDto;
 pub use home::{cell_flow_from, home_cell_feed, home_feed};
 pub use home::{CatalogPage, CategoryTab, CellFlow, SeriesCard, TopicChip};
 pub use producers::{
-    matches, parse_credits, producer_works, verified, Credits, Producer, ProducerCredit,
-    ProducerWorks,
+    matches, parse_celebrity_user_id, parse_credits, parse_user_works, parse_works_tab,
+    producer_works, search_credits_for, verified, Credits, Producer, ProducerCredit, ProducerWorks,
 };
-pub use ranking::{rank_page, ranking_feed, RankBoard, RankPosition, RankSnapshot};
+pub use ranking::{
+    rank_page, rank_selector_from, ranking_feed, RankBoard, RankBoardDescriptor, RankPosition,
+    RankSelector, RankSnapshot,
+};
 pub use related::{next_season, order_by_season, parse_related, related_works, RelatedWork};
 pub use search::{search_feed, search_feed_for, search_page, SearchKind, SearchPage};
 pub use suggest::{suggest, suggest_from, MAX_SUGGESTIONS};
-pub use home::CatalogPage as CatalogPageDto;
 
 /// Feed hosts from `RecommendationFeed.kt:392` — rotated on a transient or empty
 /// answer so a single bad edge cannot turn into an empty catalog.
@@ -60,7 +63,9 @@ impl CatalogHosts {
     /// caller could never distinguish "no results" from "nothing was asked".
     pub fn new(hosts: Vec<String>) -> Result<Self, EngineError> {
         if hosts.is_empty() {
-            return Err(EngineError::InvalidModel("catalog host list is empty".into()));
+            return Err(EngineError::InvalidModel(
+                "catalog host list is empty".into(),
+            ));
         }
         Ok(Self { hosts })
     }

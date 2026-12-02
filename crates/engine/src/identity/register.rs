@@ -85,8 +85,12 @@ pub async fn register_new() -> Result<Registration, EngineError> {
     register_new_with(&client).await
 }
 
-/// [`register_new`] against an already-built client (keeps one pool per app).
-pub async fn register_new_with(client: &HttpClient) -> Result<Registration, EngineError> {
+/// [`register_new_with`] against an explicit endpoint URL, so a test/proxy can
+/// redirect anonymous registration to a local server via `REDFRUIT_DEVICE_BASE`.
+pub async fn register_new_with_at(
+    client: &HttpClient,
+    url: &str,
+) -> Result<Registration, EngineError> {
     let mut rnd = [0u8; 32];
     {
         use rand::RngCore;
@@ -96,7 +100,12 @@ pub async fn register_new_with(client: &HttpClient) -> Result<Registration, Engi
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis() as i64)
         .unwrap_or(0);
-    register_identity_at(client, &device::url(), &device::default_device(), now, &rnd).await
+    register_identity_at(client, url, &device::default_device(), now, &rnd).await
+}
+
+/// [`register_new`] against an already-built client (keeps one pool per app).
+pub async fn register_new_with(client: &HttpClient) -> Result<Registration, EngineError> {
+    register_new_with_at(client, &device::url()).await
 }
 
 /// Register and return the persistable [`DeviceIdentity`].
