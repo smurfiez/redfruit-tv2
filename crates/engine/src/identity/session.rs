@@ -22,7 +22,11 @@ pub const EMPTY_MODEL_RECOVERY_COOLDOWN_MS: u64 = 30_000;
 /// After every playback-model route answered with an empty 200, stop asking for
 /// a while. The vendor throttles model requests per client, so a retry storm
 /// burns the whole budget and guarantees the next play also fails.
-pub const EMPTY_MODEL_BACKOFF_MS: u64 = 60_000;
+///
+/// Adaptive backoff: 15 s on the first all-empty failure, escalating to 60 s on
+/// consecutive all-empty failures, and cleared once any playable model succeeds.
+pub const EMPTY_MODEL_BACKOFF_INITIAL_MS: u64 = 15_000;
+pub const EMPTY_MODEL_BACKOFF_MAX_MS: u64 = 60_000;
 
 /// The cookie-bearing view of a session (`PlaybackDeviceSession.Profile`).
 #[derive(Clone, Debug)]
@@ -42,6 +46,8 @@ struct State {
     empty_primary_at_ms: Option<u64>,
     /// `emptyModelRecoveryAt` — shared rotation cooldown.
     recovery_at_ms: Option<u64>,
+    /// Consecutive all-models-empty failures since the last playable model.
+    consecutive_empty_models: u32,
     /// No playback-model request may run before this instant.
     models_empty_until_ms: Option<u64>,
 }
@@ -137,11 +143,13 @@ impl PlaybackDeviceSession {
     }
 
     /// `Profile.recordPlayableModel`: the identity can serve playback again, which
-    /// also ends any empty-primary pause.
+    /// also ends any empty-primary pause and resets the all-empty backoff.
     pub fn record_playable_model(&self) {
         let mut state = self.state();
         state.has_playable_model = true;
         state.empty_primary_at_ms = None;
+        state.models_empty_until_ms = None;
+        state.consecutive_empty_models = 0;
     }
 
     /// `Profile.recordEmptyPrimaryModel`.
@@ -150,18 +158,32 @@ impl PlaybackDeviceSession {
     }
 
     /// Every playback-model route answered with an empty 200. Stop asking for
-    /// [`EMPTY_MODEL_BACKOFF_MS`] so the client does not burn the vendor's
-    /// request budget on retries.
+    /// [`EMPTY_MODEL_BACKOFF_INITIAL_MS`] on the first failure, escalating to
+    /// [`EMPTY_MODEL_BACKOFF_MAX_MS`] on consecutive failures, so the client does
+    /// not burn the vendor's request budget on retries.
     pub fn note_all_models_empty(&self) {
-        self.state().models_empty_until_ms = Some(now_ms() + EMPTY_MODEL_BACKOFF_MS);
+        let mut state = self.state();
+        let backoff_ms = if state.consecutive_empty_models == 0 {
+            EMPTY_MODEL_BACKOFF_INITIAL_MS
+        } else {
+            EMPTY_MODEL_BACKOFF_MAX_MS
+        };
+        state.consecutive_empty_models = state.consecutive_empty_models.saturating_add(1);
+        state.models_empty_until_ms = Some(now_ms() + backoff_ms);
+    }
+
+    /// Remaining milliseconds in the all-models-empty backoff window, or `0` if
+    /// no backoff is active.
+    pub fn models_backoff_remaining_ms(&self) -> u64 {
+        self.state()
+            .models_empty_until_ms
+            .map(|until| until.saturating_sub(now_ms()))
+            .unwrap_or(0)
     }
 
     /// Inside the all-models-empty backoff window.
     pub fn models_backed_off(&self) -> bool {
-        self.state()
-            .models_empty_until_ms
-            .map(|until| now_ms() < until)
-            .unwrap_or(false)
+        self.models_backoff_remaining_ms() > 0
     }
 
     /// `Profile.shouldDeferPlaybackPrefetch`.

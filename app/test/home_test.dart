@@ -231,9 +231,9 @@ void main() {
     expect(harness.player.pauseCount, greaterThan(pausesBefore));
   });
 
-  testWidgets('home_left_right_debounces_stream_start_and_prewarms_neighbors', (
-    tester,
-  ) async {
+  testWidgets(
+    'home_left_right_debounces_stream_start_without_prewarming_neighbors',
+    (tester) async {
     final harness = TestHarness();
     harness.bridge.respond(
       'home_feed',
@@ -296,7 +296,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 50));
     expect(harness.bridge.callCount('start_stream_proxy'), initialStarts);
 
-    // Settling past 250ms starts only ep-3; 400ms dwell prewarms ep-4 and ep-2.
+    // Settling past 250ms starts only ep-3; 400ms dwell does not prewarm neighbors.
     await harness.advance(tester, const Duration(milliseconds: 450));
     final starts = harness.bridge.callsTo('start_stream_proxy').toList();
     expect(starts.map((c) => c.args['videoId']), <Object?>['ep-1', 'ep-3']);
@@ -305,6 +305,6 @@ void main() {
         .callsTo('prewarm_stream_proxy')
         .map((c) => c.args['videoId'])
         .toList();
-    expect(prewarms, containsAll(<String>['ep-4', 'ep-2']));
+    expect(prewarms, isEmpty);
   });
 }

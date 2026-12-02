@@ -16,6 +16,9 @@ use redfruit_engine::catalog::{detail_merge, home_feed, search_feed};
 use redfruit_engine::http::{build_http_client, HttpClient};
 use redfruit_engine::identity::register;
 use redfruit_engine::identity::{device, DeviceStore, MemoryDeviceStore, PlaybackDeviceSession};
+use redfruit_engine::playback::resolver::diag::{
+    probe_diag, register_diag_identity, DiagIdentity, DiagVariant,
+};
 use redfruit_engine::playback::{
     endpoint, select, DeviceCodecProfile, Endpoints, PlaybackResolver, StreamInfo, StreamLadder,
 };
@@ -29,6 +32,8 @@ USAGE:
 
 COMMANDS:
     resolve <VIDEO_ID>     Resolve a playable stream for one video id
+    probe-single <ID>      Probe only the single-episode VOD model route
+    probe-diag <ID>        Send 1 diagnostic playback request and dump wire headers
     home                   Fetch the home catalog feed
     search <QUERY>         Search the catalog
     detail <SERIES_ID>     Fetch one series detail with its episode list
@@ -514,6 +519,67 @@ fn run(args: &[String]) -> Result<(), String> {
                         println!("  {}  {}", card.id, card.title);
                     }
                 }
+            }
+            Ok(())
+        }
+        "probe-diag" => {
+            let video_id = rest
+                .iter()
+                .find(|arg| !arg.starts_with("--"))
+                .ok_or_else(|| "probe-diag: missing <VIDEO_ID>".to_string())?;
+            validate_numeric_id("video id", video_id)?;
+            let variant_raw = flag_value(rest, "--variant")
+                .ok_or_else(|| "probe-diag: missing --variant <NAME>".to_string())?;
+            let variant = DiagVariant::parse(&variant_raw)?;
+            let identity_file = flag_value(rest, "--identity-file");
+            let cookie_override = flag_value(rest, "--cookie");
+            run_probe_diag(
+                video_id,
+                variant,
+                identity_file.as_deref(),
+                cookie_override.as_deref(),
+            )?;
+            Ok(())
+        }
+        "probe-single" => {
+            let video_id = rest
+                .iter()
+                .find(|arg| !arg.starts_with("--"))
+                .ok_or_else(|| "probe-single: missing <VIDEO_ID>".to_string())?;
+            validate_numeric_id("video id", video_id)?;
+            let max_quality = flag_value(rest, "--quality")
+                .map(|raw| parse_u32("--quality", &raw))
+                .transpose()?
+                .unwrap_or(1080);
+            let ladder = probe_single_stream(video_id, max_quality, !no_hevc)?;
+            let profile = DeviceCodecProfile {
+                supports_hevc: !no_hevc,
+                max_height: 1080,
+            };
+            let chosen = select(&ladder.renditions, &profile, max_quality as i32)
+                .ok_or_else(|| "resolver returned no playable rendition".to_string())?;
+            let stream = StreamInfo::from(chosen);
+            if json {
+                let payload = serde_json::json!({
+                    "url": stream.url,
+                    "quality": stream.quality,
+                    "key": stream.key,
+                    "backup_url": stream.backup_url,
+                    "route": ladder.route_used,
+                    "renditions": ladder.renditions.len(),
+                });
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&payload).map_err(|e| e.to_string())?
+                );
+            } else {
+                println!(
+                    "OK route={} renditions={}",
+                    ladder.route_used,
+                    ladder.renditions.len()
+                );
+                println!("{}", stream.url);
+                println!("  quality {}", stream.quality);
             }
             Ok(())
         }
@@ -1131,6 +1197,98 @@ fn resolve_stream(
         false,
     ))
     .map_err(|e| e.to_string())
+}
+
+fn probe_single_stream(
+    video_id: &str,
+    max_quality: u32,
+    prefer_hevc: bool,
+) -> Result<StreamLadder, String> {
+    let client = build_http_client(8_000).map_err(|e| e.to_string())?;
+    let store: Arc<dyn DeviceStore> = Arc::new(MemoryDeviceStore::new(None));
+    let session = PlaybackDeviceSession::new(store, device_base());
+    let endpoints = Endpoints::from_base(&model_base());
+    let resolver = PlaybackResolver::with_endpoints(&session, &client, endpoints);
+    let profile = DeviceCodecProfile {
+        supports_hevc: prefer_hevc,
+        max_height: 1080,
+    };
+    block_on(resolver.probe_single(
+        &RequestScope::foreground(),
+        video_id,
+        profile,
+        max_quality as i32,
+    ))
+    .map_err(|e| e.to_string())
+}
+
+fn run_probe_diag(
+    video_id: &str,
+    variant: DiagVariant,
+    identity_file: Option<&str>,
+    cookie_override: Option<&str>,
+) -> Result<(), String> {
+    let diag_id: DiagIdentity = match identity_file {
+        Some(path) if std::path::Path::new(path).exists() => {
+            let raw = std::fs::read_to_string(path)
+                .map_err(|e| format!("failed to read identity file {path}: {e}"))?;
+            serde_json::from_str(&raw)
+                .map_err(|e| format!("invalid identity file {path}: {e}"))?
+        }
+        _ => {
+            let reg = block_on(register_diag_identity(&device_base(), variant))
+                .map_err(|e| format!("registration failed: {e}"))?;
+            if let Some(path) = identity_file {
+                let json = serde_json::to_string_pretty(&reg).map_err(|e| e.to_string())?;
+                std::fs::write(path, json)
+                    .map_err(|e| format!("failed to write identity file {path}: {e}"))?;
+            }
+            reg
+        }
+    };
+
+    let report = block_on(probe_diag(
+        &model_base(),
+        video_id,
+        variant,
+        &diag_id,
+        cookie_override,
+    ))
+    .map_err(|e| e.to_string())?;
+
+    println!(
+        "variant={} target={} {} http={} status={}",
+        report.variant, report.method, report.target, report.http_version, report.status
+    );
+    println!(
+        "identity: device_id={} install_id={} has_device_token={} reg_cookies={:?}",
+        diag_id.device_id,
+        diag_id.install_id,
+        !diag_id.device_token.is_empty(),
+        diag_id
+            .cookies
+            .iter()
+            .map(|(k, _)| k.as_str())
+            .collect::<Vec<_>>()
+    );
+    if !report.cookie_names_sent.is_empty() || !report.extra_headers_sent.is_empty() {
+        println!(
+            "sent_extras: cookies={:?} headers={:?}",
+            report.cookie_names_sent, report.extra_headers_sent
+        );
+    }
+    println!("response_headers ({}):", report.headers.len());
+    for (name, value) in &report.headers {
+        println!("  {name}: {value}");
+    }
+    println!("body_len={}", report.body_len);
+    if report.body_len > 0 {
+        println!("body_preview={:?}", report.body_preview);
+    }
+    if let Some(count) = report.rendition_count {
+        println!("renditions={count}");
+    }
+    Ok(())
 }
 
 /// Resolve the same episode several times through one playback identity, to

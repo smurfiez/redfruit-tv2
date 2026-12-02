@@ -23,6 +23,8 @@ use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate};
 const REGISTER_PATH: &str = "/service/2/device_register/";
 /// The resolver's primary V5 POST (SDK 7.4.3.32 `player` scene).
 const PRIMARY_PATH: &str = "/novel/player/multi_video_model/player/v1";
+/// The single-episode VOD model POST (`legacy_single`).
+const SINGLE_PATH: &str = "/novel/player/video_model/v1";
 /// The legacy `preload` scene, kept as the alternate-host fallback.
 const PRELOAD_PATH: &str = "/novel/player/multi_video_model/preload/v1";
 const VIDEO_TAB_PATH: &str = "/reading/bookapi/video_tab/multi_video_model/v1/";
@@ -506,11 +508,12 @@ async fn speculative_prefetch_never_triggers_fallback_or_registration() {
 #[tokio::test]
 async fn empty_primary_and_tab_falls_back_to_preload_alt_host() {
     let server = MockServer::start().await;
-    // The primary (player) and the video_tab fallback both answer empty; the
-    // alternate host's legacy `preload` POST carries the model.
+    // The primary (player) returns a non-empty body without a usable rendition
+    // (wrong episode), and video_tab answers empty, so the resolver still
+    // checks the alternate host's legacy `preload` POST.
     Mock::given(method("POST"))
         .and(path(PRIMARY_PATH))
-        .respond_with(ResponseTemplate::new(200).set_body_string(""))
+        .respond_with(ResponseTemplate::new(200).set_body_string(preload_model("999")))
         .mount(&server)
         .await;
     Mock::given(method("GET"))
@@ -550,4 +553,211 @@ async fn empty_primary_and_tab_falls_back_to_preload_alt_host() {
     assert_eq!("v5_alt_host", ladder.route_used);
     assert_eq!(2, ladder.renditions.len());
     assert_eq!("https://cdn.test/1001-1080.mp4", ladder.renditions[0].url);
+}
+
+#[tokio::test]
+async fn all_empty_primary_single_and_tab_stops_before_alt_hosts() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path(PRIMARY_PATH))
+        .respond_with(ResponseTemplate::new(200).set_body_string(""))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path(SINGLE_PATH))
+        .respond_with(ResponseTemplate::new(200).set_body_string(""))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(VIDEO_TAB_PATH))
+        .respond_with(ResponseTemplate::new(200).set_body_string(""))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path(PRELOAD_PATH))
+        .respond_with(ResponseTemplate::new(200).set_body_string(preload_model(VIDEO_ID)))
+        .mount(&server)
+        .await;
+
+    let playback = session(Some(identity("1111", "2222")), &server);
+    let http = reqwest::Client::new();
+    let uri = server.uri();
+    let resolver = PlaybackResolver::with_endpoints(
+        &playback,
+        &http,
+        Endpoints {
+            ladder_base: uri.clone(),
+            video_tab_base: uri.clone(),
+            alt_hosts: vec![uri],
+        },
+    );
+    let error = resolver
+        .resolve(
+            &RequestScope::foreground(),
+            VIDEO_ID,
+            hevc_device(),
+            1080,
+            false,
+        )
+        .await
+        .expect_err("all-empty must stop before alt_hosts");
+
+    assert!(
+        matches!(error, redfruit_engine::error::EngineError::EmptyResponse),
+        "got {error:?}"
+    );
+    let recorded = requests(&server).await;
+    assert_eq!(3, recorded.len(), "primary + single + video_tab only");
+    assert_eq!(
+        0,
+        recorded
+            .iter()
+            .filter(|req| req.url.path() == PRELOAD_PATH)
+            .count(),
+        "must not sweep alt_hosts when !saw_body"
+    );
+    assert!(playback.models_backed_off());
+}
+
+#[tokio::test]
+async fn post_rotation_recovery_retry_only_hits_primary() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path(PRIMARY_PATH))
+        .respond_with(ResponseTemplate::new(200).set_body_string(""))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path(SINGLE_PATH))
+        .respond_with(ResponseTemplate::new(200).set_body_string(""))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(VIDEO_TAB_PATH))
+        .respond_with(ResponseTemplate::new(200).set_body_string(""))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path(PRELOAD_PATH))
+        .respond_with(ResponseTemplate::new(200).set_body_string(preload_model(VIDEO_ID)))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path(REGISTER_PATH))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_string(r#"{"device_id":"9999","install_id":"10000","new_user":1}"#),
+        )
+        .mount(&server)
+        .await;
+
+    let playback = session(Some(identity("1111", "2222")), &server);
+    playback.record_playable_model();
+    let http = reqwest::Client::new();
+    let uri = server.uri();
+    let resolver = PlaybackResolver::with_endpoints(
+        &playback,
+        &http,
+        Endpoints {
+            ladder_base: uri.clone(),
+            video_tab_base: uri.clone(),
+            alt_hosts: vec![uri],
+        },
+    );
+    let error = resolver
+        .resolve(
+            &RequestScope::foreground(),
+            VIDEO_ID,
+            hevc_device(),
+            1080,
+            false,
+        )
+        .await
+        .expect_err("empty primary after rotation must stop without fallback");
+
+    assert!(
+        matches!(error, redfruit_engine::error::EngineError::EmptyResponse),
+        "got {error:?}"
+    );
+    let recorded = requests(&server).await;
+    let count = |p: &str| recorded.iter().filter(|r| r.url.path() == p).count();
+    assert_eq!(2, count(PRIMARY_PATH), "initial primary + rotated primary");
+    assert_eq!(1, count(SINGLE_PATH), "single runs only before rotation");
+    assert_eq!(1, count(VIDEO_TAB_PATH), "video_tab runs only before rotation");
+    assert_eq!(1, count(REGISTER_PATH), "one rotation");
+    assert_eq!(0, count(PRELOAD_PATH), "alt_hosts never runs on empty");
+    assert!(playback.models_backed_off());
+}
+
+#[tokio::test]
+async fn adaptive_backoff_escalates_and_clears_on_playable_model() {
+    let server = MockServer::start().await;
+    let playback = session(Some(identity("1111", "2222")), &server);
+
+    assert!(!playback.models_backed_off());
+    assert_eq!(0, playback.models_backoff_remaining_ms());
+
+    // First all-empty failure -> 15 s backoff.
+    playback.note_all_models_empty();
+    assert!(playback.models_backed_off());
+    let first_ms = playback.models_backoff_remaining_ms();
+    assert!(
+        (10_000..=15_000).contains(&first_ms),
+        "expected ~15s initial backoff, got {first_ms}ms"
+    );
+
+    // Consecutive all-empty failure -> escalates to 60 s backoff.
+    playback.note_all_models_empty();
+    let second_ms = playback.models_backoff_remaining_ms();
+    assert!(
+        (50_000..=60_000).contains(&second_ms),
+        "expected ~60s escalated backoff, got {second_ms}ms"
+    );
+
+    // Backed-off resolve must fail immediately without touching the network.
+    Mock::given(method("POST"))
+        .and(path(PRIMARY_PATH))
+        .respond_with(ResponseTemplate::new(200).set_body_string(preload_model(VIDEO_ID)))
+        .mount(&server)
+        .await;
+    let http = reqwest::Client::new();
+    let resolver =
+        PlaybackResolver::with_endpoints(&playback, &http, Endpoints::pinned(&server.uri()));
+    let err = resolver
+        .resolve(
+            &RequestScope::foreground(),
+            VIDEO_ID,
+            hevc_device(),
+            1080,
+            false,
+        )
+        .await
+        .expect_err("backed-off resolve must short-circuit");
+    assert!(matches!(err, redfruit_engine::error::EngineError::EmptyResponse));
+    assert!(requests(&server).await.is_empty());
+
+    // Playable model clears backoff and resets the escalation counter.
+    playback.record_playable_model();
+    assert!(!playback.models_backed_off());
+    assert_eq!(0, playback.models_backoff_remaining_ms());
+
+    let ladder = resolver
+        .resolve(
+            &RequestScope::foreground(),
+            VIDEO_ID,
+            hevc_device(),
+            1080,
+            false,
+        )
+        .await
+        .expect("resolve succeeds once backoff cleared");
+    assert_eq!("v5_player", ladder.route_used);
+
+    // Next failure starts back at the initial 15 s backoff, not 60 s.
+    playback.note_all_models_empty();
+    let reset_ms = playback.models_backoff_remaining_ms();
+    assert!(
+        (10_000..=15_000).contains(&reset_ms),
+        "expected reset to ~15s backoff, got {reset_ms}ms"
+    );
 }

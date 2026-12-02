@@ -1434,9 +1434,12 @@ impl EngineApi for RealEngine {
                 max_height: height,
             };
             let session = self.playback_session().await;
-            // A session whose last primary came back empty is paused instead of
-            // hammering the model endpoint.
-            if session.should_defer_prefetch(now_ms().max(0) as u64) {
+            // A session whose last primary came back empty or is in the
+            // all-models-empty backoff window pauses instead of hammering the
+            // model endpoint.
+            if session.should_defer_prefetch(now_ms().max(0) as u64)
+                || session.models_backed_off()
+            {
                 return Ok(());
             }
             let speculative = self.device_identity().is_some();

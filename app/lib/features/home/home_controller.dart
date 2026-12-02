@@ -250,7 +250,7 @@ class HomeController extends StateNotifier<HomeState> {
   /// How long Left/Right moves settle before kicking off `startStreamProxy`.
   static const Duration previewDebounce = Duration(milliseconds: 250);
 
-  /// How long the focused drama must stay put before related works/prewarm.
+  /// How long the focused drama must stay put before loading related works.
   static const Duration dwell = Duration(milliseconds: 400);
 
   /// How often a ready preview writes its checkpoint.
@@ -626,7 +626,6 @@ class HomeController extends StateNotifier<HomeState> {
     _dwellTimer = Timer(dwell, () {
       if (_disposed || generation != _previewGeneration) return;
       unawaited(_fetchRelated(card.id, relatedGeneration));
-      unawaited(_prewarmAdjacent(generation));
     });
   }
 
@@ -677,28 +676,6 @@ class HomeController extends StateNotifier<HomeState> {
           ),
         ),
       );
-    }
-  }
-
-  Future<void> _prewarmAdjacent(int generation) async {
-    final settings = _ref.read(settingsProvider);
-    final probe = await _probe();
-    if (_disposed || generation != _previewGeneration) return;
-    final candidates = <SeriesCardDto?>[state.nextDrama, state.previousDrama];
-    for (final candidate in candidates) {
-      final videoId = candidate?.firstEpisodeId;
-      if (candidate == null || videoId == null || videoId.isEmpty) continue;
-      if (_disposed || generation != _previewGeneration) return;
-      try {
-        await _bridge.prewarmStreamProxy(
-          videoId: videoId,
-          maxQuality: settings.defaultQuality,
-          supportsHevc: probe.supportsHevc,
-          maxHeight: 1080,
-        );
-      } catch (_) {
-        // Warming is speculative; failures must stay invisible.
-      }
     }
   }
 

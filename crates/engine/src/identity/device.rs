@@ -317,20 +317,22 @@ fn body_json(device: &BTreeMap<String, String>, now: i64, rnd: &[u8; 32]) -> Str
     let resolution = pick(device, "resolution")
         .unwrap_or("1440x2560")
         .replace('*', "x");
+    let reg_version_code = pick_int(device, "reg_version_code", 73932);
+    let reg_version_name = pick(device, "reg_version_name").unwrap_or("7.3.9.32");
 
     let mut header = String::new();
     write_json_object(
         &mut header,
         &[
             ("display_name", Json::Str("红果免费短剧")),
-            ("update_version_code", Json::Num(73932)),
-            ("manifest_version_code", Json::Num(73932)),
-            ("app_version_minor", Json::Str("7.3.9.32")),
+            ("update_version_code", Json::Num(reg_version_code)),
+            ("manifest_version_code", Json::Num(reg_version_code)),
+            ("app_version_minor", Json::Str(reg_version_name)),
             ("aid", Json::Num(8662)),
             ("channel", Json::Str(pick(device, "channel").unwrap_or("69310258a"))),
             ("package", Json::Str("com.phoenix.read")),
-            ("app_version", Json::Str("7.3.9.32")),
-            ("version_code", Json::Num(73932)),
+            ("app_version", Json::Str(reg_version_name)),
+            ("version_code", Json::Num(reg_version_code)),
             ("sdk_version", Json::Str("3.7.0-rc.34-fanqie-xiaoshuo")),
             ("sdk_target_version", Json::Num(29)),
             ("git_hash", Json::Str("3a88f4e")),
@@ -347,7 +349,11 @@ fn body_json(device: &BTreeMap<String, String>, now: i64, rnd: &[u8; 32]) -> Str
             ("device_brand", Json::Str(brand_key.unwrap_or("SAMSUNG"))),
             (
                 "device_manufacturer",
-                Json::Str(brand_key.unwrap_or("Intel")),
+                Json::Str(
+                    pick(device, "device_manufacturer")
+                        .or(brand_key)
+                        .unwrap_or("Intel"),
+                ),
             ),
             (
                 "cpu_abi",
