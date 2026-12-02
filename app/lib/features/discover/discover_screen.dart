@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Discover: category tabs, collapsible topic filters and a paged poster grid.
 
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -27,18 +28,22 @@ class _DiscoverScreenState extends ConsumerState<DiscoverScreen> {
   late final DiscoverController _controller;
   final List<FocusNode> _categoryNodes = <FocusNode>[];
   final FocusNode _filtersNode = FocusNode(debugLabel: 'discover-filters');
+  final ScrollController _gridScrollController = ScrollController();
   bool _disposing = false;
 
   @override
   void initState() {
     super.initState();
     _controller = ref.read(discoverControllerProvider.notifier);
+    _gridScrollController.addListener(_onGridScroll);
     _controller.attach();
   }
 
   @override
   void dispose() {
     _disposing = true;
+    _gridScrollController.removeListener(_onGridScroll);
+    _gridScrollController.dispose();
     _controller.detach();
     for (final node in _categoryNodes) {
       node.dispose();
@@ -46,6 +51,25 @@ class _DiscoverScreenState extends ConsumerState<DiscoverScreen> {
     _categoryNodes.clear();
     _filtersNode.dispose();
     super.dispose();
+  }
+
+  void _onGridScroll() {
+    if (_disposing || !_gridScrollController.hasClients) return;
+    if (_gridScrollController.position.extentAfter >= 600) return;
+    final state = ref.read(discoverControllerProvider);
+    if (state.status != DiscoverStatus.ready ||
+        !state.hasMore ||
+        state.loadingMore ||
+        state.loadMoreFailed) {
+      return;
+    }
+    unawaited(_controller.loadMore());
+  }
+
+  void _resetGridScroll() {
+    if (_gridScrollController.hasClients) {
+      _gridScrollController.jumpTo(0);
+    }
   }
 
   FocusNode _categoryNode(int index) {
@@ -110,9 +134,14 @@ class _DiscoverScreenState extends ConsumerState<DiscoverScreen> {
                         autofocus:
                             state.categories[index].id == state.categoryId,
                         focusNode: _categoryNode(index),
-                        onSelect: () => _controller.selectCategory(
-                          state.categories[index].id,
-                        ),
+                        onSelect: () {
+                          _resetGridScroll();
+                          unawaited(
+                            _controller.selectCategory(
+                              state.categories[index].id,
+                            ),
+                          );
+                        },
                         onMoveLeft: () => _moveCategory(index, -1),
                         onMoveRight: () => _moveCategory(index, 1),
                       ),
@@ -154,14 +183,20 @@ class _DiscoverScreenState extends ConsumerState<DiscoverScreen> {
                     key: const ValueKey<String>('discover-topic-all'),
                     label: l10n.discoverAll,
                     selected: state.topicId == null,
-                    onSelect: () => _controller.selectTopic(null),
+                    onSelect: () {
+                      _resetGridScroll();
+                      unawaited(_controller.selectTopic(null));
+                    },
                   ),
                   for (final topic in state.topics)
                     _TvChip(
                       key: ValueKey<String>('discover-topic-${topic.id}'),
                       label: topic.label,
                       selected: state.topicId == topic.id,
-                      onSelect: () => _controller.selectTopic(topic.id),
+                      onSelect: () {
+                        _resetGridScroll();
+                        unawaited(_controller.selectTopic(topic.id));
+                      },
                     ),
                 ],
               ),
@@ -224,11 +259,12 @@ class _DiscoverScreenState extends ConsumerState<DiscoverScreen> {
         // AppleTvFocusCard reserves 10 px of breathing room on every side.
         final cardWidth = math.max(cellWidth - 20, 40.0);
         final cardHeight = math.max(cellHeight - 20, 40.0);
-        final showLoadMore =
-            state.hasMore || state.loadMoreFailed || state.loadingMore;
+        final showLoadMore = state.loadMoreFailed;
         final itemCount = state.items.length + (showLoadMore ? 1 : 0);
 
         return GridView.builder(
+          key: const ValueKey<String>('discover-grid'),
+          controller: _gridScrollController,
           padding: const EdgeInsets.fromLTRB(
             sidePadding,
             6,

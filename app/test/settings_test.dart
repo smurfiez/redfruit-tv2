@@ -2,6 +2,7 @@
 // Settings: theme, glass, quality and language apply live and persist.
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:redfruit_tv/data/settings_store.dart';
 import 'package:redfruit_tv/design/liquid_glass.dart';
@@ -144,6 +145,72 @@ void main() {
         findsOneWidget,
       );
       expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'settings_playback_toggles_reachable_down_from_1080p',
+    (WidgetTester tester) async {
+      final h = TestHarness();
+      await h.pump(tester, const SettingsScreen());
+
+      await tester.tap(
+        find.byKey(const ValueKey<String>('settings-section-playback')),
+      );
+      await tester.pumpAndSettle();
+
+      // Start on 1080p quality chip (rightmost chip in Quality row).
+      final Finder quality1080 = find.byKey(
+        const ValueKey<String>('settings-quality-1080'),
+      );
+      tester
+          .widget<Focus>(
+            find
+                .descendant(of: quality1080, matching: find.byType(Focus))
+                .first,
+          )
+          .focusNode!
+          .requestFocus();
+      await tester.pumpAndSettle();
+
+      final expectedKeys = <String>[
+        'settings-toggle-auto-downgrade',
+        'settings-toggle-home-autoplay',
+        'settings-toggle-auto-next',
+        'settings-toggle-cross-season',
+        'settings-toggle-progress-strip',
+      ];
+      for (final key in expectedKeys) {
+        await h.press(tester, LogicalKeyboardKey.arrowDown);
+        final primary = tester.binding.focusManager.primaryFocus;
+        expect(
+          tester.widget<Focus>(find.byKey(ValueKey<String>(key))).focusNode,
+          same(primary),
+          reason: 'DOWN must land on $key without skipping',
+        );
+        await h.press(tester, LogicalKeyboardKey.select);
+      }
+
+      final after = h.container.read(settingsProvider);
+      expect(after.autoDowngradeQuality, isFalse);
+      expect(after.homeAutoPlay, isFalse);
+      expect(after.autoNextEpisode, isFalse);
+      expect(after.crossSeasonAutoPlay, isTrue);
+      expect(after.persistentProgressStrip, isTrue);
+
+      // DOWN from Persistent Progress Strip lands on Speed, UP returns to it.
+      await h.press(tester, LogicalKeyboardKey.arrowDown);
+      expect(
+        tester.binding.focusManager.primaryFocus?.debugLabel,
+        isNot('settings-toggle-progress-strip'),
+      );
+      await h.press(tester, LogicalKeyboardKey.arrowUp);
+      expect(
+        tester.widget<Focus>(
+          find.byKey(const ValueKey<String>('settings-toggle-progress-strip')),
+        ).focusNode,
+        same(tester.binding.focusManager.primaryFocus),
+      );
     },
   );
 }

@@ -227,7 +227,8 @@ async fn empty_200_on_preload_falls_back_to_v5_video_tab_get_without_stub() {
     assert_eq!(720, ladder.renditions[0].quality);
 
     let recorded = requests(&server).await;
-    assert_eq!(2, recorded.len());
+    // primary POST -> single-episode model POST (unmounted here, 404) -> tab GET
+    assert_eq!(3, recorded.len());
     let tab = recorded
         .iter()
         .find(|request| request.method.as_str() == "GET")

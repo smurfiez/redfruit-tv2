@@ -526,3 +526,77 @@ async fn playback_registers_instead_of_using_static_vendor_identity() {
         "the static vendor identity must never skip registration"
     );
 }
+
+#[tokio::test]
+async fn discover_feed_paginates_with_top_level_offset_and_session() {
+    let _guard = seam().await;
+    let server = MockServer::start().await;
+    mount_register(&server).await;
+
+    // Page 1 (offset 0) -> returns next_offset 18 + session_id "sess-p1"
+    Mock::given(method("POST"))
+        .and(path(vendor::DISCOVER_LANDPAGE_PATH))
+        .and(wiremock::matchers::body_partial_json(serde_json::json!({
+            "offset": 0,
+            "limit": 18,
+            "session_id": ""
+        })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "code": 0,
+            "data": {
+                "has_more": true,
+                "next_offset": 18,
+                "session_id": "sess-p1",
+                "video_data": [
+                    {"series_id": "101", "title": "Page One Pick", "episode_cnt": 10}
+                ]
+            }
+        })))
+        .mount(&server)
+        .await;
+
+    // Page 2 (offset 18, session_id "sess-p1") -> returns next_offset 36
+    Mock::given(method("POST"))
+        .and(path(vendor::DISCOVER_LANDPAGE_PATH))
+        .and(wiremock::matchers::body_partial_json(serde_json::json!({
+            "offset": 18,
+            "limit": 18,
+            "session_id": "sess-p1"
+        })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "code": 0,
+            "data": {
+                "has_more": true,
+                "next_offset": 36,
+                "session_id": "sess-p1",
+                "video_data": [
+                    {"series_id": "202", "title": "Page Two Pick", "episode_cnt": 20}
+                ]
+            }
+        })))
+        .mount(&server)
+        .await;
+
+    std::env::set_var("REDFRUIT_API_BASE", server.uri());
+    std::env::set_var(
+        "REDFRUIT_DEVICE_BASE",
+        format!("{}/service/2/device_register/", server.uri()),
+    );
+
+    let engine = RealEngine::new().expect("engine");
+    let page1 = engine
+        .discover_feed("all".into(), None, 1, None)
+        .await
+        .expect("page 1");
+    assert_eq!(page1.items.len(), 1);
+    assert_eq!(page1.items[0].id, "101");
+    assert_eq!(page1.next_cursor.as_deref(), Some("18:sess-p1"));
+
+    let page2 = engine
+        .discover_feed("all".into(), None, 2, page1.next_cursor)
+        .await
+        .expect("page 2");
+    assert_eq!(page2.items.len(), 1);
+    assert_eq!(page2.items[0].id, "202");
+    assert_eq!(page2.next_cursor.as_deref(), Some("36:sess-p1"));
+}

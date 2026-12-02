@@ -29,7 +29,9 @@ use serde_json::Value;
 use super::endpoint::{self, Endpoints};
 use super::parse::{self, Rendition, StreamLadder};
 use super::select::{self, DeviceCodecProfile};
+use crate::crypto::player_signature::PlayerSignature;
 use crate::crypto::signer_v5::{SignedRequest, V5Signer};
+use crate::crypto::Signer;
 use crate::error::EngineError;
 use crate::http::HttpClient;
 use crate::identity::device::{self, DeviceIdentity};
@@ -41,6 +43,8 @@ pub const ROUTE_PLAYER: &str = "v5_player";
 pub const ROUTE_PRELOAD: &str = "v5_preload";
 pub const ROUTE_VIDEO_TAB: &str = "v5_video_tab";
 pub const ROUTE_ALT_HOST: &str = "v5_alt_host";
+/// Single-episode VOD model route (`ContentRepository.singleVideoModel`).
+pub const ROUTE_SINGLE: &str = "legacy_single";
 
 /// Largest playback model body the resolver will buffer
 /// (`MobilePlayback.ladder` rejects anything beyond 2 MiB).
@@ -114,6 +118,12 @@ impl<'a> PlaybackResolver<'a> {
         } else {
             self.session.get_or_register(self.http, scope).await?
         };
+
+        // A closed model window means every route already answered with an empty
+        // 200. Retrying inside it only burns the vendor's request budget.
+        if self.session.models_backed_off() {
+            return Err(EngineError::EmptyResponse);
+        }
 
         match self
             .attempt(
@@ -209,7 +219,32 @@ impl<'a> PlaybackResolver<'a> {
             });
         }
 
-        // ---- Attempt 2a: V5 `video_tab` GET -------------------------------
+        // ---- Attempt 2a: single-episode VOD model -------------------------
+        // A different endpoint and signature family from the multi-video model,
+        // so a route/identity restriction or rotation on one path does not
+        // necessarily affect this one.
+        match self.single_video_model(scope, video_id, identity).await {
+            Ok(answer) => {
+                if answer.body {
+                    saw_body = true;
+                }
+                if let Some(model) = answer.model {
+                    if let Some(ladder) = build_ladder(
+                        video_id,
+                        &model,
+                        profile,
+                        max_quality,
+                        ROUTE_SINGLE,
+                    ) {
+                        return Ok(ladder);
+                    }
+                }
+            }
+            Err(EngineError::UpstreamRejected { .. }) | Err(EngineError::RateLimited { .. }) => {}
+            Err(_) => {}
+        }
+
+        // ---- Attempt 2b: V5 `video_tab` GET -------------------------------
         match self.video_tab(scope, video_id, identity).await {
             Ok(answer) => {
                 if answer.body {
@@ -266,11 +301,13 @@ impl<'a> PlaybackResolver<'a> {
             }
         }
 
-        Err(if saw_body {
-            EngineError::NoPlayableSource
-        } else {
-            EngineError::EmptyResponse
-        })
+        if !saw_body {
+            // Every route answered with an empty 200. The vendor throttles model
+            // requests per client, so the next attempt waits for the backoff.
+            self.session.note_all_models_empty();
+            return Err(EngineError::EmptyResponse);
+        }
+        Err(EngineError::NoPlayableSource)
     }
 
     // ------------------------------------------------------------------ routes
@@ -351,6 +388,11 @@ impl<'a> PlaybackResolver<'a> {
             .http
             .post(&signed.url)
             .header(reqwest::header::CONTENT_ENCODING, "gzip")
+            .header(reqwest::header::ACCEPT, "application/json")
+            .header(
+                reqwest::header::USER_AGENT,
+                endpoint::system_http_agent(&values),
+            )
             .body(body);
         for (name, value) in &signed.headers {
             request = request.header(name.as_str(), value.as_str());
@@ -409,6 +451,102 @@ impl<'a> PlaybackResolver<'a> {
             body: true,
             model,
             route: None,
+        })
+    }
+
+    /// Single-episode VOD model (`ContentRepository.singleVideoModel`).
+    ///
+    /// Uses the 7.3.5.32 Gorgon/Argus/Ladon signer, a different signature family
+    /// from the V5 multi-video model, and only the single-episode fields. Served
+    /// anonymously; it must never mix in account cookies or the V5 envelope.
+    async fn single_video_model(
+        &self,
+        scope: &RequestScope,
+        video_id: &str,
+        identity: &DeviceIdentity,
+    ) -> Result<ModelAnswer, EngineError> {
+        const ALLOWED: [&str; 20] = [
+            "ac",
+            "channel",
+            "aid",
+            "app_name",
+            "version_code",
+            "version_name",
+            "device_platform",
+            "os",
+            "ssmix",
+            "device_type",
+            "device_brand",
+            "language",
+            "os_api",
+            "os_version",
+            "manifest_version_code",
+            "resolution",
+            "dpi",
+            "update_version_code",
+            "device_id",
+            "iid",
+        ];
+        let now = now_ms();
+        let mut profile: BTreeMap<String, String> = device_values(identity)
+            .into_iter()
+            .filter(|(key, _)| ALLOWED.contains(&key.as_str()))
+            .collect();
+        for key in [
+            "version_code",
+            "version_name",
+            "manifest_version_code",
+            "update_version_code",
+        ] {
+            let value = if key == "version_name" { "7.3.5.32" } else { "73532" };
+            profile.insert(key.to_string(), value.to_string());
+        }
+        profile.insert("_rticket".to_string(), now.to_string());
+        let values: crate::crypto::DeviceMap = profile.into_iter().collect();
+        let query = Signer::encode_query(&values);
+        let payload = format!(
+            r#"{{"biz_param":{{"need_all_video_definition":true,"video_platform":3}},"content_type":1,"video_id":"{video_id}"}}"#
+        );
+        let base = endpoint::single_model_endpoint(&self.endpoints.ladder_base);
+        let url = format!("{base}?{query}");
+        let ua = crate::crypto::VIDEO_UA.replace("/71332", "/73532");
+        let nonce: [u8; 11] = rand::random();
+        let signature = PlayerSignature.headers(
+            &query,
+            Some(payload.as_bytes()),
+            &identity.device_id,
+            now,
+            &nonce,
+        );
+
+        let mut request = self
+            .http
+            .post(&url)
+            .header(reqwest::header::USER_AGENT, ua)
+            .header(reqwest::header::ACCEPT, "application/json")
+            .header("Sdk-Version", "2")
+            .header("X-XS-From-Web", "0")
+            .header(
+                reqwest::header::CONTENT_TYPE,
+                "application/json; charset=utf-8",
+            )
+            .body(payload);
+        for (name, value) in &signature {
+            request = request.header(name.as_str(), value.as_str());
+        }
+
+        let Some(root) = self.fetch_root(scope, request).await? else {
+            return Ok(ModelAnswer {
+                body: false,
+                model: None,
+                route: Some(ROUTE_SINGLE),
+            });
+        };
+        let model = root.get("data").and_then(single_model);
+        Ok(ModelAnswer {
+            body: true,
+            model,
+            route: Some(ROUTE_SINGLE),
         })
     }
 
@@ -632,6 +770,24 @@ fn gzip_json(payload: &str) -> Vec<u8> {
     encoder
         .finish()
         .expect("gzip into an in-memory buffer cannot fail")
+}
+
+/// Read `data.video_model` from a single-episode model answer
+/// (`ContentRepository.singleVideoModel`): object, JSON string, base64 JSON, or
+/// the flat `data` object itself when it carries `video_list`.
+fn single_model(data: &Value) -> Option<Value> {
+    if let Some(encoded) = data.get("video_model") {
+        if let Some(model) = parse::object_value(encoded) {
+            return Some(model);
+        }
+        if let Some(text) = encoded.as_str() {
+            let bytes = crate::crypto::b64_decode(text);
+            if let Ok(model) = serde_json::from_slice::<Value>(&bytes) {
+                return Some(model);
+            }
+        }
+    }
+    data.get("video_list").map(|_| data.clone())
 }
 
 /// Build a ladder from one model body, or `None` when the model has no usable

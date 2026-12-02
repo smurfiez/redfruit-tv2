@@ -17,6 +17,8 @@ import 'package:redfruit_tv/design/theme_tokens.dart';
 import 'package:redfruit_tv/di.dart';
 import 'package:redfruit_tv/features/discover/discover_screen.dart';
 import 'package:redfruit_tv/features/home/home_screen.dart';
+import 'package:redfruit_tv/features/ranking/ranking_screen.dart';
+import 'package:redfruit_tv/features/settings/settings_screen.dart';
 
 void main() {
   late AppDatabase database;
@@ -161,5 +163,80 @@ void main() {
     final context = tester.element(find.byType(Scaffold).first);
     expect(RedfruitTokens.of(context).preset, AppThemePreset.daylight);
     expect(Theme.of(context).brightness, Brightness.light);
+  });
+
+  testWidgets('UP escapes to GlassPillNavBar across Discover, Rankings and Settings', (
+    tester,
+  ) async {
+    await pumpApp(tester);
+
+    // Move up to nav bar from Home hero.
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+    await tester.pumpAndSettle();
+
+    // Switch to Discover (`RIGHT` -> `SELECT`).
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.select);
+    await tester.pumpAndSettle();
+    expect(find.byType(DiscoverScreen), findsOneWidget);
+
+    Future<void> escapeUpToNavBar() async {
+      for (var i = 0; i < 4; i++) {
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+        await tester.pumpAndSettle();
+        final inNav = tester.binding.focusManager.primaryFocus?.context
+                ?.findAncestorWidgetOfExactType<GlassPillNavBar>() !=
+            null;
+        if (inNav) return;
+      }
+      fail('UP did not reach GlassPillNavBar within 4 presses');
+    }
+
+    // `DOWN` into Discover content, then `UP` back to GlassPillNavBar.
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await tester.pumpAndSettle();
+    expect(
+      tester.binding.focusManager.primaryFocus?.context
+          ?.findAncestorWidgetOfExactType<GlassPillNavBar>(),
+      isNull,
+    );
+    await escapeUpToNavBar();
+
+    // Switch to Rankings (`RIGHT` -> `SELECT`).
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.select);
+    await tester.pumpAndSettle();
+    expect(find.byType(RankingScreen), findsOneWidget);
+
+    // `DOWN` into Rankings, then `UP` back to GlassPillNavBar.
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await tester.pumpAndSettle();
+    expect(
+      tester.binding.focusManager.primaryFocus?.context
+          ?.findAncestorWidgetOfExactType<GlassPillNavBar>(),
+      isNull,
+    );
+    await escapeUpToNavBar();
+
+    // Move right across Search, Library, Account to Settings (`4x RIGHT` -> `SELECT`).
+    for (var i = 0; i < 4; i++) {
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      await tester.pumpAndSettle();
+    }
+    await tester.sendKeyEvent(LogicalKeyboardKey.select);
+    await tester.pumpAndSettle();
+    expect(find.byType(SettingsScreen), findsOneWidget);
+
+    // `DOWN` into Settings, then `UP` back to GlassPillNavBar.
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await tester.pumpAndSettle();
+    expect(
+      tester.binding.focusManager.primaryFocus?.context
+          ?.findAncestorWidgetOfExactType<GlassPillNavBar>(),
+      isNull,
+    );
+    await escapeUpToNavBar();
   });
 }

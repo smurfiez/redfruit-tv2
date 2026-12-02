@@ -19,6 +19,10 @@ use crate::scope::RequestScope;
 pub const EMPTY_MODEL_PREFETCH_PAUSE_MS: u64 = 5_000;
 /// `EMPTY_MODEL_RECOVERY_COOLDOWN_NANOS` = 30s (`PlaybackDeviceSession.kt:38`).
 pub const EMPTY_MODEL_RECOVERY_COOLDOWN_MS: u64 = 30_000;
+/// After every playback-model route answered with an empty 200, stop asking for
+/// a while. The vendor throttles model requests per client, so a retry storm
+/// burns the whole budget and guarantees the next play also fails.
+pub const EMPTY_MODEL_BACKOFF_MS: u64 = 60_000;
 
 /// The cookie-bearing view of a session (`PlaybackDeviceSession.Profile`).
 #[derive(Clone, Debug)]
@@ -38,6 +42,8 @@ struct State {
     empty_primary_at_ms: Option<u64>,
     /// `emptyModelRecoveryAt` — shared rotation cooldown.
     recovery_at_ms: Option<u64>,
+    /// No playback-model request may run before this instant.
+    models_empty_until_ms: Option<u64>,
 }
 
 /// Anonymous playback identity, shared by every repository instance
@@ -141,6 +147,21 @@ impl PlaybackDeviceSession {
     /// `Profile.recordEmptyPrimaryModel`.
     pub fn record_empty_primary(&self, now_ms: u64) {
         self.state().empty_primary_at_ms = Some(now_ms);
+    }
+
+    /// Every playback-model route answered with an empty 200. Stop asking for
+    /// [`EMPTY_MODEL_BACKOFF_MS`] so the client does not burn the vendor's
+    /// request budget on retries.
+    pub fn note_all_models_empty(&self) {
+        self.state().models_empty_until_ms = Some(now_ms() + EMPTY_MODEL_BACKOFF_MS);
+    }
+
+    /// Inside the all-models-empty backoff window.
+    pub fn models_backed_off(&self) -> bool {
+        self.state()
+            .models_empty_until_ms
+            .map(|until| now_ms() < until)
+            .unwrap_or(false)
     }
 
     /// `Profile.shouldDeferPlaybackPrefetch`.

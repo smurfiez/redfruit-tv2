@@ -16,11 +16,50 @@ import '../../l10n/app_localizations.dart';
 import 'ranking_controller.dart';
 
 /// Ranked boards with a crisp `#1`–`#3` pill and paginated tail.
-class RankingScreen extends ConsumerWidget {
+class RankingScreen extends ConsumerStatefulWidget {
   const RankingScreen({super.key});
 
   static const int _columns = 5;
   static const double _gap = 12;
+
+  @override
+  ConsumerState<RankingScreen> createState() => _RankingScreenState();
+}
+
+class _RankingScreenState extends ConsumerState<RankingScreen> {
+  final ScrollController _gridScrollController = ScrollController();
+
+  @override
+  void initState() {
+    super.initState();
+    _gridScrollController.addListener(_onGridScroll);
+  }
+
+  @override
+  void dispose() {
+    _gridScrollController.removeListener(_onGridScroll);
+    _gridScrollController.dispose();
+    super.dispose();
+  }
+
+  void _onGridScroll() {
+    if (!mounted || !_gridScrollController.hasClients) return;
+    if (_gridScrollController.position.extentAfter >= 600) return;
+    final RankingState state = ref.read(rankingControllerProvider);
+    if (state.loading ||
+        state.loadingMore ||
+        !state.hasMore ||
+        state.loadMoreError != null) {
+      return;
+    }
+    unawaited(ref.read(rankingControllerProvider.notifier).loadMore());
+  }
+
+  void _resetGridScroll() {
+    if (_gridScrollController.hasClients) {
+      _gridScrollController.jumpTo(0);
+    }
+  }
 
   static String _fallbackLabel(AppLocalizations l10n, String id) {
     if (id == RankingBoard.all.slug) return l10n.rankingBoardAll;
@@ -31,7 +70,7 @@ class RankingScreen extends ConsumerWidget {
   }
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  Widget build(BuildContext context) {
     final RedfruitTokens tokens = RedfruitTokens.of(context);
     final AppLocalizations l10n = AppLocalizations.of(context);
     final RankingState state = ref.watch(rankingControllerProvider);
@@ -85,9 +124,12 @@ class RankingScreen extends ConsumerWidget {
                                       ? outerBoards[i].label
                                       : _fallbackLabel(l10n, outerBoards[i].id),
                                   selected: outerBoards[i].id == state.board,
-                                  onSelect: () => ref
-                                      .read(rankingControllerProvider.notifier)
-                                      .selectOuterBoard(outerBoards[i].id),
+                                  onSelect: () {
+                                    _resetGridScroll();
+                                    ref
+                                        .read(rankingControllerProvider.notifier)
+                                        .selectOuterBoard(outerBoards[i].id);
+                                  },
                                 ),
                               ),
                           ],
@@ -121,9 +163,12 @@ class RankingScreen extends ConsumerWidget {
                                   ? state.innerBoards[i].id == state.subBoard
                                   : state.innerBoards[i].selected,
                               compact: true,
-                              onSelect: () => ref
-                                  .read(rankingControllerProvider.notifier)
-                                  .selectInnerBoard(state.innerBoards[i].id),
+                              onSelect: () {
+                                _resetGridScroll();
+                                ref
+                                    .read(rankingControllerProvider.notifier)
+                                    .selectInnerBoard(state.innerBoards[i].id);
+                              },
                             ),
                           ),
                       ],
@@ -134,7 +179,7 @@ class RankingScreen extends ConsumerWidget {
               const SizedBox(height: 14),
               Expanded(
                 child: FocusTraversalGroup(
-                  child: _body(context, ref, l10n, tokens, state),
+                  child: _body(context, l10n, tokens, state),
                 ),
               ),
             ],
@@ -146,7 +191,6 @@ class RankingScreen extends ConsumerWidget {
 
   Widget _body(
     BuildContext context,
-    WidgetRef ref,
     AppLocalizations l10n,
     RedfruitTokens tokens,
     RankingState state,
@@ -173,33 +217,34 @@ class RankingScreen extends ConsumerWidget {
         text: l10n.commonEmpty,
       );
     }
-    return _grid(context, ref, l10n, state);
+    return _grid(context, l10n, state);
   }
 
   Widget _grid(
     BuildContext context,
-    WidgetRef ref,
     AppLocalizations l10n,
     RankingState state,
   ) {
-    final bool showMore = state.hasMore || state.loadMoreError != null;
+    final bool showMore = state.loadMoreError != null;
     final int itemCount = state.items.length + (showMore ? 1 : 0);
 
     return LayoutBuilder(
       builder: (BuildContext context, BoxConstraints constraints) {
         final double cellWidth =
-            (constraints.maxWidth - _gap * (_columns - 1)) / _columns;
+            (constraints.maxWidth - RankingScreen._gap * (RankingScreen._columns - 1)) /
+            RankingScreen._columns;
         // AppleTvFocusCard reserves 10 px on each side for its focus scale.
         final double cardWidth = cellWidth - 20;
         final double cardHeight = cardWidth * 1.5;
 
         return GridView.builder(
           key: const ValueKey<String>('ranking-grid'),
+          controller: _gridScrollController,
           padding: EdgeInsets.zero,
           gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-            crossAxisCount: _columns,
-            crossAxisSpacing: _gap,
-            mainAxisSpacing: _gap,
+            crossAxisCount: RankingScreen._columns,
+            crossAxisSpacing: RankingScreen._gap,
+            mainAxisSpacing: RankingScreen._gap,
             mainAxisExtent: cardHeight + 20,
           ),
           itemCount: itemCount,
@@ -209,9 +254,7 @@ class RankingScreen extends ConsumerWidget {
                 key: const ValueKey<String>('ranking-load-more'),
                 width: cardWidth,
                 height: cardHeight,
-                label: state.loadMoreError != null
-                    ? l10n.errorRetry
-                    : l10n.commonLoadMore,
+                label: l10n.errorRetry,
                 busy: state.loadingMore,
                 onSelect: () => unawaited(
                   ref.read(rankingControllerProvider.notifier).retry(),
@@ -229,11 +272,21 @@ class RankingScreen extends ConsumerWidget {
               subtitle: card.score,
               badge: card.badge.isEmpty ? null : card.badge,
               rank: index + 1,
-              // Reaching the last row pulls the next page without a key press.
-              onFocused: index >= state.items.length - _columns
-                  ? () => unawaited(
-                      ref.read(rankingControllerProvider.notifier).loadMore(),
-                    )
+              // Reaching 3 rows before the bottom pulls the next page early.
+              onFocused: index >= state.items.length - RankingScreen._columns * 3
+                  ? () {
+                      final RankingState current = ref.read(
+                        rankingControllerProvider,
+                      );
+                      if (current.loadingMore ||
+                          !current.hasMore ||
+                          current.loadMoreError != null) {
+                        return;
+                      }
+                      unawaited(
+                        ref.read(rankingControllerProvider.notifier).loadMore(),
+                      );
+                    }
                   : null,
               onSelect: () => context.push('/detail/${card.id}'),
             );

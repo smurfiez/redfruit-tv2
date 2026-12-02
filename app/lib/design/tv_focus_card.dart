@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // The 10-foot focusable card: focus lift, specular rim, remote menu key.
 
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../core/bridge.dart';
 import '../core/focus/remote_key_handler.dart';
 import '../core/focus/tv_focus_scope.dart';
 import '../di.dart';
@@ -126,11 +129,11 @@ class _AppleTvFocusCardState extends ConsumerState<AppleTvFocusCard> {
                       ]
                     : const <BoxShadow>[],
               ),
-              clipBehavior: Clip.antiAlias,
+              clipBehavior: Clip.hardEdge,
               child: Stack(
                 fit: StackFit.expand,
                 children: <Widget>[
-                  _Poster(rawUrl: widget.imageUrl),
+                  RepaintBoundary(child: _Poster(rawUrl: widget.imageUrl)),
                   if (widget.badge != null)
                     Positioned(
                       top: 8,
@@ -194,30 +197,89 @@ class _AppleTvFocusCardState extends ConsumerState<AppleTvFocusCard> {
 }
 
 /// Loads posters through the Rust image proxy — never a raw upstream host.
-class _Poster extends ConsumerWidget {
+class _Poster extends ConsumerStatefulWidget {
   const _Poster({this.rawUrl});
 
   final String? rawUrl;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final raw = rawUrl;
-    if (raw == null || raw.isEmpty) return const _Skeleton();
-    return FutureBuilder<String>(
-      future: ref.read(bridgeProvider).imageProxyUrl(rawHttpsUrl: raw),
-      builder: (context, snapshot) {
-        final url = snapshot.data;
-        if (url == null || url.isEmpty) return const _Skeleton();
-        return Image.network(
-          url,
-          fit: BoxFit.cover,
-          cacheWidth: 360,
-          cacheHeight: 520,
-          errorBuilder: (context, error, stack) => const _Skeleton(),
-          loadingBuilder: (context, child, progress) =>
-              progress == null ? child : const _Skeleton(),
-        );
-      },
+  ConsumerState<_Poster> createState() => _PosterState();
+}
+
+class _PosterState extends ConsumerState<_Poster> {
+  static final Expando<Map<String, String>> _proxyCache =
+      Expando<Map<String, String>>('poster-proxy-cache');
+  static const int _maxCacheEntries = 500;
+
+  String? _resolvedUrl;
+
+  Map<String, String> _cacheFor(Bridge bridge) =>
+      _proxyCache[bridge] ??= <String, String>{};
+
+  @override
+  void initState() {
+    super.initState();
+    _syncUrl();
+  }
+
+  @override
+  void didUpdateWidget(covariant _Poster oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.rawUrl != widget.rawUrl) {
+      _syncUrl();
+    }
+  }
+
+  void _syncUrl() {
+    final raw = widget.rawUrl;
+    if (raw == null || raw.isEmpty) {
+      _resolvedUrl = null;
+      return;
+    }
+    final bridge = ref.read(bridgeProvider);
+    final cache = _cacheFor(bridge);
+    final cached = cache[raw];
+    if (cached != null && cached.isNotEmpty) {
+      _resolvedUrl = cached;
+      return;
+    }
+    _resolvedUrl = null;
+    unawaited(_resolve(bridge, cache, raw));
+  }
+
+  Future<void> _resolve(
+    Bridge bridge,
+    Map<String, String> cache,
+    String raw,
+  ) async {
+    try {
+      final url = await bridge.imageProxyUrl(rawHttpsUrl: raw);
+      if (url.isEmpty) return;
+      if (cache.length >= _maxCacheEntries) {
+        cache.remove(cache.keys.first);
+      }
+      cache[raw] = url;
+      if (!mounted || widget.rawUrl != raw) return;
+      setState(() => _resolvedUrl = url);
+    } catch (_) {
+      // Leave skeleton visible when proxy resolution fails.
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final url = _resolvedUrl;
+    if (url == null || url.isEmpty) return const _Skeleton();
+    return Image.network(
+      url,
+      fit: BoxFit.cover,
+      cacheWidth: 360,
+      cacheHeight: 520,
+      gaplessPlayback: true,
+      filterQuality: FilterQuality.low,
+      errorBuilder: (context, error, stack) => const _Skeleton(),
+      loadingBuilder: (context, child, progress) =>
+          progress == null ? child : const _Skeleton(),
     );
   }
 }

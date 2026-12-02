@@ -11,6 +11,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'app.dart';
 import 'bridge/frb_generated.dart';
+import 'core/codec_probe.dart';
 import 'data/database.dart';
 import 'data/secure_store.dart';
 import 'data/settings_store.dart';
@@ -29,6 +30,10 @@ Future<void> main() async {
   PaintingBinding.instance.imageCache.maximumSizeBytes = 40 << 20;
 
   final preferences = await SharedPreferences.getInstance();
+  final probe = Platform.isAndroid
+      ? await const MethodChannelCodecProbe().probe()
+      : CodecProbeResult.unavailable;
+  final defaultGlass = defaultGlassFidelityForApiLevel(probe.apiLevel);
   final support = await getApplicationSupportDirectory();
   final database = AppDatabase(
     NativeDatabase.createInBackground(
@@ -42,7 +47,10 @@ Future<void> main() async {
         databaseProvider.overrideWithValue(database),
         secureStoreProvider.overrideWithValue(AndroidSecureStore()),
         settingsStoreProvider.overrideWithValue(
-          SettingsStore(SharedPreferencesPersistence(preferences)),
+          SettingsStore(
+            SharedPreferencesPersistence(preferences),
+            defaultGlassFidelity: defaultGlass,
+          ),
         ),
       ],
       child: const RedfruitApp(),

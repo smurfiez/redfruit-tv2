@@ -194,6 +194,27 @@ void main() {
       expect(settings.localeOverride, isNull);
       expect(settings.danmakuMaxLanes, 4);
     });
+
+    test('API <= 28 defaults glassFidelity to frostedLite while preserving overrides', () {
+      expect(defaultGlassFidelityForApiLevel(24), GlassFidelity.frostedLite);
+      expect(defaultGlassFidelityForApiLevel(28), GlassFidelity.frostedLite);
+      expect(defaultGlassFidelityForApiLevel(29), GlassFidelity.liquidGlass);
+      expect(defaultGlassFidelityForApiLevel(0), GlassFidelity.liquidGlass);
+
+      final defaultApi28 = SettingsStore(
+        MapSettingsPersistence(),
+        defaultGlassFidelity: defaultGlassFidelityForApiLevel(28),
+      );
+      expect(defaultApi28.load().glassFidelity, GlassFidelity.frostedLite);
+
+      final overridden = SettingsStore(
+        MapSettingsPersistence(<String, Object>{
+          SettingsPersistence.glassKey: GlassFidelity.liquidGlass.name,
+        }),
+        defaultGlassFidelity: defaultGlassFidelityForApiLevel(28),
+      );
+      expect(overridden.load().glassFidelity, GlassFidelity.liquidGlass);
+    });
   });
 
   group('AndroidSecureStore', () {

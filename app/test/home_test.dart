@@ -219,4 +219,92 @@ void main() {
     expect(tester.takeException(), isNull);
     expect((await harness.database.history()).length, 1);
   });
+
+  testWidgets('home_detach_pauses_active_playback', (tester) async {
+    final harness = TestHarness();
+    await harness.pump(tester, const HomeScreen());
+    harness.player.emit(const PlayerSnapshot(state: PlayerLifecycle.playing));
+    await tester.pump();
+
+    final pausesBefore = harness.player.pauseCount;
+    await harness.show(tester, const SizedBox.shrink());
+    expect(harness.player.pauseCount, greaterThan(pausesBefore));
+  });
+
+  testWidgets('home_left_right_debounces_stream_start_and_prewarms_neighbors', (
+    tester,
+  ) async {
+    final harness = TestHarness();
+    harness.bridge.respond(
+      'home_feed',
+      CatalogPageDto(
+        items: <SeriesCardDto>[
+          const SeriesCardDto(
+            id: 's1',
+            title: 'Drama 1',
+            coverUrl: 'https://cdn.test/1.jpg',
+            badge: '10 ep',
+            tags: <String>[],
+            episodeCount: 10,
+            firstEpisodeId: 'ep-1',
+            upcoming: false,
+          ),
+          const SeriesCardDto(
+            id: 's2',
+            title: 'Drama 2',
+            coverUrl: 'https://cdn.test/2.jpg',
+            badge: '10 ep',
+            tags: <String>[],
+            episodeCount: 10,
+            firstEpisodeId: 'ep-2',
+            upcoming: false,
+          ),
+          const SeriesCardDto(
+            id: 's3',
+            title: 'Drama 3',
+            coverUrl: 'https://cdn.test/3.jpg',
+            badge: '10 ep',
+            tags: <String>[],
+            episodeCount: 10,
+            firstEpisodeId: 'ep-3',
+            upcoming: false,
+          ),
+          const SeriesCardDto(
+            id: 's4',
+            title: 'Drama 4',
+            coverUrl: 'https://cdn.test/4.jpg',
+            badge: '10 ep',
+            tags: <String>[],
+            episodeCount: 10,
+            firstEpisodeId: 'ep-4',
+            upcoming: false,
+          ),
+        ],
+        page: 1,
+        hasMore: false,
+      ),
+    );
+    await harness.pump(tester, const HomeScreen());
+
+    final initialStarts = harness.bridge.callCount('start_stream_proxy');
+    expect(initialStarts, 1);
+
+    // Two rapid RIGHT presses within <250ms skip ep-2 without starting its stream.
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.pump(const Duration(milliseconds: 50));
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(harness.bridge.callCount('start_stream_proxy'), initialStarts);
+
+    // Settling past 250ms starts only ep-3; 400ms dwell prewarms ep-4 and ep-2.
+    await harness.advance(tester, const Duration(milliseconds: 450));
+    final starts = harness.bridge.callsTo('start_stream_proxy').toList();
+    expect(starts.map((c) => c.args['videoId']), <Object?>['ep-1', 'ep-3']);
+
+    final prewarms = harness.bridge
+        .callsTo('prewarm_stream_proxy')
+        .map((c) => c.args['videoId'])
+        .toList();
+    expect(prewarms, containsAll(<String>['ep-4', 'ep-2']));
+  });
 }

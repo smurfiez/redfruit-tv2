@@ -2,7 +2,9 @@
 // Shell that floats the glass pill navigation above every primary route.
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
+import '../core/focus/remote_key_handler.dart';
 import '../design/glass_pill_bar.dart';
 
 /// Lets screens inside `ShellRoute` move focus up to [GlassPillNavBar] and
@@ -37,10 +39,19 @@ class AppShell extends StatefulWidget {
 
 class _AppShellState extends State<AppShell> {
   final GlassPillNavController _navController = GlassPillNavController();
+  final FocusScopeNode _contentScopeNode = FocusScopeNode(
+    debugLabel: 'shell-content-scope',
+  );
   FocusNode? _contentFocusNode;
 
+  @override
+  void dispose() {
+    _contentScopeNode.dispose();
+    super.dispose();
+  }
+
   void _focusNavBar() {
-    _navController.focusActiveTab();
+    _navController.focusActive();
   }
 
   void _registerContentFocus(FocusNode? node) {
@@ -53,9 +64,29 @@ class _AppShellState extends State<AppShell> {
       target.requestFocus();
       return;
     }
-    FocusManager.instance.primaryFocus?.focusInDirection(
-      TraversalDirection.down,
-    );
+    final moved =
+        FocusManager.instance.primaryFocus?.focusInDirection(
+          TraversalDirection.down,
+        ) ??
+        false;
+    if (!moved && _contentScopeNode.context != null) {
+      _contentScopeNode.requestFocus();
+    }
+  }
+
+  KeyEventResult _onContentKey(FocusNode node, KeyEvent event) {
+    if (event is! KeyDownEvent) return KeyEventResult.ignored;
+    if (remoteActionFor(event.logicalKey) != RemoteAction.up) {
+      return KeyEventResult.ignored;
+    }
+    final primary = FocusManager.instance.primaryFocus;
+    if (primary != null && primary.focusInDirection(TraversalDirection.up)) {
+      return KeyEventResult.handled;
+    }
+    if (_navController.focusActive()) {
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
   }
 
   @override
@@ -70,7 +101,15 @@ class _AppShellState extends State<AppShell> {
               child: Padding(
                 // Reserve the floating bar's band so content never sits under it.
                 padding: const EdgeInsets.only(top: 88),
-                child: widget.child,
+                child: FocusScope(
+                  node: _contentScopeNode,
+                  child: Focus(
+                    skipTraversal: true,
+                    canRequestFocus: false,
+                    onKeyEvent: _onContentKey,
+                    child: widget.child,
+                  ),
+                ),
               ),
             ),
             Positioned(

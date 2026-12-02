@@ -288,18 +288,17 @@ class DiscoverController extends StateNotifier<DiscoverState> {
       );
       if (_disposed || generation != _generation) return;
       final known = state.items.map((SeriesCardDto card) => card.id).toSet();
+      final appended = page.items
+          .where((SeriesCardDto card) => known.add(card.id))
+          .toList(growable: false);
+      final stuckCursor = appended.isEmpty && page.nextCursor == state.cursor;
       _publish(
         state.copyWith(
-          items: <SeriesCardDto>[
-            ...state.items,
-            ...page.items.where(
-              (SeriesCardDto card) => !known.contains(card.id),
-            ),
-          ],
+          items: <SeriesCardDto>[...state.items, ...appended],
           page: nextPage,
           cursor: page.nextCursor,
           clearCursor: page.nextCursor == null,
-          hasMore: page.hasMore,
+          hasMore: stuckCursor ? false : page.hasMore,
           loadingMore: false,
         ),
       );
@@ -309,10 +308,11 @@ class DiscoverController extends StateNotifier<DiscoverState> {
     }
   }
 
-  /// Paginates automatically once focus reaches the last visible row.
+  /// Paginates automatically once focus reaches within 3 rows of the bottom.
   void onCardFocused(int index, int columns) {
-    if (!state.hasMore || state.loadingMore) return;
-    if (index < state.items.length - columns) return;
+    if (state.status != DiscoverStatus.ready) return;
+    if (!state.hasMore || state.loadingMore || state.loadMoreFailed) return;
+    if (index < state.items.length - columns * 3) return;
     unawaited(loadMore());
   }
 

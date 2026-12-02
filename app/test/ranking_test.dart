@@ -5,9 +5,63 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:redfruit_tv/core/bridge.dart';
 import 'package:redfruit_tv/core/fake_bridge.dart';
+import 'package:redfruit_tv/features/ranking/ranking_controller.dart';
 import 'package:redfruit_tv/features/ranking/ranking_screen.dart';
 
 import 'support/harness.dart';
+
+class _PagedRankingBridge extends FakeBridge {
+  bool failNext = false;
+
+  @override
+  Future<CatalogPageDto> ranking({
+    required String board,
+    String? subBoard,
+    required int page,
+  }) {
+    if (!failures.containsKey('ranking')) {
+      if (failNext) {
+        failNext = false;
+        failWith('ranking', StateError('ranking page $page failed'));
+      } else {
+        final start = (page - 1) * 20;
+        respond(
+          'ranking',
+          CatalogPageDto(
+            items: <SeriesCardDto>[
+              if (page == 2)
+                // Overlapping id from page 1 must be deduplicated cleanly.
+                const SeriesCardDto(
+                  id: 'rank-0',
+                  title: 'Rank 0',
+                  coverUrl: 'https://cdn.test/0.jpg',
+                  badge: '10 ep',
+                  tags: <String>[],
+                  episodeCount: 10,
+                  score: '9.0',
+                  upcoming: false,
+                ),
+              for (var i = 0; i < 20; i++)
+                SeriesCardDto(
+                  id: 'rank-${start + i}',
+                  title: 'Rank ${start + i}',
+                  coverUrl: 'https://cdn.test/${start + i}.jpg',
+                  badge: '10 ep',
+                  tags: const <String>[],
+                  episodeCount: 10,
+                  score: '9.0',
+                  upcoming: false,
+                ),
+            ],
+            page: page,
+            hasMore: page < 3,
+          ),
+        );
+      }
+    }
+    return super.ranking(board: board, subBoard: subBoard, page: page);
+  }
+}
 
 void main() {
   testWidgets('ranking_board_switch_reloads_and_renders_rank_badges', (
@@ -121,4 +175,70 @@ void main() {
 
     await h.show(tester, const SizedBox.shrink());
   });
+
+  testWidgets(
+    'ranking_prefetches_early_deduplicates_and_shows_load_more_only_on_error',
+    (tester) async {
+      final _PagedRankingBridge bridge = _PagedRankingBridge();
+      final TestHarness h = TestHarness(bridge: bridge);
+      await h.pump(tester, const RankingScreen());
+
+      // Load More tile stays hidden during normal infinite scroll.
+      expect(find.byKey(const ValueKey<String>('ranking-load-more')), findsNothing);
+      expect(bridge.callsTo('ranking'), hasLength(1));
+
+      // Focus row 2 (index 5 of 20 >= 20 - 15) -> prefetches page 2 early.
+      tester
+          .widget<Focus>(
+            find
+                .descendant(
+                  of: find.byKey(const ValueKey<String>('ranking-item-rank-5')),
+                  matching: find.byType(Focus),
+                )
+                .first,
+          )
+          .focusNode!
+          .requestFocus();
+      await tester.pumpAndSettle();
+
+      final calls = bridge.callsTo('ranking').toList();
+      expect(calls.length, greaterThanOrEqualTo(2));
+      expect(calls[1].args['page'], 2);
+      // Duplicate rank-0 from page 2 was deduplicated (20 + 20 = 40 unique items).
+      expect(h.container.read(rankingControllerProvider).items, hasLength(40));
+      expect(find.byKey(const ValueKey<String>('ranking-load-more')), findsNothing);
+
+      // Page 3 failure surfaces the fallback Retry tile; tapping retries.
+      bridge.failNext = true;
+      final gridScrollable = find.descendant(
+        of: find.byKey(const ValueKey<String>('ranking-grid')),
+        matching: find.byType(Scrollable),
+      );
+      final item25 = find.byKey(const ValueKey<String>('ranking-item-rank-25'));
+      await tester.scrollUntilVisible(item25, 300, scrollable: gridScrollable);
+      tester
+          .widget<Focus>(
+            find
+                .descendant(of: item25, matching: find.byType(Focus))
+                .first,
+          )
+          .focusNode!
+          .requestFocus();
+      await tester.pumpAndSettle();
+
+      final loadMore = find.byKey(const ValueKey<String>('ranking-load-more'));
+      await tester.scrollUntilVisible(
+        loadMore,
+        300,
+        scrollable: gridScrollable,
+      );
+      expect(loadMore, findsOneWidget);
+      bridge.failures.remove('ranking');
+      await tester.tap(loadMore);
+      await tester.pumpAndSettle();
+      expect(loadMore, findsNothing);
+
+      await h.show(tester, const SizedBox.shrink());
+    },
+  );
 }

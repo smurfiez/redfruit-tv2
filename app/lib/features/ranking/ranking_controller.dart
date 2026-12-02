@@ -217,8 +217,14 @@ class RankingController extends StateNotifier<RankingState> {
         page: nextPage,
       );
       if (!mounted || gen != _generation) return;
+      final Set<String> known = state.items
+          .map((SeriesCardDto card) => card.id)
+          .toSet();
+      final List<SeriesCardDto> appended = page.items
+          .where((SeriesCardDto card) => known.add(card.id))
+          .toList(growable: false);
       state = state.copyWith(
-        items: <SeriesCardDto>[...state.items, ...page.items],
+        items: <SeriesCardDto>[...state.items, ...appended],
         page: page.page,
         hasMore: page.hasMore,
         loadingMore: false,

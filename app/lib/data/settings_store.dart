@@ -203,11 +203,22 @@ class MapSettingsPersistence implements SettingsPersistence {
   }
 }
 
+/// Android API <= 28 (32-bit Skia GLES GPUs) defaults to `frostedLite` so
+/// `BackdropFilter` never stalls cover decoding or grid scrolling.
+GlassFidelity defaultGlassFidelityForApiLevel(int apiLevel) =>
+    apiLevel > 0 && apiLevel <= 28
+        ? GlassFidelity.frostedLite
+        : GlassFidelity.liquidGlass;
+
 /// Reads and writes [AppSettings], clamping every value to its legal range.
 class SettingsStore {
-  SettingsStore(this._persistence);
+  SettingsStore(
+    this._persistence, {
+    this.defaultGlassFidelity = GlassFidelity.liquidGlass,
+  });
 
   final SettingsPersistence _persistence;
+  final GlassFidelity defaultGlassFidelity;
 
   AppSettings load() {
     final defaults = const AppSettings();
@@ -221,7 +232,7 @@ class SettingsStore {
       glassFidelity: _enumByName(
         GlassFidelity.values,
         _persistence.get(SettingsPersistence.glassKey),
-        defaults.glassFidelity,
+        defaultGlassFidelity,
       ),
       localeOverride: locale == 'zh' || locale == 'en' ? locale as String : null,
       defaultQuality: _intIn(

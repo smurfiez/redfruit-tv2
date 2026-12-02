@@ -6,7 +6,7 @@
 //! diagnostics. Everything else fails with an explicit "not wired" error rather
 //! than returning fabricated or empty data.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Arc, RwLock};
 
 use anyhow::{bail, Context};
@@ -57,6 +57,27 @@ struct ActiveStream {
     quality: String,
 }
 
+/// A prewarmed rendition held off the active [`StreamSlots`] until promoted,
+/// so keeping both adjacent Home dramas warm never evicts the active slot.
+struct PrewarmedStream {
+    state: StreamState,
+    quality: String,
+}
+
+/// One resolved rendition ladder plus the instant it was fetched.
+struct CachedLadder {
+    ladder: redfruit_engine::playback::StreamLadder,
+    at: std::time::Instant,
+}
+
+/// Reuse a resolved ladder for this long. Home preview → player and the
+/// player's next-episode prewarm both land inside it.
+const LADDER_TTL: std::time::Duration = std::time::Duration::from_secs(300);
+/// Bound the ladder cache so a long session cannot grow it without limit.
+const LADDER_CACHE_LIMIT: usize = 24;
+
+const PREWARM_LIMIT: usize = 2;
+
 /// The live engine: one HTTP client, one upstream base and the cached device id.
 pub struct RealEngine {
     client: HttpClient,
@@ -72,7 +93,12 @@ pub struct RealEngine {
     /// The max-2 slot registry behind `/stream/{token}`.
     slots: StreamSlots,
     streams: tokio::sync::Mutex<BTreeMap<String, ActiveStream>>,
-    prewarmed: tokio::sync::Mutex<BTreeMap<String, ActiveStream>>,
+    prewarmed: tokio::sync::Mutex<VecDeque<(String, PrewarmedStream)>>,
+    /// Resolved ladders, keyed by episode id, reused instead of re-asking the
+    /// vendor (whose playback-model endpoint throttles per client).
+    stream_models: tokio::sync::Mutex<BTreeMap<String, CachedLadder>>,
+    /// Serialises model resolution so concurrent callers share one request.
+    resolve_gate: tokio::sync::Mutex<()>,
     playback: tokio::sync::Mutex<Option<Arc<PlaybackDeviceSession>>>,
     phone: tokio::sync::Mutex<Option<PhoneInput>>,
     /// Continuation context of the current feed (`RecommendationFeed.cellFlow`).
@@ -126,7 +152,9 @@ impl RealEngine {
             stream_listener: tokio::sync::Mutex::new(None),
             slots: StreamSlots::new(),
             streams: tokio::sync::Mutex::new(BTreeMap::new()),
-            prewarmed: tokio::sync::Mutex::new(BTreeMap::new()),
+            prewarmed: tokio::sync::Mutex::new(VecDeque::new()),
+            stream_models: tokio::sync::Mutex::new(BTreeMap::new()),
+            resolve_gate: tokio::sync::Mutex::new(()),
             playback: tokio::sync::Mutex::new(None),
             phone: tokio::sync::Mutex::new(None),
             feed_flow: tokio::sync::Mutex::new(None),
@@ -510,6 +538,15 @@ impl RealEngine {
         max_quality: i32,
         speculative: bool,
     ) -> anyhow::Result<redfruit_engine::playback::StreamLadder> {
+        if let Some(cached) = self.cached_ladder(video_id).await {
+            return Ok(cached);
+        }
+        // One model request at a time: a concurrent caller for the same episode
+        // waits here, then finds the cached ladder instead of asking again.
+        let _gate = self.resolve_gate.lock().await;
+        if let Some(cached) = self.cached_ladder(video_id).await {
+            return Ok(cached);
+        }
         let session = self.playback_session().await;
         let endpoints = Endpoints::from_base(&self.model_base());
         let resolver = PlaybackResolver::with_endpoints(&session, &self.client, endpoints);
@@ -523,7 +560,45 @@ impl RealEngine {
             .await
             .map_err(engine_error_to_anyhow)?;
         self.adopt_identity(&session);
+        self.store_ladder(video_id, &ladder).await;
         Ok(ladder)
+    }
+
+    /// A still-fresh ladder for `video_id`, if one was resolved recently.
+    async fn cached_ladder(
+        &self,
+        video_id: &str,
+    ) -> Option<redfruit_engine::playback::StreamLadder> {
+        let cache = self.stream_models.lock().await;
+        cache
+            .get(video_id)
+            .filter(|entry| entry.at.elapsed() < LADDER_TTL)
+            .map(|entry| entry.ladder.clone())
+    }
+
+    async fn store_ladder(
+        &self,
+        video_id: &str,
+        ladder: &redfruit_engine::playback::StreamLadder,
+    ) {
+        let mut cache = self.stream_models.lock().await;
+        cache.insert(
+            video_id.to_string(),
+            CachedLadder {
+                ladder: ladder.clone(),
+                at: std::time::Instant::now(),
+            },
+        );
+        while cache.len() > LADDER_CACHE_LIMIT {
+            let Some(oldest) = cache
+                .iter()
+                .min_by_key(|(_, entry)| entry.at)
+                .map(|(id, _)| id.clone())
+            else {
+                break;
+            };
+            cache.remove(&oldest);
+        }
     }
 
     /// Probe the header region of a rendition and prepare it for streaming.
@@ -627,30 +702,51 @@ impl RealEngine {
         }
     }
 
+    async fn prepare_stream_state(
+        &self,
+        video_id: &str,
+        profile: DeviceCodecProfile,
+        max_quality: i32,
+        speculative: bool,
+    ) -> anyhow::Result<PrewarmedStream> {
+        let ladder = self
+            .ladder(video_id, profile, max_quality, speculative)
+            .await?;
+        let selected = select_rendition(&ladder.renditions, &profile, max_quality)
+            .with_context(|| format!("no playable rendition for {video_id}"))?;
+        let (prepared, total) = self.probe_source(selected).await?;
+        Ok(PrewarmedStream {
+            state: StreamState::new(
+                prepared,
+                selected.key(),
+                selected.url.clone(),
+                selected.backup_url.clone(),
+                total,
+            ),
+            quality: marked_label(selected, &profile, max_quality),
+        })
+    }
+
+    async fn promote_stream(&self, prewarmed: PrewarmedStream) -> anyhow::Result<ActiveStream> {
+        let token = self.slots.insert(prewarmed.state);
+        let server = self.stream_listener().await?;
+        Ok(ActiveStream {
+            url: server.url(&format!("/stream/{token}")),
+            quality: prewarmed.quality,
+            token,
+        })
+    }
+
     async fn build_stream(
         &self,
         video_id: &str,
         profile: DeviceCodecProfile,
         max_quality: i32,
     ) -> anyhow::Result<ActiveStream> {
-        let ladder = self.ladder(video_id, profile, max_quality, false).await?;
-        let selected = select_rendition(&ladder.renditions, &profile, max_quality)
-            .with_context(|| format!("no playable rendition for {video_id}"))?;
-        let (prepared, total) = self.probe_source(selected).await?;
-        let state = StreamState::new(
-            prepared,
-            selected.key(),
-            selected.url.clone(),
-            selected.backup_url.clone(),
-            total,
-        );
-        let token = self.slots.insert(state);
-        let server = self.stream_listener().await?;
-        Ok(ActiveStream {
-            url: server.url(&format!("/stream/{token}")),
-            quality: marked_label(selected, &profile, max_quality),
-            token,
-        })
+        let prepared = self
+            .prepare_stream_state(video_id, profile, max_quality, false)
+            .await?;
+        self.promote_stream(prepared).await
     }
 
     /// Fetch the SSR player page and parse its comment blocks.
@@ -735,6 +831,7 @@ impl EngineApi for RealEngine {
                 }
                 // A stored blob replaces whatever identity a session cached.
                 self.forget_playback_session().await;
+                self.stream_models.lock().await.clear();
             }
             Ok(EngineInitDto {
                 device_id: self.device_id(),
@@ -1165,6 +1262,10 @@ impl EngineApi for RealEngine {
                 .await?;
             let mut catalog_page = discover_page(&raw, page).map_err(engine_error_to_anyhow)?;
             if catalog_page.has_more {
+                let next = catalog_page
+                    .next_cursor
+                    .clone()
+                    .unwrap_or_else(|| (offset + catalog_page.items.len() as i64).to_string());
                 if let Some(session) = serde_json::from_str::<serde_json::Value>(&raw)
                     .ok()
                     .and_then(|value| {
@@ -1172,14 +1273,13 @@ impl EngineApi for RealEngine {
                             .get("data")
                             .and_then(|data| data.get("session_id"))
                             .and_then(|s| s.as_str())
+                            .filter(|s| !s.is_empty())
                             .map(|s| s.to_string())
                     })
                 {
-                    let next = catalog_page
-                        .next_cursor
-                        .clone()
-                        .unwrap_or_else(|| "0".to_string());
                     catalog_page.next_cursor = Some(format!("{next}:{session}"));
+                } else {
+                    catalog_page.next_cursor = Some(next);
                 }
             }
             // Category/topic filtering is best-effort: the live landpage
@@ -1284,11 +1384,18 @@ impl EngineApi for RealEngine {
                 supports_hevc,
                 max_height: height,
             };
-            // A prewarmed stream is already decrypted; hand it over instead of
-            // preparing the same episode twice.
-            let reuse = self.prewarmed.lock().await.remove(&video_id);
+            // A prewarmed stream is already decrypted; promote it into a live
+            // slot instead of preparing the same episode twice.
+            let reuse = {
+                let mut prewarmed = self.prewarmed.lock().await;
+                prewarmed
+                    .iter()
+                    .position(|(id, _)| id == &video_id)
+                    .and_then(|idx| prewarmed.remove(idx))
+                    .map(|(_, entry)| entry)
+            };
             let stream = match reuse {
-                Some(stream) => stream,
+                Some(entry) => self.promote_stream(entry).await?,
                 None => self.build_stream(&video_id, profile, max_quality).await?,
             };
             let dto = ActiveStreamDto {
@@ -1312,7 +1419,13 @@ impl EngineApi for RealEngine {
         max_height: u32,
     ) -> BoxFuture<'_, anyhow::Result<()>> {
         Box::pin(async move {
-            if self.prewarmed.lock().await.contains_key(&video_id) {
+            if self
+                .prewarmed
+                .lock()
+                .await
+                .iter()
+                .any(|(id, _)| id == &video_id)
+            {
                 return Ok(());
             }
             let height = requested_height(max_quality, max_height);
@@ -1326,8 +1439,18 @@ impl EngineApi for RealEngine {
             if session.should_defer_prefetch(now_ms().max(0) as u64) {
                 return Ok(());
             }
-            let stream = self.build_stream(&video_id, profile, max_quality).await?;
-            self.prewarmed.lock().await.insert(video_id, stream);
+            let speculative = self.device_identity().is_some();
+            let prepared = self
+                .prepare_stream_state(&video_id, profile, max_quality, speculative)
+                .await?;
+            let mut prewarmed = self.prewarmed.lock().await;
+            if let Some(pos) = prewarmed.iter().position(|(id, _)| id == &video_id) {
+                prewarmed.remove(pos);
+            }
+            prewarmed.push_back((video_id, prepared));
+            while prewarmed.len() > PREWARM_LIMIT {
+                prewarmed.pop_front();
+            }
             Ok(())
         })
     }
@@ -1665,6 +1788,7 @@ impl EngineApi for RealEngine {
             self.slots.clear();
             self.streams.lock().await.clear();
             self.prewarmed.lock().await.clear();
+            self.stream_models.lock().await.clear();
             self.close_stream_listener().await;
             Ok(registered.device_id)
         })

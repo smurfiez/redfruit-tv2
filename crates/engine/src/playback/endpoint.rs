@@ -22,6 +22,8 @@ pub const LADDER_PATH: &str = "/novel/player/multi_video_model/preload/v1";
 pub const PLAYER_PATH: &str = "/novel/player/multi_video_model/player/v1";
 /// Path of the `video_tab` GET fallback.
 pub const VIDEO_TAB_PATH: &str = "/reading/bookapi/video_tab/multi_video_model/v1/";
+/// Path of the single-episode VOD model (`ContentRepository.singleVideoModel`).
+pub const SINGLE_MODEL_PATH: &str = "/novel/player/video_model/v1";
 
 /// Version the 7.4.3.32 client advertises on the V5 player request
 /// (`PlaybackVersionCode` / `PlaybackVersionName` in the openhongguo SDK).
@@ -213,6 +215,28 @@ impl Endpoints {
     }
 }
 
+/// The platform `http.agent` Android reports (`System.getProperty("http.agent")`),
+/// which the current-App ladder POST sends as its User-Agent.
+pub fn system_http_agent(device: &BTreeMap<String, String>) -> String {
+    let g = |k: &str| device.get(k).map(String::as_str).unwrap_or("");
+    let os_version = if g("os_version").is_empty() {
+        "16"
+    } else {
+        g("os_version")
+    };
+    let model = if g("device_type").is_empty() {
+        "25053RT47C"
+    } else {
+        g("device_type")
+    };
+    let build = if g("build").is_empty() {
+        "BP2A.250605.031.A3"
+    } else {
+        g("build")
+    };
+    format!("Dalvik/2.1.0 (Linux; U; Android {os_version}; {model} Build/{build})")
+}
+
 /// Query-free POST endpoint (`sign_playback` appends the signed query itself).
 pub fn ladder_endpoint(base: &str) -> String {
     format!("{}{LADDER_PATH}", origin(base))
@@ -221,6 +245,11 @@ pub fn ladder_endpoint(base: &str) -> String {
 /// Query-free `video_tab` GET endpoint.
 pub fn video_tab_endpoint(base: &str) -> String {
     format!("{}{VIDEO_TAB_PATH}", origin(base))
+}
+
+/// Single-episode VOD model endpoint (query is appended by the caller).
+pub fn single_model_endpoint(base: &str) -> String {
+    format!("{}{SINGLE_MODEL_PATH}", origin(base))
 }
 
 fn with_query(base: &str, values: &[(String, String)]) -> String {

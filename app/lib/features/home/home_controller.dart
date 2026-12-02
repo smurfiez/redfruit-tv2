@@ -232,6 +232,7 @@ class HomeController extends StateNotifier<HomeState> {
 
   StreamSubscription<PlayerSnapshot>? _playerSubscription;
   Timer? _dwellTimer;
+  Timer? _previewDebounceTimer;
   Timer? _progressTimer;
 
   int _feedGeneration = 0;
@@ -245,6 +246,9 @@ class HomeController extends StateNotifier<HomeState> {
   String? _previewEpisodeId;
   int _previewEpisodeNumber = 1;
   CodecProbeResult? _probeResult;
+
+  /// How long Left/Right moves settle before kicking off `startStreamProxy`.
+  static const Duration previewDebounce = Duration(milliseconds: 250);
 
   /// How long the focused drama must stay put before related works/prewarm.
   static const Duration dwell = Duration(milliseconds: 400);
@@ -274,15 +278,18 @@ class HomeController extends StateNotifier<HomeState> {
   /// Releases the preview, timers and listener; safe to call more than once.
   void detach() {
     if (_disposed) return;
-    // 1. Stop every inbound callback before touching the database.
+    // 1. Stop every inbound callback and pause playback before touching the database.
     _disposed = true;
     _dwellTimer?.cancel();
     _dwellTimer = null;
+    _previewDebounceTimer?.cancel();
+    _previewDebounceTimer = null;
     _progressTimer?.cancel();
     _progressTimer = null;
     final subscription = _playerSubscription;
     _playerSubscription = null;
     unawaited(subscription?.cancel() ?? Future<void>.value());
+    unawaited(_player.pause());
 
     // 2. Snapshot what the final checkpoint needs, then write it.
     final card = state.current;
@@ -406,10 +413,10 @@ class HomeController extends StateNotifier<HomeState> {
     if (state.items.isEmpty) return;
     final target = (state.index + delta).clamp(0, state.items.length - 1);
     if (target == state.index) return;
-    unawaited(_enterIndex(target));
+    unawaited(_enterIndex(target, debouncePreview: true));
   }
 
-  Future<void> _enterIndex(int index) async {
+  Future<void> _enterIndex(int index, {bool debouncePreview = false}) async {
     final items = state.items;
     if (items.isEmpty) return;
     final target = index.clamp(0, items.length - 1);
@@ -417,6 +424,8 @@ class HomeController extends StateNotifier<HomeState> {
     final generation = ++_previewGeneration;
     _dwellTimer?.cancel();
     _dwellTimer = null;
+    _previewDebounceTimer?.cancel();
+    _previewDebounceTimer = null;
     _stopProgressTimer();
 
     final switchingDrama = state.current?.id != card.id;
@@ -428,8 +437,17 @@ class HomeController extends StateNotifier<HomeState> {
         unawaited(_player.pause());
       }
       if (autoPlay) _setPreviewTransitioning(true);
-      await _saveCurrentProgress();
-      if (_disposed || generation != _previewGeneration) return;
+      final outgoing = state.current;
+      if (outgoing != null) {
+        unawaited(
+          _writeHistory(
+            outgoing,
+            _snapshot,
+            _previewEpisodeId ?? outgoing.firstEpisodeId,
+            _previewEpisodeNumber,
+          ),
+        );
+      }
     }
 
     _previewEpisodeId = null;
@@ -447,20 +465,38 @@ class HomeController extends StateNotifier<HomeState> {
     );
 
     unawaited(_maybeFetchNextPage(target));
+    unawaited(_loadFavorite(card, generation));
 
-    final resume = await _resolveResume(card);
+    final localResume = await _resolveLocalResume(card);
     if (_disposed || generation != _previewGeneration) return;
-    _previewEpisodeId = resume?.episodeId ?? card.firstEpisodeId;
-    _previewEpisodeNumber = resume?.episodeIndex ?? 1;
+    var activeResume = localResume;
+    _previewEpisodeId = activeResume?.episodeId ?? card.firstEpisodeId;
+    _previewEpisodeNumber = activeResume?.episodeIndex ?? 1;
     _publish(
-      state.copyWith(resume: resume, clearResume: resume == null),
+      state.copyWith(resume: activeResume, clearResume: activeResume == null),
     );
 
-    final favorite = await _resolveFavorite(card);
-    if (_disposed || generation != _previewGeneration) return;
-    _publish(state.copyWith(favorite: favorite));
+    if (debouncePreview) {
+      unawaited(
+        _refreshCloudResume(card, localResume, generation).then((updated) {
+          if (updated != null && !_disposed && generation == _previewGeneration) {
+            activeResume = updated;
+          }
+        }),
+      );
+      _previewDebounceTimer = Timer(previewDebounce, () {
+        if (_disposed || generation != _previewGeneration) return;
+        unawaited(_startPreview(card, activeResume, generation));
+      });
+      _scheduleDwell(card, generation);
+      return;
+    }
 
-    await _startPreview(card, resume, generation);
+    // Initial load: check cloud resume if signed in, then start immediately.
+    final cloudResume = await _refreshCloudResume(card, localResume, generation);
+    if (_disposed || generation != _previewGeneration) return;
+    if (cloudResume != null) activeResume = cloudResume;
+    await _startPreview(card, activeResume, generation);
     if (_disposed || generation != _previewGeneration) return;
     _scheduleDwell(card, generation);
   }
@@ -469,7 +505,13 @@ class HomeController extends StateNotifier<HomeState> {
   // Resume + favourites
   // ---------------------------------------------------------------------------
 
-  Future<HomeResumePoint?> _resolveResume(SeriesCardDto card) async {
+  Future<void> _loadFavorite(SeriesCardDto card, int generation) async {
+    final favorite = await _resolveFavorite(card);
+    if (_disposed || generation != _previewGeneration) return;
+    _publish(state.copyWith(favorite: favorite));
+  }
+
+  Future<HomeResumePoint?> _resolveLocalResume(SeriesCardDto card) async {
     var stamp = -1;
     HomeResumePoint? best;
     try {
@@ -489,8 +531,18 @@ class HomeController extends StateNotifier<HomeState> {
     } catch (_) {
       // A broken local row must never block the carousel.
     }
+    return best;
+  }
+
+  Future<HomeResumePoint?> _refreshCloudResume(
+    SeriesCardDto card,
+    HomeResumePoint? localBest,
+    int generation,
+  ) async {
     final credentials = _ref.read(sessionProvider).credentialsJson;
-    if (credentials == null) return best;
+    if (credentials == null) return localBest;
+    var stamp = -1;
+    HomeResumePoint? best = localBest;
     try {
       final cloud = await _bridge.cloudHistory(credentialsJson: credentials);
       for (final row in cloud) {
@@ -506,6 +558,12 @@ class HomeController extends StateNotifier<HomeState> {
       }
     } catch (_) {
       // Cloud history is best-effort; the local row still wins.
+    }
+    if (_disposed || generation != _previewGeneration) return best;
+    if (best != null && best != state.resume) {
+      _previewEpisodeId = best.episodeId;
+      _previewEpisodeNumber = best.episodeIndex;
+      _publish(state.copyWith(resume: best));
     }
     return best;
   }
@@ -568,7 +626,7 @@ class HomeController extends StateNotifier<HomeState> {
     _dwellTimer = Timer(dwell, () {
       if (_disposed || generation != _previewGeneration) return;
       unawaited(_fetchRelated(card.id, relatedGeneration));
-      unawaited(_prewarmNext(generation));
+      unawaited(_prewarmAdjacent(generation));
     });
   }
 
@@ -622,22 +680,25 @@ class HomeController extends StateNotifier<HomeState> {
     }
   }
 
-  Future<void> _prewarmNext(int generation) async {
-    final next = state.nextDrama;
-    final videoId = next?.firstEpisodeId;
-    if (next == null || videoId == null || videoId.isEmpty) return;
+  Future<void> _prewarmAdjacent(int generation) async {
     final settings = _ref.read(settingsProvider);
     final probe = await _probe();
     if (_disposed || generation != _previewGeneration) return;
-    try {
-      await _bridge.prewarmStreamProxy(
-        videoId: videoId,
-        maxQuality: settings.defaultQuality,
-        supportsHevc: probe.supportsHevc,
-        maxHeight: 1080,
-      );
-    } catch (_) {
-      // Warming is speculative; failures must stay invisible.
+    final candidates = <SeriesCardDto?>[state.nextDrama, state.previousDrama];
+    for (final candidate in candidates) {
+      final videoId = candidate?.firstEpisodeId;
+      if (candidate == null || videoId == null || videoId.isEmpty) continue;
+      if (_disposed || generation != _previewGeneration) return;
+      try {
+        await _bridge.prewarmStreamProxy(
+          videoId: videoId,
+          maxQuality: settings.defaultQuality,
+          supportsHevc: probe.supportsHevc,
+          maxHeight: 1080,
+        );
+      } catch (_) {
+        // Warming is speculative; failures must stay invisible.
+      }
     }
   }
 

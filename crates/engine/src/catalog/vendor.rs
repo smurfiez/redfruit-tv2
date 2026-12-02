@@ -313,12 +313,14 @@ pub fn user_works_body(user_id: &str, cursor: &str, tab_type: i64, sub_tab_type:
 
 /// `ShortFilterBody`: the discover landpage feed.
 ///
-/// `offset` / `limit` paginate `data.video_data`; `session_id` threads the
-/// server-issued session across pages (empty on the first request). The live
-/// endpoint ignores `select_items` for the default feed, so category filtering
-/// is best-effort until the server returns `selector_rows` to key it on.
+/// `offset` / `limit` / `session_id` must live at the top level of the JSON
+/// payload for `/reading/distribution/category/landpage/v1/` to paginate beyond
+/// the default first 15 items; `panel` and `content` are kept for compatibility.
 pub fn short_filter_body(offset: i64, limit: i64, session_id: &str) -> String {
     serde_json::json!({
+        "offset": offset,
+        "limit": limit,
+        "session_id": session_id,
         "panel": { "req_scene": "", "need_selector_panel": false, "req_type": "only_panel" },
         "content": {
             "req_scene": "",
@@ -685,5 +687,17 @@ mod tests {
         assert!(url.starts_with("https://api5-normal-sinfonlinea.fqnovel.com/"));
         assert!(url.contains("aid=8662"));
         assert!(url.contains("session_id=a+b") || url.contains("session_id=a%20b"));
+    }
+
+    #[test]
+    fn short_filter_body_carries_top_level_offset_limit_and_session_id() {
+        let raw = short_filter_body(18, 18, "sess-1");
+        let parsed: serde_json::Value = serde_json::from_str(&raw).expect("valid json");
+        assert_eq!(parsed["offset"], 18);
+        assert_eq!(parsed["limit"], 18);
+        assert_eq!(parsed["session_id"], "sess-1");
+        assert_eq!(parsed["content"]["offset"], 18);
+        assert_eq!(parsed["content"]["limit"], 18);
+        assert_eq!(parsed["content"]["session_id"], "sess-1");
     }
 }

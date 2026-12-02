@@ -48,6 +48,7 @@ OPTIONS:
     --board <SLUG>            Ranking content id for `ranking` (default: server default)
     --category <ID>           Category id for `discover` feed (best-effort filter)
     --cursor <CURSOR>         Pagination cursor for `discover` feed (offset:session_id)
+    --pages <N>               Number of pages to fetch sequentially for `discover` (default 1)
     --raw                     Print the raw upstream body for `ranking` / `ranking-boards` / `related` / `discover`
 ";
 
@@ -453,12 +454,31 @@ fn run(args: &[String]) -> Result<(), String> {
             }
             let cursor = flag_value(rest, "--cursor");
             let category = flag_value(rest, "--category");
-            let (categories, feed) = fetch_discover(&client, &device, now, cursor.as_deref())?;
+            let pages = flag_value(rest, "--pages")
+                .map(|raw| parse_u32("--pages", &raw))
+                .transpose()?
+                .unwrap_or(1)
+                .max(1);
+            let (categories, first_feed) =
+                fetch_discover(&client, &device, now, cursor.as_deref())?;
+            let mut all_pages = vec![first_feed];
+            for _ in 1..pages {
+                let Some(next) = all_pages.last().and_then(|p| p.next_cursor.as_deref()) else {
+                    break;
+                };
+                if !all_pages.last().is_some_and(|p| p.has_more) {
+                    break;
+                }
+                let (_, next_feed) =
+                    fetch_discover_feed(&client, &device, cli_now_ms(), Some(next))?;
+                all_pages.push(next_feed);
+            }
             if json {
                 let payload = serde_json::json!({
                     "categories": categories,
                     "category": category,
-                    "feed": feed,
+                    "feed": all_pages.first(),
+                    "pages": all_pages,
                 });
                 println!(
                     "{}",
@@ -474,15 +494,44 @@ fn run(args: &[String]) -> Result<(), String> {
                         "(category {cat} — best-effort: the live landpage ignores select_items)"
                     );
                 }
-                println!("{} series (feed)", feed.items.len());
-                for card in &feed.items {
-                    println!("  {}  {}", card.id, card.title);
-                }
-                println!("more: {}", feed.has_more);
-                if let Some(next) = &feed.next_cursor {
-                    println!("next cursor: {next}");
+                let mut seen = std::collections::BTreeSet::new();
+                for (idx, feed) in all_pages.iter().enumerate() {
+                    let mut new_count = 0usize;
+                    for card in &feed.items {
+                        if seen.insert(card.id.clone()) {
+                            new_count += 1;
+                        }
+                    }
+                    println!(
+                        "page {} -> {} series ({} new), more: {}, next cursor: {:?}",
+                        idx + 1,
+                        feed.items.len(),
+                        new_count,
+                        feed.has_more,
+                        feed.next_cursor
+                    );
+                    for card in &feed.items {
+                        println!("  {}  {}", card.id, card.title);
+                    }
                 }
             }
+            Ok(())
+        }
+        "resolve-repeat" => {
+            let video_id = rest
+                .iter()
+                .find(|arg| !arg.starts_with("--"))
+                .ok_or_else(|| "resolve-repeat: missing <VIDEO_ID>".to_string())?;
+            validate_numeric_id("video id", video_id)?;
+            let max_quality = flag_value(rest, "--quality")
+                .map(|raw| parse_u32("--quality", &raw))
+                .transpose()?
+                .unwrap_or(1080);
+            let times = flag_value(rest, "--times")
+                .map(|raw| parse_u32("--times", &raw))
+                .transpose()?
+                .unwrap_or(2);
+            resolve_repeated(video_id, max_quality, !no_hevc, times)?;
             Ok(())
         }
         "resolve" => {
@@ -1013,7 +1062,16 @@ fn fetch_discover(
         &vendor::catalog_params(device, now),
     )?;
     let categories = home::categories_from(&cat_body).map_err(|e| e.to_string())?;
+    let (_, page) = fetch_discover_feed(client, device, now, cursor)?;
+    Ok((categories, page))
+}
 
+fn fetch_discover_feed(
+    client: &HttpClient,
+    device: &BTreeMap<String, String>,
+    now: i64,
+    cursor: Option<&str>,
+) -> Result<(String, home::CatalogPage), String> {
     // The feed is a signed POST to the landpage. The cursor encodes
     // "offset:session_id" so the next page resumes on the same feed session; a
     // missing cursor starts at offset 0.
@@ -1044,7 +1102,7 @@ fn fetch_discover(
             }
         }
     }
-    Ok((categories, page))
+    Ok((raw, page))
 }
 
 /// Resolve one video id through the engine's V5 playback resolver, mirroring
@@ -1073,6 +1131,42 @@ fn resolve_stream(
         false,
     ))
     .map_err(|e| e.to_string())
+}
+
+/// Resolve the same episode several times through one playback identity, to
+/// observe whether the vendor allows more than one model request per session.
+fn resolve_repeated(
+    video_id: &str,
+    max_quality: u32,
+    prefer_hevc: bool,
+    times: u32,
+) -> Result<(), String> {
+    let client = build_http_client(8_000).map_err(|e| e.to_string())?;
+    let store: Arc<dyn DeviceStore> = Arc::new(MemoryDeviceStore::new(None));
+    let session = PlaybackDeviceSession::new(store, device_base());
+    let endpoints = Endpoints::from_base(&model_base());
+    let resolver = PlaybackResolver::with_endpoints(&session, &client, endpoints);
+    let profile = DeviceCodecProfile {
+        supports_hevc: prefer_hevc,
+        max_height: 1080,
+    };
+    for round in 1..=times {
+        match block_on(resolver.resolve(
+            &RequestScope::foreground(),
+            video_id,
+            profile,
+            max_quality as i32,
+            false,
+        )) {
+            Ok(ladder) => println!(
+                "{round}: OK route={} renditions={}",
+                ladder.route_used,
+                ladder.renditions.len()
+            ),
+            Err(error) => println!("{round}: ERR {error}"),
+        }
+    }
+    Ok(())
 }
 
 fn block_on<F: std::future::Future>(future: F) -> F::Output {

@@ -69,6 +69,9 @@ class GlassPillNavController {
     node.requestFocus();
     return true;
   }
+
+  /// Alias for [focusActiveTab].
+  bool focusActive() => focusActiveTab();
 }
 
 /// Floating glass bar with the five tabs plus Account / Settings.

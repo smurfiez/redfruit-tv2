@@ -9,6 +9,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/bridge.dart';
 import '../../core/focus/remote_key_handler.dart';
+import '../../core/focus/tv_focus_scope.dart';
 import '../../data/settings_store.dart';
 import '../../design/liquid_glass.dart';
 import '../../design/theme_tokens.dart';
@@ -731,7 +732,10 @@ class _OptionChipState extends State<_OptionChip> {
     return Focus(
       focusNode: _node,
       onKeyEvent: _onKey,
-      onFocusChange: (bool focused) => setState(() => _focused = focused),
+      onFocusChange: (bool focused) {
+        setState(() => _focused = focused);
+        if (focused) ensureFocusVisible(context);
+      },
       child: GestureDetector(
         onTap: widget.onSelect,
         child: AnimatedContainer(
@@ -760,7 +764,7 @@ class _OptionChipState extends State<_OptionChip> {
   }
 }
 
-class _ToggleRow extends StatelessWidget {
+class _ToggleRow extends StatefulWidget {
   const _ToggleRow({
     required this.toggleKey,
     required this.label,
@@ -774,18 +778,113 @@ class _ToggleRow extends StatelessWidget {
   final ValueChanged<bool> onChanged;
 
   @override
+  State<_ToggleRow> createState() => _ToggleRowState();
+}
+
+class _ToggleRowState extends State<_ToggleRow> {
+  final FocusNode _node = FocusNode();
+  bool _focused = false;
+
+  @override
+  void dispose() {
+    _node.dispose();
+    super.dispose();
+  }
+
+  KeyEventResult _onKey(FocusNode node, KeyEvent event) {
+    if (event is KeyDownEvent &&
+        remoteActionFor(event.logicalKey) == RemoteAction.activate) {
+      widget.onChanged(!widget.value);
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
+  }
+
+  @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
-    return _ChipRow(
-      label: label,
-      children: <Widget>[
-        _OptionChip(
-          key: toggleKey,
-          label: value ? l10n.commonOn : l10n.commonOff,
-          selected: value,
-          onSelect: () => onChanged(!value),
+    final tokens = RedfruitTokens.of(context);
+    final disableAnimations = MediaQuery.disableAnimationsOf(context);
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Focus(
+        key: widget.toggleKey,
+        focusNode: _node,
+        onKeyEvent: _onKey,
+        onFocusChange: (bool focused) {
+          setState(() => _focused = focused);
+          if (focused) ensureFocusVisible(context);
+        },
+        child: Semantics(
+          toggled: widget.value,
+          label: widget.label,
+          child: GestureDetector(
+            onTap: () {
+              _node.requestFocus();
+              widget.onChanged(!widget.value);
+            },
+            child: AnimatedContainer(
+              duration: disableAnimations
+                  ? Duration.zero
+                  : const Duration(milliseconds: 150),
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+              decoration: BoxDecoration(
+                color: _focused
+                    ? tokens.bgElevated.withValues(alpha: 0.72)
+                    : Colors.transparent,
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(
+                  color: _focused ? tokens.focusRim : Colors.transparent,
+                  width: 2,
+                ),
+              ),
+              child: Row(
+                children: <Widget>[
+                  Expanded(
+                    child: Text(
+                      widget.label,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w500,
+                        color: _focused
+                            ? tokens.labelPrimary
+                            : tokens.labelSecondary,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  AnimatedContainer(
+                    duration: disableAnimations
+                        ? Duration.zero
+                        : const Duration(milliseconds: 150),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 18,
+                      vertical: 8,
+                    ),
+                    decoration: BoxDecoration(
+                      color: widget.value ? tokens.accent : tokens.bgGrouped,
+                      borderRadius: BorderRadius.circular(20),
+                      border: Border.all(color: tokens.separator, width: 1.5),
+                    ),
+                    child: Text(
+                      widget.value ? l10n.commonOn : l10n.commonOff,
+                      style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w600,
+                        color: widget.value
+                            ? tokens.accentOnFill
+                            : tokens.labelPrimary,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
         ),
-      ],
+      ),
     );
   }
 }
