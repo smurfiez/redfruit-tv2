@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Backend selection and the process-wide player instance.
 
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -39,3 +41,31 @@ final playerControllerProvider = Provider<PlayerController>((ref) {
   ref.onDispose(controller.dispose);
   return controller;
 });
+
+/// True while [playerControllerProvider] is actively advancing video frames.
+///
+/// Used by `LiquidGlassSurface` to suspend expensive `BackdropFilter` blurs
+/// during playback so Skia GLES on Android TV stays smooth.
+class _VideoPlayingNotifier extends Notifier<bool> {
+  StreamSubscription<PlayerSnapshot>? _subscription;
+
+  @override
+  bool build() {
+    final player = ref.watch(playerControllerProvider);
+    unawaited(_subscription?.cancel());
+    _subscription = player.snapshots.listen((snapshot) {
+      final next = _isPlaying(snapshot.state);
+      if (state != next) state = next;
+    });
+    ref.onDispose(() => unawaited(_subscription?.cancel()));
+    return _isPlaying(player.current.state);
+  }
+
+  static bool _isPlaying(PlayerLifecycle lifecycle) =>
+      lifecycle == PlayerLifecycle.playing ||
+      lifecycle == PlayerLifecycle.buffering;
+}
+
+final videoPlayingProvider = NotifierProvider<_VideoPlayingNotifier, bool>(
+  _VideoPlayingNotifier.new,
+);

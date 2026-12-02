@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Media3 ExoPlayer backend over the Kotlin platform channels.
 //
-// Uses a single TextureView across all rotations so video composites cleanly
-// inside Flutter's AndroidView VirtualDisplay on API 28+.
+// Renders via Flutter's TextureRegistry (GL_TEXTURE_EXTERNAL_OES) so both
+// windowed and fullscreen playback composite without a VirtualDisplay copy.
 
 import 'dart:async';
 
@@ -12,28 +12,73 @@ import 'package:flutter/widgets.dart';
 
 import 'player_controller.dart';
 
+@immutable
+class _ExoSurfaceState {
+  const _ExoSurfaceState({
+    this.textureId,
+    this.videoSize = Size.zero,
+    this.pixelRatio = 1.0,
+    this.rotationDegrees = 0,
+    this.aspect = AspectMode.fit,
+  });
+
+  final int? textureId;
+  final Size videoSize;
+  final double pixelRatio;
+  final int rotationDegrees;
+  final AspectMode aspect;
+
+  _ExoSurfaceState copyWith({
+    int? textureId,
+    Size? videoSize,
+    double? pixelRatio,
+    int? rotationDegrees,
+    AspectMode? aspect,
+  }) {
+    return _ExoSurfaceState(
+      textureId: textureId ?? this.textureId,
+      videoSize: videoSize ?? this.videoSize,
+      pixelRatio: pixelRatio ?? this.pixelRatio,
+      rotationDegrees: rotationDegrees ?? this.rotationDegrees,
+      aspect: aspect ?? this.aspect,
+    );
+  }
+
+  @override
+  bool operator ==(Object other) {
+    return other is _ExoSurfaceState &&
+        other.textureId == textureId &&
+        other.videoSize == videoSize &&
+        other.pixelRatio == pixelRatio &&
+        other.rotationDegrees == rotationDegrees &&
+        other.aspect == aspect;
+  }
+
+  @override
+  int get hashCode =>
+      Object.hash(textureId, videoSize, pixelRatio, rotationDegrees, aspect);
+}
+
 /// [PlayerController] that drives `ExoPlayerPlugin.kt`.
 ///
-/// Every call crosses one of three channels:
-///  * `com.redfruit.tv2/exo_player` — commands;
-///  * `com.redfruit.tv2/exo_player/events` — snapshots;
-///  * `com.redfruit.tv2/exo_surface` — the platform view.
+/// Commands cross `com.redfruit.tv2/exo_player`, snapshots arrive over
+/// `com.redfruit.tv2/exo_player/events`, and video frames render via
+/// Flutter's `Texture` widget backed by `TextureRegistry.SurfaceTextureEntry`.
 class ExoPlayerController implements PlayerController {
   ExoPlayerController();
 
   static const String methodChannelName = 'com.redfruit.tv2/exo_player';
   static const String eventChannelName = 'com.redfruit.tv2/exo_player/events';
-  static const String platformViewType = 'com.redfruit.tv2/exo_surface';
 
   static const MethodChannel _channel = MethodChannel(methodChannelName);
   static const EventChannel _events = EventChannel(eventChannelName);
   final StreamController<PlayerSnapshot> _snapshots =
       StreamController<PlayerSnapshot>.broadcast();
+  final ValueNotifier<_ExoSurfaceState> _surface =
+      ValueNotifier<_ExoSurfaceState>(const _ExoSurfaceState());
 
   StreamSubscription<Object?>? _subscription;
   PlayerSnapshot _current = const PlayerSnapshot(state: PlayerLifecycle.idle);
-  AspectMode _aspect = AspectMode.fit;
-  int _rotationDegrees = 0;
   bool _disposed = false;
 
   @override
@@ -54,6 +99,23 @@ class ExoPlayerController implements PlayerController {
     );
   }
 
+  void _updateSurface({
+    int? textureId,
+    Size? videoSize,
+    double? pixelRatio,
+    int? rotationDegrees,
+    AspectMode? aspect,
+  }) {
+    if (_disposed) return;
+    _surface.value = _surface.value.copyWith(
+      textureId: textureId,
+      videoSize: videoSize,
+      pixelRatio: pixelRatio,
+      rotationDegrees: rotationDegrees,
+      aspect: aspect,
+    );
+  }
+
   void _onEvent(Object? raw) {
     if (raw is! Map) return;
     final map = raw.cast<Object?, Object?>();
@@ -71,16 +133,24 @@ class ExoPlayerController implements PlayerController {
       'error' => PlayerLifecycle.error,
       _ => _current.state,
     };
+    final videoSize = Size(
+      intOf('width').toDouble(),
+      intOf('height').toDouble(),
+    );
+    final textureRaw = map['textureId'];
+    final ratioRaw = map['pixelRatio'];
+    _updateSurface(
+      textureId: textureRaw is num ? textureRaw.toInt() : null,
+      videoSize: videoSize,
+      pixelRatio: (ratioRaw is num && ratioRaw > 0) ? ratioRaw.toDouble() : null,
+    );
     _emit(
       PlayerSnapshot(
         state: state,
         position: Duration(milliseconds: intOf('positionMs')),
         duration: Duration(milliseconds: intOf('durationMs')),
         buffered: Duration(milliseconds: intOf('bufferedMs')),
-        videoSize: Size(
-          intOf('width').toDouble(),
-          intOf('height').toDouble(),
-        ),
+        videoSize: videoSize,
         droppedFrames: intOf('droppedFrames'),
         decoderName: map['decoder'] as String?,
         errorMessage: map['message'] as String?,
@@ -94,10 +164,10 @@ class ExoPlayerController implements PlayerController {
     if (!_snapshots.isClosed) _snapshots.add(snapshot);
   }
 
-  Future<void> _invoke(String method, [Object? arguments]) async {
-    if (_disposed) return;
+  Future<T?> _invoke<T>(String method, [Object? arguments]) async {
+    if (_disposed) return null;
     try {
-      await _channel.invokeMethod<void>(method, arguments);
+      return await _channel.invokeMethod<T>(method, arguments);
     } on MissingPluginException catch (error) {
       _emit(
         _current.copyWith(
@@ -113,6 +183,7 @@ class ExoPlayerController implements PlayerController {
         ),
       );
     }
+    return null;
   }
 
   @override
@@ -129,67 +200,106 @@ class ExoPlayerController implements PlayerController {
         clearError: true,
       ),
     );
-    await _invoke('open', <String, Object?>{
+    final textureId = await _invoke<num>('open', <String, Object?>{
       'url': url,
       'startAtMs': startAt.inMilliseconds,
       'autoPlay': autoPlay,
-      'rotation': _rotationDegrees,
-      'aspect': _aspect.name,
+      'rotation': _surface.value.rotationDegrees,
+      'aspect': _surface.value.aspect.name,
     });
+    if (textureId != null) {
+      _updateSurface(textureId: textureId.toInt());
+    }
   }
 
   @override
-  Future<void> play() => _invoke('play');
+  Future<void> play() => _invoke<void>('play');
 
   @override
-  Future<void> pause() => _invoke('pause');
+  Future<void> pause() => _invoke<void>('pause');
 
   @override
-  Future<void> seek(Duration position) =>
-      _invoke('seek', <String, Object?>{'positionMs': position.inMilliseconds});
+  Future<void> seek(Duration position) => _invoke<void>(
+        'seek',
+        <String, Object?>{'positionMs': position.inMilliseconds},
+      );
 
   @override
   Future<void> setSpeed(double rate) =>
-      _invoke('setSpeed', <String, Object?>{'speed': rate});
+      _invoke<void>('setSpeed', <String, Object?>{'speed': rate});
 
   @override
   Future<void> setRotationDegrees(int degrees) async {
     if (degrees != 0 && degrees != 90 && degrees != 180 && degrees != 270) {
       throw ArgumentError.value(degrees, 'degrees', 'must be 0, 90, 180 or 270');
     }
-    _rotationDegrees = degrees;
-    await _invoke('setRotation', <String, Object?>{'degrees': degrees});
+    _updateSurface(rotationDegrees: degrees);
+    await _invoke<void>('setRotation', <String, Object?>{'degrees': degrees});
   }
 
   @override
   Future<void> setAspectMode(AspectMode mode) async {
-    _aspect = mode;
-    await _invoke('setAspect', <String, Object?>{'aspect': mode.name});
+    _updateSurface(aspect: mode);
+    await _invoke<void>('setAspect', <String, Object?>{'aspect': mode.name});
   }
 
   @override
   Widget buildVideoSurface(BuildContext context) {
     if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) {
-      // The platform view only exists on Android; keep previews paintable.
+      // The TextureRegistry surface only exists on Android; keep previews paintable.
       return const ColoredBox(color: Color(0xFF000000));
     }
-    return AndroidView(
-      viewType: platformViewType,
-      creationParams: <String, Object?>{
-        'rotation': _rotationDegrees,
-        'aspect': _aspect.name,
-      },
-      creationParamsCodec: const StandardMessageCodec(),
+    return RepaintBoundary(
+      child: ColoredBox(
+        color: const Color(0xFF000000),
+        child: ValueListenableBuilder<_ExoSurfaceState>(
+          valueListenable: _surface,
+          builder: (BuildContext context, _ExoSurfaceState surface, _) {
+            final int? id = surface.textureId;
+            if (id == null) return const SizedBox.expand();
+            final bool hasSize =
+                surface.videoSize.width > 0 && surface.videoSize.height > 0;
+            final double w = hasSize
+                ? surface.videoSize.width * surface.pixelRatio
+                : 16.0;
+            final double h = hasSize ? surface.videoSize.height : 9.0;
+            final BoxFit fit = switch (surface.aspect) {
+              AspectMode.fit => BoxFit.contain,
+              AspectMode.zoom => BoxFit.cover,
+              AspectMode.fill => BoxFit.fill,
+            };
+            return SizedBox.expand(
+              child: ClipRect(
+                child: FittedBox(
+                  fit: fit,
+                  child: RotatedBox(
+                    quarterTurns: surface.rotationDegrees ~/ 90,
+                    child: SizedBox(
+                      width: w,
+                      height: h,
+                      child: Texture(
+                        textureId: id,
+                        filterQuality: FilterQuality.low,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            );
+          },
+        ),
+      ),
     );
   }
 
   @override
   Future<void> dispose() async {
     if (_disposed) return;
-    await _invoke('release');
+    await _invoke<void>('release');
     _disposed = true;
     await _subscription?.cancel();
     _subscription = null;
     await _snapshots.close();
+    _surface.dispose();
   }
 }

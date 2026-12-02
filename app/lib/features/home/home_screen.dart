@@ -214,13 +214,15 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                 constraints.maxWidth * 9 / 16 * 0.66,
               );
               final heroWidth = heroHeight * 16 / 9;
-              return _stage(
-                context,
-                state,
-                player,
-                settings,
-                heroWidth: heroWidth,
-                heroHeight: heroHeight,
+              return RepaintBoundary(
+                child: _stage(
+                  context,
+                  state,
+                  player,
+                  settings,
+                  heroWidth: heroWidth,
+                  heroHeight: heroHeight,
+                ),
               );
             },
           ),
@@ -228,9 +230,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         _SynopsisOverlay(card: card, visible: !playing, tokens: tokens),
         Padding(
           padding: const EdgeInsets.only(left: 24, right: 24, bottom: 18),
-          child: FittedBox(
-            fit: BoxFit.scaleDown,
-            child: HomeActionCapsule(
+          child: RepaintBoundary(
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: HomeActionCapsule(
               primaryLabel: _primaryLabel(l10n, state),
               onPrimary: card == null ? null : _openPrimary,
               onEpisodes: card == null ? null : _openEpisodes,
@@ -251,6 +254,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               relatedRetry: state.related.status == HomeRelatedStatus.error,
               primaryFocusNode: _primaryNode,
               onExit: () => _heroNode.requestFocus(),
+              ),
             ),
           ),
         ),
@@ -304,6 +308,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               width: heroWidth,
               height: heroHeight,
               video: video,
+              hidePoster: state.previewOpened &&
+                  state.playerState == PlayerLifecycle.playing,
               showPlayHint: !state.previewOpened && !settings.homeAutoPlay,
               focusNode: _heroNode,
               onLeft: _controller.previousDrama,
@@ -341,31 +347,31 @@ class _HomeBackdrop extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final rawUrl = card?.coverUrl;
-    return Stack(
-      fit: StackFit.expand,
-      children: <Widget>[
-        if (rawUrl != null && rawUrl.isNotEmpty)
-          Opacity(
-            opacity: 0.55,
-            child: HomeProxyImage(
+    return RepaintBoundary(
+      child: Stack(
+        fit: StackFit.expand,
+        children: <Widget>[
+          if (rawUrl != null && rawUrl.isNotEmpty)
+            HomeProxyImage(
               rawUrl: rawUrl,
               cacheWidth: 320,
               cacheHeight: 180,
+              opacity: 0.55,
+            ),
+          DecoratedBox(
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: <Color>[
+                  tokens.bgBase.withValues(alpha: 0.74),
+                  tokens.bgBase.withValues(alpha: 0.96),
+                ],
+              ),
             ),
           ),
-        DecoratedBox(
-          decoration: BoxDecoration(
-            gradient: LinearGradient(
-              begin: Alignment.topCenter,
-              end: Alignment.bottomCenter,
-              colors: <Color>[
-                tokens.bgBase.withValues(alpha: 0.74),
-                tokens.bgBase.withValues(alpha: 0.96),
-              ],
-            ),
-          ),
-        ),
-      ],
+        ],
+      ),
     );
   }
 }

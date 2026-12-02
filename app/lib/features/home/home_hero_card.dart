@@ -15,33 +15,61 @@ import '../../l10n/app_localizations.dart';
 ///
 /// The raw upstream URL never reaches `Image.network`, so the TV only ever
 /// talks to the loopback proxy.
-class HomeProxyImage extends ConsumerWidget {
+class HomeProxyImage extends ConsumerStatefulWidget {
   const HomeProxyImage({
     super.key,
     required this.rawUrl,
     this.fit = BoxFit.cover,
     this.cacheWidth,
     this.cacheHeight,
+    this.opacity = 1.0,
   });
 
   final String rawUrl;
   final BoxFit fit;
   final int? cacheWidth;
   final int? cacheHeight;
+  final double opacity;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final future = ref.read(bridgeProvider).imageProxyUrl(rawHttpsUrl: rawUrl);
+  ConsumerState<HomeProxyImage> createState() => _HomeProxyImageState();
+}
+
+class _HomeProxyImageState extends ConsumerState<HomeProxyImage> {
+  late Future<String> _urlFuture;
+
+  @override
+  void initState() {
+    super.initState();
+    _urlFuture = _resolve(widget.rawUrl);
+  }
+
+  @override
+  void didUpdateWidget(covariant HomeProxyImage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.rawUrl != widget.rawUrl) {
+      _urlFuture = _resolve(widget.rawUrl);
+    }
+  }
+
+  Future<String> _resolve(String rawUrl) =>
+      ref.read(bridgeProvider).imageProxyUrl(rawHttpsUrl: rawUrl);
+
+  @override
+  Widget build(BuildContext context) {
     return FutureBuilder<String>(
-      future: future,
+      future: _urlFuture,
       builder: (context, snapshot) {
         final url = snapshot.data;
         if (url == null || url.isEmpty) return const _PosterFallback();
         return Image.network(
           url,
-          fit: fit,
-          cacheWidth: cacheWidth,
-          cacheHeight: cacheHeight,
+          fit: widget.fit,
+          cacheWidth: widget.cacheWidth,
+          cacheHeight: widget.cacheHeight,
+          opacity: widget.opacity < 1.0
+              ? AlwaysStoppedAnimation<double>(widget.opacity)
+              : null,
           errorBuilder: (context, error, stack) => const _PosterFallback(),
           loadingBuilder: (context, child, progress) =>
               progress == null ? child : const _PosterFallback(),
@@ -69,6 +97,7 @@ class HomeHeroCard extends StatefulWidget {
     required this.width,
     required this.height,
     this.video,
+    this.hidePoster = false,
     this.showPlayHint = false,
     this.focusNode,
     this.autofocus = false,
@@ -85,6 +114,9 @@ class HomeHeroCard extends StatefulWidget {
 
   /// Live preview surface, shown over the poster once the stream is open.
   final Widget? video;
+
+  /// Skip painting the hidden poster behind an active video surface.
+  final bool hidePoster;
 
   /// Poster + play icon while `homeAutoPlay` waits for an OK press.
   final bool showPlayHint;
@@ -158,79 +190,116 @@ class _HomeHeroCardState extends State<HomeHeroCard> {
               ? Duration.zero
               : const Duration(milliseconds: 180),
           curve: Curves.easeOutCubic,
-          child: AnimatedContainer(
-            duration: disableAnimations
-                ? Duration.zero
-                : const Duration(milliseconds: 180),
+          child: SizedBox(
             width: widget.width,
             height: widget.height,
-            clipBehavior: Clip.antiAlias,
-            decoration: BoxDecoration(
-              color: tokens.bgElevated,
-              borderRadius: BorderRadius.circular(26),
-              border: Border.all(
-                color: _focused ? tokens.focusRim : tokens.glassBorder,
-                width: 2,
-              ),
-              boxShadow: const <BoxShadow>[
-                BoxShadow(
-                  color: Color(0x66000000),
-                  blurRadius: 28,
-                  offset: Offset(0, 14),
-                ),
-              ],
-            ),
             child: Stack(
+              clipBehavior: Clip.none,
               fit: StackFit.expand,
               children: <Widget>[
-                HomeProxyImage(
-                  rawUrl: card.coverUrl,
-                  cacheWidth: 1024,
-                  cacheHeight: 576,
-                ),
-                if (widget.video != null)
-                  Positioned.fill(child: widget.video!),
-                Positioned.fill(
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      gradient: LinearGradient(
-                        begin: Alignment.topCenter,
-                        end: Alignment.bottomCenter,
-                        colors: <Color>[
-                          Colors.transparent,
-                          tokens.bgBase.withValues(alpha: 0.86),
+                if (!widget.hidePoster)
+                  RepaintBoundary(
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: tokens.bgElevated,
+                        borderRadius: BorderRadius.circular(26),
+                        boxShadow: const <BoxShadow>[
+                          BoxShadow(
+                            color: Color(0x66000000),
+                            blurRadius: 28,
+                            offset: Offset(0, 14),
+                          ),
                         ],
-                        stops: const <double>[0.45, 1.0],
                       ),
                     ),
                   ),
-                ),
-                if (widget.showPlayHint) const Center(child: _PlayHint()),
-                Positioned(
-                  left: 30,
-                  right: 30,
-                  bottom: 24,
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisSize: MainAxisSize.min,
+                ClipRRect(
+                  clipBehavior: Clip.hardEdge,
+                  borderRadius: BorderRadius.circular(26),
+                  child: Stack(
+                    fit: StackFit.expand,
                     children: <Widget>[
-                      Text(
-                        card.title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: 34,
-                          fontWeight: FontWeight.w700,
-                          color: RedfruitTokens.mediaHudLabel,
-                          height: 1.15,
-                          shadows: <Shadow>[
-                            Shadow(color: Color(0xCC000000), blurRadius: 10),
-                          ],
+                      if (!widget.hidePoster)
+                        RepaintBoundary(
+                          child: HomeProxyImage(
+                            rawUrl: card.coverUrl,
+                            cacheWidth: 1024,
+                            cacheHeight: 576,
+                          ),
+                        ),
+                      if (widget.video != null)
+                        Positioned.fill(
+                          child: RepaintBoundary(child: widget.video!),
+                        ),
+                      Positioned.fill(
+                        child: RepaintBoundary(
+                          child: Stack(
+                            fit: StackFit.expand,
+                            children: <Widget>[
+                              DecoratedBox(
+                                decoration: BoxDecoration(
+                                  gradient: LinearGradient(
+                                    begin: Alignment.topCenter,
+                                    end: Alignment.bottomCenter,
+                                    colors: <Color>[
+                                      Colors.transparent,
+                                      tokens.bgBase.withValues(alpha: 0.86),
+                                    ],
+                                    stops: const <double>[0.45, 1.0],
+                                  ),
+                                ),
+                              ),
+                              if (widget.showPlayHint)
+                                const Center(child: _PlayHint()),
+                              Positioned(
+                                left: 30,
+                                right: 30,
+                                bottom: 24,
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: <Widget>[
+                                    Text(
+                                      card.title,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        fontSize: 34,
+                                        fontWeight: FontWeight.w700,
+                                        color: RedfruitTokens.mediaHudLabel,
+                                        height: 1.15,
+                                        shadows: <Shadow>[
+                                          Shadow(
+                                            color: Color(0xCC000000),
+                                            blurRadius: 10,
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                    const SizedBox(height: 8),
+                                    _HeroMeta(card: card),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
                         ),
                       ),
-                      const SizedBox(height: 8),
-                      _HeroMeta(card: card),
                     ],
+                  ),
+                ),
+                IgnorePointer(
+                  child: AnimatedContainer(
+                    duration: disableAnimations
+                        ? Duration.zero
+                        : const Duration(milliseconds: 180),
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(26),
+                      border: Border.all(
+                        color: _focused ? tokens.focusRim : tokens.glassBorder,
+                        width: 2,
+                      ),
+                    ),
                   ),
                 ),
               ],
@@ -349,19 +418,20 @@ class HomeHeroNeighbour extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Opacity(
-      opacity: 0.55,
+    return RepaintBoundary(
       child: Transform.scale(
         scale: 0.86,
         child: SizedBox(
           width: width,
           height: height,
           child: ClipRRect(
+            clipBehavior: Clip.hardEdge,
             borderRadius: BorderRadius.circular(22),
             child: HomeProxyImage(
               rawUrl: card.coverUrl,
               cacheWidth: 640,
               cacheHeight: 360,
+              opacity: 0.55,
             ),
           ),
         ),

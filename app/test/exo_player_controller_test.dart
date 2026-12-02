@@ -1,0 +1,275 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// ExoPlayerController TextureRegistry surface, rotation, aspect & HomeProxyImage tests.
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:redfruit_tv/core/fake_bridge.dart';
+import 'package:redfruit_tv/core/player/exo_player_controller.dart';
+import 'package:redfruit_tv/core/player/fake_player_controller.dart';
+import 'package:redfruit_tv/core/player/player_controller.dart';
+import 'package:redfruit_tv/core/player/player_factory.dart';
+import 'package:redfruit_tv/data/settings_store.dart' hide AspectMode;
+import 'package:redfruit_tv/design/liquid_glass.dart';
+import 'package:redfruit_tv/design/theme_tokens.dart';
+import 'package:redfruit_tv/di.dart';
+import 'package:redfruit_tv/features/home/home_hero_card.dart';
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  const methodChannel = MethodChannel(ExoPlayerController.methodChannelName);
+  const codec = StandardMethodCodec();
+
+  void installChannelMocks({
+    int returnedTextureId = 42,
+    List<MethodCall>? recordedCalls,
+  }) {
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(methodChannel, (MethodCall call) async {
+      recordedCalls?.add(call);
+      if (call.method == 'open') {
+        return returnedTextureId;
+      }
+      return null;
+    });
+    messenger.setMockMessageHandler(
+      ExoPlayerController.eventChannelName,
+      (ByteData? message) async {
+        final call = codec.decodeMethodCall(message);
+        if (call.method == 'listen' || call.method == 'cancel') {
+          return codec.encodeSuccessEnvelope(null);
+        }
+        return null;
+      },
+    );
+  }
+
+  void clearChannelMocks() {
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(methodChannel, null);
+    messenger.setMockMessageHandler(
+      ExoPlayerController.eventChannelName,
+      null,
+    );
+  }
+
+  Future<void> emitPlatformEvent(Map<String, Object?> payload) async {
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    await messenger.handlePlatformMessage(
+      ExoPlayerController.eventChannelName,
+      codec.encodeSuccessEnvelope(payload),
+      (_) {},
+    );
+  }
+
+  tearDown(clearChannelMocks);
+
+  testWidgets('non_android_renders_black_fallback_without_texture', (
+    WidgetTester tester,
+  ) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+    final controller = ExoPlayerController();
+    addTearDown(() async {
+      debugDefaultTargetPlatformOverride = null;
+      await controller.dispose();
+    });
+
+    await tester.pumpWidget(
+      Directionality(
+        textDirection: TextDirection.ltr,
+        child: Builder(builder: controller.buildVideoSurface),
+      ),
+    );
+
+    expect(find.byType(AndroidView), findsNothing);
+    expect(find.byType(Texture), findsNothing);
+    final box = tester.widget<ColoredBox>(find.byType(ColoredBox));
+    expect(box.color, const Color(0xFF000000));
+  });
+
+  testWidgets(
+    'android_renders_texture_and_updates_rotation_aspect_and_pixel_ratio',
+    (WidgetTester tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      final calls = <MethodCall>[];
+      installChannelMocks(returnedTextureId: 77, recordedCalls: calls);
+
+      final controller = ExoPlayerController();
+      addTearDown(() async {
+        debugDefaultTargetPlatformOverride = null;
+        await controller.dispose();
+      });
+
+      await tester.pumpWidget(
+        Directionality(
+          textDirection: TextDirection.ltr,
+          child: SizedBox(
+            width: 1280,
+            height: 720,
+            child: Builder(builder: controller.buildVideoSurface),
+          ),
+        ),
+      );
+
+      // Before open(), textureId is null: only the black ColoredBox is mounted.
+      expect(find.byType(AndroidView), findsNothing);
+      expect(find.byType(Texture), findsNothing);
+
+      await controller.open('http://127.0.0.1:9000/stream.mp4');
+      await tester.pump();
+
+      // Texture mounts with 16x9 fallback before videoSize is reported.
+      final texture = tester.widget<Texture>(find.byType(Texture));
+      expect(texture.textureId, 77);
+      expect(texture.filterQuality, FilterQuality.low);
+
+      final rotatedInitial = tester.widget<RotatedBox>(find.byType(RotatedBox));
+      expect(rotatedInitial.quarterTurns, 0);
+      final sizedInitial = tester.widget<SizedBox>(
+        find.ancestor(of: find.byType(Texture), matching: find.byType(SizedBox)).first,
+      );
+      expect(sizedInitial.width, 16.0);
+      expect(sizedInitial.height, 9.0);
+
+      // Emit a snapshot with non-square pixelRatio & video dimensions.
+      await emitPlatformEvent(<String, Object?>{
+        'state': 'playing',
+        'positionMs': 1000,
+        'durationMs': 30000,
+        'bufferedMs': 5000,
+        'width': 720,
+        'height': 1280,
+        'pixelRatio': 1.5,
+        'textureId': 77,
+        'droppedFrames': 0,
+      });
+      await tester.pump();
+
+      final sizedVideo = tester.widget<SizedBox>(
+        find.ancestor(of: find.byType(Texture), matching: find.byType(SizedBox)).first,
+      );
+      expect(sizedVideo.width, 720 * 1.5);
+      expect(sizedVideo.height, 1280.0);
+      expect(controller.current.videoSize, const Size(720, 1280));
+      expect(controller.current.state, PlayerLifecycle.playing);
+
+      // Rotation updates RotatedBox quarterTurns without tearing down Texture.
+      await controller.setRotationDegrees(90);
+      await tester.pump();
+      expect(tester.widget<RotatedBox>(find.byType(RotatedBox)).quarterTurns, 1);
+
+      await controller.setRotationDegrees(180);
+      await tester.pump();
+      expect(tester.widget<RotatedBox>(find.byType(RotatedBox)).quarterTurns, 2);
+
+      await controller.setRotationDegrees(270);
+      await tester.pump();
+      expect(tester.widget<RotatedBox>(find.byType(RotatedBox)).quarterTurns, 3);
+
+      // Aspect modes map cleanly onto FittedBox.
+      expect(tester.widget<FittedBox>(find.byType(FittedBox)).fit, BoxFit.contain);
+
+      await controller.setAspectMode(AspectMode.zoom);
+      await tester.pump();
+      expect(tester.widget<FittedBox>(find.byType(FittedBox)).fit, BoxFit.cover);
+
+      await controller.setAspectMode(AspectMode.fill);
+      await tester.pump();
+      expect(tester.widget<FittedBox>(find.byType(FittedBox)).fit, BoxFit.fill);
+
+      await controller.setAspectMode(AspectMode.fit);
+      await tester.pump();
+      expect(tester.widget<FittedBox>(find.byType(FittedBox)).fit, BoxFit.contain);
+
+      expect(calls.where((c) => c.method == 'open'), hasLength(1));
+      expect(calls.where((c) => c.method == 'setRotation'), hasLength(3));
+      expect(calls.where((c) => c.method == 'setAspect'), hasLength(3));
+    },
+  );
+
+  testWidgets('home_proxy_image_caches_future_until_raw_url_changes', (
+    WidgetTester tester,
+  ) async {
+    final bridge = FakeBridge();
+    final tick = ValueNotifier<int>(0);
+    final url = ValueNotifier<String>('https://cdn.test/a.jpg');
+    addTearDown(() {
+      tick.dispose();
+      url.dispose();
+    });
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [bridgeProvider.overrideWithValue(bridge)],
+        child: Directionality(
+          textDirection: TextDirection.ltr,
+          child: ValueListenableBuilder<int>(
+            valueListenable: tick,
+            builder: (context, _, _) => ValueListenableBuilder<String>(
+              valueListenable: url,
+              builder: (context, currentUrl, _) =>
+                  HomeProxyImage(rawUrl: currentUrl),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    expect(bridge.callCount('image_proxy_url'), 1);
+
+    // Unrelated parent rebuilds must reuse the cached future.
+    tick.value += 1;
+    await tester.pump();
+    tick.value += 1;
+    await tester.pump();
+    expect(bridge.callCount('image_proxy_url'), 1);
+
+    // Changing rawUrl resolves a fresh proxy URL.
+    url.value = 'https://cdn.test/b.jpg';
+    await tester.pump();
+    expect(bridge.callCount('image_proxy_url'), 2);
+  });
+
+  testWidgets('liquid_glass_suspends_backdrop_filter_while_video_plays', (
+    WidgetTester tester,
+  ) async {
+    final player = FakePlayerController();
+    final store = SettingsStore(MapSettingsPersistence());
+    addTearDown(player.dispose);
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          playerControllerProvider.overrideWithValue(player),
+          settingsStoreProvider.overrideWithValue(store),
+        ],
+        child: MaterialApp(
+          theme: RedfruitTokens.themeData(AppThemePreset.midnight),
+          home: const LiquidGlassSurface(
+            child: SizedBox(width: 100, height: 40),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    expect(find.byType(BackdropFilter), findsOneWidget);
+
+    player.emit(const PlayerSnapshot(state: PlayerLifecycle.playing));
+    await tester.pump();
+    await tester.pump();
+    expect(find.byType(BackdropFilter), findsNothing);
+
+    player.emit(const PlayerSnapshot(state: PlayerLifecycle.paused));
+    await tester.pump();
+    await tester.pump();
+    expect(find.byType(BackdropFilter), findsOneWidget);
+  });
+}

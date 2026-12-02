@@ -6,6 +6,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../core/player/player_factory.dart';
 import '../data/settings_store.dart';
 import 'theme_tokens.dart';
 
@@ -55,7 +56,8 @@ class LiquidGlassSurface extends ConsumerWidget {
       );
     }
 
-    if (settings.glassFidelity == GlassFidelity.frostedLite) {
+    final videoPlaying = ref.watch(videoPlayingProvider);
+    if (settings.glassFidelity == GlassFidelity.frostedLite || videoPlaying) {
       return DecoratedBox(
         decoration: BoxDecoration(
           color: (clear ? RedfruitTokens.mediaHudFill : tokens.glassFillRegular)

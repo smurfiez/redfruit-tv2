@@ -1,27 +1,19 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Media3 ExoPlayer platform channels: playback, surface discipline, codec probe.
+// Media3 ExoPlayer platform channels: playback, TextureRegistry surface, codec probe.
 //
-// Ported from hongguoTV commit 101dc55
-// (kotlin-tv/app/src/main/java/com/hongguo/tv/ui/player/ExoPlayerManager.kt and
-// kotlin-tv/app/src/main/java/com/hongguo/tv/ui/player/PlayerSurfaceHost.kt):
-// TextureView for all rotations so video renders inside Flutter's AndroidView
-// VirtualDisplay on API 28+, with FIT/ZOOM/FILL matrix scaling.
+// Renders video frames directly into Flutter's TextureRegistry (GL_TEXTURE_EXTERNAL_OES)
+// so windowed and fullscreen video composite without VirtualDisplay/TextureView copies.
 
 package com.redfruit.tv2
 
 import android.content.Context
-import android.graphics.Color
-import android.graphics.Matrix
 import android.media.MediaCodecInfo
 import android.media.MediaCodecList
 import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
-import android.view.TextureView
-import android.view.View
-import android.view.ViewGroup
-import android.widget.FrameLayout
+import android.view.Surface
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -36,13 +28,11 @@ import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
-import io.flutter.plugin.common.StandardMessageCodec
-import io.flutter.plugin.platform.PlatformView
-import io.flutter.plugin.platform.PlatformViewFactory
+import io.flutter.view.TextureRegistry
 
 /**
- * Registers the ExoPlayer method/event channels, the video platform view and the
- * hardware codec probe used by `codec_probe.dart`.
+ * Registers the ExoPlayer method/event channels, the TextureRegistry surface and
+ * the hardware codec probe used by `codec_probe.dart`.
  */
 class ExoPlayerPlugin : FlutterPlugin, MethodChannel.MethodCallHandler,
     EventChannel.StreamHandler {
@@ -50,7 +40,6 @@ class ExoPlayerPlugin : FlutterPlugin, MethodChannel.MethodCallHandler,
     companion object {
         const val PLAYER_CHANNEL = "com.redfruit.tv2/exo_player"
         const val EVENTS_CHANNEL = "com.redfruit.tv2/exo_player/events"
-        const val SURFACE_VIEW_TYPE = "com.redfruit.tv2/exo_surface"
         const val CODEC_PROBE_CHANNEL = "com.redfruit.tv2/codec_probe"
         const val PLAYER_BACKEND = "exo"
 
@@ -64,14 +53,15 @@ class ExoPlayerPlugin : FlutterPlugin, MethodChannel.MethodCallHandler,
     }
 
     private var context: Context? = null
+    private var textureRegistry: TextureRegistry? = null
     private var playerChannel: MethodChannel? = null
     private var probeChannel: MethodChannel? = null
     private var eventsChannel: EventChannel? = null
     private var eventSink: EventChannel.EventSink? = null
 
     private var player: ExoPlayer? = null
-    private var container: FrameLayout? = null
-    private var textureView: TextureView? = null
+    private var surfaceTextureEntry: TextureRegistry.SurfaceTextureEntry? = null
+    private var videoSurface: Surface? = null
     private var rotationDegrees = 0
     private var aspectMode = "fit"
     private var droppedFrames = 0L
@@ -108,7 +98,6 @@ class ExoPlayerPlugin : FlutterPlugin, MethodChannel.MethodCallHandler,
         }
 
         override fun onVideoSizeChanged(videoSize: VideoSize) {
-            applyAspect()
             emit()
         }
 
@@ -131,6 +120,7 @@ class ExoPlayerPlugin : FlutterPlugin, MethodChannel.MethodCallHandler,
     override fun onAttachedToEngine(binding: FlutterPlugin.FlutterPluginBinding) {
         val messenger: BinaryMessenger = binding.binaryMessenger
         context = binding.applicationContext
+        textureRegistry = binding.textureRegistry
         playerChannel = MethodChannel(messenger, PLAYER_CHANNEL).also {
             it.setMethodCallHandler(this)
         }
@@ -140,10 +130,6 @@ class ExoPlayerPlugin : FlutterPlugin, MethodChannel.MethodCallHandler,
         eventsChannel = EventChannel(messenger, EVENTS_CHANNEL).also {
             it.setStreamHandler(this)
         }
-        binding.platformViewRegistry.registerViewFactory(
-            SURFACE_VIEW_TYPE,
-            SurfaceFactory(),
-        )
     }
 
     override fun onDetachedFromEngine(binding: FlutterPlugin.FlutterPluginBinding) {
@@ -154,6 +140,7 @@ class ExoPlayerPlugin : FlutterPlugin, MethodChannel.MethodCallHandler,
         playerChannel = null
         probeChannel = null
         eventsChannel = null
+        textureRegistry = null
         context = null
     }
 
@@ -194,12 +181,14 @@ class ExoPlayerPlugin : FlutterPlugin, MethodChannel.MethodCallHandler,
                 result.success(null)
             }
             "setRotation" -> {
-                applyRotation(call.argument<Int>("degrees") ?: 0)
+                val degrees = call.argument<Int>("degrees") ?: 0
+                rotationDegrees = ((degrees % 360) + 360) % 360
+                emit()
                 result.success(null)
             }
             "setAspect" -> {
                 aspectMode = call.argument<String>("aspect") ?: "fit"
-                applyAspect()
+                emit()
                 result.success(null)
             }
             "release" -> {
@@ -223,17 +212,13 @@ class ExoPlayerPlugin : FlutterPlugin, MethodChannel.MethodCallHandler,
         droppedFrames = 0L
 
         val exo = ensurePlayer()
+        val textureId = ensureVideoSurface(exo)
         exo.setMediaItem(MediaItem.fromUri(Uri.parse(url)))
         exo.prepare()
         if (startAtMs > 0L) exo.seekTo(startAtMs)
         exo.playWhenReady = autoPlay
-        if (textureView == null) {
-            rebuildVideoSurface()
-        } else {
-            applyAspect()
-        }
         emit()
-        result.success(null)
+        result.success(textureId)
     }
 
     // -------------------------------------------------------------------------
@@ -259,96 +244,24 @@ class ExoPlayerPlugin : FlutterPlugin, MethodChannel.MethodCallHandler,
         return exo
     }
 
-    /**
-     * Always use TextureView: Flutter's AndroidView renders into a VirtualDisplay
-     * on API 28, where a SurfaceView's separate SurfaceFlinger layer is invisible
-     * behind the view hierarchy's black background.
-     */
-    private fun rebuildVideoSurface() {
-        val exo = player ?: return
-        val host = container ?: return
-        val position = exo.currentPosition
-        val speed = exo.playbackParameters.speed
-        val playWhenReady = exo.playWhenReady
-
-        host.removeAllViews()
-        textureView = null
-        exo.clearVideoSurface()
-
-        val params = FrameLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT,
-            ViewGroup.LayoutParams.MATCH_PARENT,
-        )
-        val view = TextureView(host.context)
-        view.isOpaque = false
-        textureView = view
-        host.addView(view, params)
-        exo.setVideoTextureView(view)
-        view.post { applyAspect() }
-
-        // Same player, same media item: only the surface was recreated.
-        if (position > 0L) exo.seekTo(position)
-        exo.setPlaybackSpeed(speed)
-        exo.playWhenReady = playWhenReady
-        applyAspect()
-    }
-
-    private fun applyRotation(degrees: Int) {
-        val normalised = ((degrees % 360) + 360) % 360
-        rotationDegrees = normalised
-        applyAspect()
-        emit()
-    }
-
-    /** FIT / ZOOM / FILL inside the rotated canvas, with swapped box on 90°/270°. */
-    private fun applyAspect() {
-        val view = textureView ?: return
-        val exo = player ?: return
-        val size = exo.videoSize
-        val pixelRatio = if (size.pixelWidthHeightRatio > 0f) size.pixelWidthHeightRatio else 1f
-        val videoWidth = size.width * pixelRatio
-        val videoHeight = size.height.toFloat()
-        val viewWidth = view.width.toFloat()
-        val viewHeight = view.height.toFloat()
-        if (videoWidth <= 0f || videoHeight <= 0f || viewWidth <= 0f || viewHeight <= 0f) {
-            return
-        }
-        val quarterTurn = rotationDegrees == 90 || rotationDegrees == 270
-        val boxWidth = if (quarterTurn) viewHeight else viewWidth
-        val boxHeight = if (quarterTurn) viewWidth else viewHeight
-        val scaleX = boxWidth / videoWidth
-        val scaleY = boxHeight / videoHeight
-
-        val targetWidth: Float
-        val targetHeight: Float
-        when (aspectMode) {
-            "zoom" -> {
-                val scale = maxOf(scaleX, scaleY)
-                targetWidth = videoWidth * scale
-                targetHeight = videoHeight * scale
+    private fun ensureVideoSurface(exo: ExoPlayer): Long {
+        val existingEntry = surfaceTextureEntry
+        if (existingEntry != null) {
+            if (videoSurface == null) {
+                val surface = Surface(existingEntry.surfaceTexture())
+                videoSurface = surface
+                exo.setVideoSurface(surface)
             }
-            "fill" -> {
-                targetWidth = boxWidth
-                targetHeight = boxHeight
-            }
-            else -> {
-                val scale = minOf(scaleX, scaleY)
-                targetWidth = videoWidth * scale
-                targetHeight = videoHeight * scale
-            }
+            return existingEntry.id()
         }
-
-        val matrix = Matrix()
-        matrix.setScale(
-            targetWidth / viewWidth,
-            targetHeight / viewHeight,
-            viewWidth / 2f,
-            viewHeight / 2f,
-        )
-        if (rotationDegrees != 0) {
-            matrix.postRotate(rotationDegrees.toFloat(), viewWidth / 2f, viewHeight / 2f)
-        }
-        view.setTransform(matrix)
+        val registry = textureRegistry
+            ?: throw IllegalStateException("ExoPlayerPlugin is not attached")
+        val entry = registry.createSurfaceTexture()
+        val surface = Surface(entry.surfaceTexture())
+        surfaceTextureEntry = entry
+        videoSurface = surface
+        exo.setVideoSurface(surface)
+        return entry.id()
     }
 
     private fun scheduleTicks() {
@@ -360,13 +273,17 @@ class ExoPlayerPlugin : FlutterPlugin, MethodChannel.MethodCallHandler,
 
     private fun release() {
         handler.removeCallbacks(tick)
-        player?.removeListener(playerListener)
-        player?.removeAnalyticsListener(analyticsListener)
-        player?.release()
+        player?.let { exo ->
+            exo.clearVideoSurface()
+            exo.removeListener(playerListener)
+            exo.removeAnalyticsListener(analyticsListener)
+            exo.release()
+        }
         player = null
-        container?.removeAllViews()
-        container = null
-        textureView = null
+        videoSurface?.release()
+        videoSurface = null
+        surfaceTextureEntry?.release()
+        surfaceTextureEntry = null
         eventSink = null
     }
 
@@ -382,6 +299,8 @@ class ExoPlayerPlugin : FlutterPlugin, MethodChannel.MethodCallHandler,
 
     private fun snapshotMap(exo: ExoPlayer): HashMap<String, Any?> {
         val map = HashMap<String, Any?>()
+        val size = exo.videoSize
+        val pixelRatio = if (size.pixelWidthHeightRatio > 0f) size.pixelWidthHeightRatio else 1f
         map["state"] = when (exo.playbackState) {
             Player.STATE_BUFFERING -> "buffering"
             Player.STATE_READY -> if (exo.isPlaying) "playing" else "paused"
@@ -391,48 +310,13 @@ class ExoPlayerPlugin : FlutterPlugin, MethodChannel.MethodCallHandler,
         map["positionMs"] = exo.currentPosition
         map["durationMs"] = if (exo.duration == C.TIME_UNSET) 0L else exo.duration
         map["bufferedMs"] = exo.bufferedPosition
-        map["width"] = exo.videoSize.width
-        map["height"] = exo.videoSize.height
+        map["width"] = size.width
+        map["height"] = size.height
+        map["pixelRatio"] = pixelRatio.toDouble()
+        map["textureId"] = surfaceTextureEntry?.id()
         map["droppedFrames"] = droppedFrames
         map["decoder"] = exo.videoFormat?.codecs ?: exo.videoFormat?.sampleMimeType
         return map
-    }
-
-    // -------------------------------------------------------------------------
-    // Platform view
-    // -------------------------------------------------------------------------
-
-    private inner class ExoSurfaceView(ctx: Context) : PlatformView {
-        private val host = FrameLayout(ctx).apply {
-            layoutParams = ViewGroup.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT,
-            )
-            setBackgroundColor(Color.BLACK)
-        }
-
-        init {
-            container = host
-            ensurePlayer()
-            rebuildVideoSurface()
-            host.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> applyAspect() }
-        }
-
-        override fun getView(): View = host
-
-        override fun dispose() {
-            if (container === host) {
-                player?.clearVideoSurface()
-                container = null
-                textureView = null
-                host.removeAllViews()
-            }
-        }
-    }
-
-    private inner class SurfaceFactory : PlatformViewFactory(StandardMessageCodec.INSTANCE) {
-        override fun create(context: Context, viewId: Int, args: Any?): PlatformView =
-            ExoSurfaceView(context)
     }
 
     // -------------------------------------------------------------------------

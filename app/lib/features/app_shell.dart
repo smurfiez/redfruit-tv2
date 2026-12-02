@@ -27,7 +27,9 @@ class AppShell extends StatelessWidget {
             top: 0,
             left: 0,
             right: 0,
-            child: GlassPillNavBar(currentPath: currentPath),
+            child: RepaintBoundary(
+              child: GlassPillNavBar(currentPath: currentPath),
+            ),
           ),
         ],
       ),
