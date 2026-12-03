@@ -12,6 +12,7 @@
 //! [`crate::crypto::Signer`]. Building those by hand at each call site is how the
 //! feed ended up with `?page=1` and no parameters at all.
 
+use crate::catalog::home::{valid_filter_option_id, DISCOVER_FILTER_LABELS};
 use std::collections::BTreeMap;
 
 /// Recommendation hosts live on [`crate::catalog::FEED_HOSTS`] (the rotation the
@@ -377,6 +378,52 @@ pub fn short_filter_body_for(
         "session_id": session_id,
         "panel": { "req_scene": "", "need_selector_panel": false, "req_type": "only_panel" },
         "content": content
+    })
+    .to_string()
+}
+
+/// `/reading/distribution/category/landpage/v1/` body for a selector-filtered
+/// discover page (ported from `DiscoveryFilters.kt`).
+///
+/// On the first page (`offset <= 0` with no session) the server must return the
+/// selector panel (`need_selector_panel`, `req_type: default`); continuations
+/// ask for content only and echo back the cursor's offset and session. Every
+/// dimension is present in `select_items`, empty when unselected, so switching
+/// one filter clears the others server-side. Unknown keys and malformed values
+/// are dropped instead of being reflected into the request.
+pub fn discover_filter_body(
+    selections: &[(String, String)],
+    offset: i64,
+    limit: i64,
+    session_id: &str,
+) -> String {
+    let is_first_page = offset <= 0 && session_id.is_empty();
+    let mut select_items = serde_json::Map::new();
+    for (key, _) in DISCOVER_FILTER_LABELS {
+        select_items.insert((*key).to_string(), serde_json::json!([]));
+    }
+    let mut req_scene = "default";
+    for (key, value) in selections {
+        if !valid_filter_option_id(value)
+            || !DISCOVER_FILTER_LABELS.iter().any(|(known, _)| *known == key)
+        {
+            continue;
+        }
+        if key == "genre" && (value == "comic_series" || value == "ai_series") {
+            req_scene = value;
+        }
+        select_items.insert(key.clone(), serde_json::json!([value]));
+    }
+    serde_json::json!({
+        "offset": offset,
+        "limit": limit,
+        "need_selector_panel": is_first_page,
+        "select_items": select_items,
+        "session_id": session_id,
+        "req_type": if is_first_page { "default" } else { "only_content" },
+        "client_req_type": 3,
+        "filter_ids": "",
+        "req_scene": req_scene,
     })
     .to_string()
 }

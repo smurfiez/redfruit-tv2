@@ -275,7 +275,12 @@ class DanmakuWindowDto {
 class DiagnosticsDto {
   final String deviceId;
   final String appVersion;
+
+  /// Video / temporary cache bytes (cleared by `clear_image_cache`).
   final int cacheBytes;
+
+  /// Persistent cover-image cache bytes (cleared only by `clear_cover_cache`).
+  final int coverCacheBytes;
   final int activeStreams;
 
   /// Recent preload/start lifecycle events (oldest first), for on-device
@@ -286,6 +291,7 @@ class DiagnosticsDto {
     required this.deviceId,
     required this.appVersion,
     required this.cacheBytes,
+    required this.coverCacheBytes,
     required this.activeStreams,
     required this.preloadEvents,
   });
@@ -295,6 +301,7 @@ class DiagnosticsDto {
       deviceId.hashCode ^
       appVersion.hashCode ^
       cacheBytes.hashCode ^
+      coverCacheBytes.hashCode ^
       activeStreams.hashCode ^
       preloadEvents.hashCode;
 
@@ -306,8 +313,112 @@ class DiagnosticsDto {
           deviceId == other.deviceId &&
           appVersion == other.appVersion &&
           cacheBytes == other.cacheBytes &&
+          coverCacheBytes == other.coverCacheBytes &&
           activeStreams == other.activeStreams &&
           preloadEvents == other.preloadEvents;
+}
+
+class DiscoverFilterGroupDto {
+  /// Upstream selector row type: "genre", "category_dim_theme",
+  /// "category_dim_role", "category_dim_epoch", "sort", "gender",
+  /// "online_time", "creation_status".
+  final String groupType;
+
+  /// Localized display label (e.g. "类型", "主题", "设定", "背景", "推荐", "受众", "时间", "状态").
+  final String label;
+  final List<DiscoverFilterOptionDto> options;
+
+  const DiscoverFilterGroupDto({
+    required this.groupType,
+    required this.label,
+    required this.options,
+  });
+
+  @override
+  int get hashCode => groupType.hashCode ^ label.hashCode ^ options.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is DiscoverFilterGroupDto &&
+          runtimeType == other.runtimeType &&
+          groupType == other.groupType &&
+          label == other.label &&
+          options == other.options;
+}
+
+class DiscoverFilterOptionDto {
+  final String id;
+  final String label;
+
+  const DiscoverFilterOptionDto({required this.id, required this.label});
+
+  @override
+  int get hashCode => id.hashCode ^ label.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is DiscoverFilterOptionDto &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          label == other.label;
+}
+
+class DiscoverFilterSelectionDto {
+  final String groupType;
+  final String optionId;
+
+  const DiscoverFilterSelectionDto({
+    required this.groupType,
+    required this.optionId,
+  });
+
+  @override
+  int get hashCode => groupType.hashCode ^ optionId.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is DiscoverFilterSelectionDto &&
+          runtimeType == other.runtimeType &&
+          groupType == other.groupType &&
+          optionId == other.optionId;
+}
+
+class DiscoverFilteredPageDto {
+  final List<SeriesCardDto> items;
+  final List<DiscoverFilterGroupDto> groups;
+  final int page;
+  final String? nextCursor;
+  final bool hasMore;
+
+  const DiscoverFilteredPageDto({
+    required this.items,
+    required this.groups,
+    required this.page,
+    this.nextCursor,
+    required this.hasMore,
+  });
+
+  @override
+  int get hashCode =>
+      items.hashCode ^
+      groups.hashCode ^
+      page.hashCode ^
+      nextCursor.hashCode ^
+      hasMore.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is DiscoverFilteredPageDto &&
+          runtimeType == other.runtimeType &&
+          items == other.items &&
+          groups == other.groups &&
+          page == other.page &&
+          nextCursor == other.nextCursor &&
+          hasMore == other.hasMore;
 }
 
 class EngineInitDto {

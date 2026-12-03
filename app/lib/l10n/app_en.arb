@@ -64,6 +64,7 @@
   "commonRefresh": "Refresh",
   "homePlayEp1": "Play Ep 1",
   "homeUnfavorite": "Remove Favorite",
+  "homeLoadingNextBatch": "Loading next batch…",
   "actionRelatedCount": "Related ({n})",
   "@actionRelatedCount": {
     "placeholders": {
@@ -74,6 +75,10 @@
   },
   "discoverFilters": "Filters",
   "discoverAll": "All",
+  "discoverHideFilters": "Hide Filters",
+  "discoverShowFilters": "Show Filters",
+  "discoverReset": "Reset",
+  "discoverAllTypes": "All Types",
   "searchPlaceholder": "Search dramas",
   "searchRecent": "Recent searches",
   "searchEmptyTitle": "No results found",
@@ -165,6 +170,8 @@
   "diagnosticsReregister": "Re-register Identity",
   "diagnosticsImageCache": "Image Cache",
   "diagnosticsClearCache": "Clear Cache",
+  "diagnosticsCoverCache": "Cover Cache",
+  "diagnosticsClearCoverCache": "Clear Cover Cache",
   "diagnosticsHealthProbe": "Run Health Probe",
   "diagnosticsLogs": "Logs",
   "diagnosticsNotDetected": "Not detected",

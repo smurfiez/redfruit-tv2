@@ -37,6 +37,38 @@ pub struct CatalogPageDto {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct DiscoverFilterOptionDto {
+    pub id: String,
+    pub label: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct DiscoverFilterGroupDto {
+    /// Upstream selector row type: "genre", "category_dim_theme",
+    /// "category_dim_role", "category_dim_epoch", "sort", "gender",
+    /// "online_time", "creation_status".
+    pub group_type: String,
+    /// Localized display label (e.g. "类型", "主题", "设定", "背景", "推荐", "受众", "时间", "状态").
+    pub label: String,
+    pub options: Vec<DiscoverFilterOptionDto>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct DiscoverFilterSelectionDto {
+    pub group_type: String,
+    pub option_id: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct DiscoverFilteredPageDto {
+    pub items: Vec<SeriesCardDto>,
+    pub groups: Vec<DiscoverFilterGroupDto>,
+    pub page: i32,
+    pub next_cursor: Option<String>,
+    pub has_more: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct TopicChipDto {
     pub id: String,
     pub label: String,
@@ -212,7 +244,10 @@ pub struct CloudProgressDto {
 pub struct DiagnosticsDto {
     pub device_id: String,
     pub app_version: String,
+    /// Video / temporary cache bytes (cleared by `clear_image_cache`).
     pub cache_bytes: u64,
+    /// Persistent cover-image cache bytes (cleared only by `clear_cover_cache`).
+    pub cover_cache_bytes: u64,
     pub active_streams: u32,
     /// Recent preload/start lifecycle events (oldest first), for on-device
     /// debugging of the disk preloader.

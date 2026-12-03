@@ -440,6 +440,12 @@ abstract class AppLocalizations {
   /// **'取消收藏'**
   String get homeUnfavorite;
 
+  /// No description provided for @homeLoadingNextBatch.
+  ///
+  /// In zh, this message translates to:
+  /// **'正在加载下一批剧集…'**
+  String get homeLoadingNextBatch;
+
   /// No description provided for @actionRelatedCount.
   ///
   /// In zh, this message translates to:
@@ -457,6 +463,30 @@ abstract class AppLocalizations {
   /// In zh, this message translates to:
   /// **'全部'**
   String get discoverAll;
+
+  /// No description provided for @discoverHideFilters.
+  ///
+  /// In zh, this message translates to:
+  /// **'收起筛选'**
+  String get discoverHideFilters;
+
+  /// No description provided for @discoverShowFilters.
+  ///
+  /// In zh, this message translates to:
+  /// **'展开筛选'**
+  String get discoverShowFilters;
+
+  /// No description provided for @discoverReset.
+  ///
+  /// In zh, this message translates to:
+  /// **'重置'**
+  String get discoverReset;
+
+  /// No description provided for @discoverAllTypes.
+  ///
+  /// In zh, this message translates to:
+  /// **'全部类型'**
+  String get discoverAllTypes;
 
   /// No description provided for @searchPlaceholder.
   ///
@@ -919,6 +949,18 @@ abstract class AppLocalizations {
   /// In zh, this message translates to:
   /// **'清除缓存'**
   String get diagnosticsClearCache;
+
+  /// No description provided for @diagnosticsCoverCache.
+  ///
+  /// In zh, this message translates to:
+  /// **'封面缓存'**
+  String get diagnosticsCoverCache;
+
+  /// No description provided for @diagnosticsClearCoverCache.
+  ///
+  /// In zh, this message translates to:
+  /// **'清除封面缓存'**
+  String get diagnosticsClearCoverCache;
 
   /// No description provided for @diagnosticsHealthProbe.
   ///

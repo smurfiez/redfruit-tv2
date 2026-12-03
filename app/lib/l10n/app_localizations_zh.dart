@@ -183,6 +183,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get homeUnfavorite => '取消收藏';
 
   @override
+  String get homeLoadingNextBatch => '正在加载下一批剧集…';
+
+  @override
   String actionRelatedCount(int n) {
     return '相关剧集（$n）';
   }
@@ -192,6 +195,18 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get discoverAll => '全部';
+
+  @override
+  String get discoverHideFilters => '收起筛选';
+
+  @override
+  String get discoverShowFilters => '展开筛选';
+
+  @override
+  String get discoverReset => '重置';
+
+  @override
+  String get discoverAllTypes => '全部类型';
 
   @override
   String get searchPlaceholder => '搜索剧名';
@@ -427,6 +442,12 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get diagnosticsClearCache => '清除缓存';
+
+  @override
+  String get diagnosticsCoverCache => '封面缓存';
+
+  @override
+  String get diagnosticsClearCoverCache => '清除封面缓存';
 
   @override
   String get diagnosticsHealthProbe => '运行健康检查';

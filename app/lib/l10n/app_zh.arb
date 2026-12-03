@@ -64,6 +64,7 @@
   "commonRefresh": "刷新",
   "homePlayEp1": "播放第 1 集",
   "homeUnfavorite": "取消收藏",
+  "homeLoadingNextBatch": "正在加载下一批剧集…",
   "actionRelatedCount": "相关剧集（{n}）",
   "@actionRelatedCount": {
     "placeholders": {
@@ -74,6 +75,10 @@
   },
   "discoverFilters": "筛选",
   "discoverAll": "全部",
+  "discoverHideFilters": "收起筛选",
+  "discoverShowFilters": "展开筛选",
+  "discoverReset": "重置",
+  "discoverAllTypes": "全部类型",
   "searchPlaceholder": "搜索剧名",
   "searchRecent": "最近搜索",
   "searchEmptyTitle": "没有找到相关内容",
@@ -165,6 +170,8 @@
   "diagnosticsReregister": "重新注册标识",
   "diagnosticsImageCache": "图片缓存",
   "diagnosticsClearCache": "清除缓存",
+  "diagnosticsCoverCache": "封面缓存",
+  "diagnosticsClearCoverCache": "清除封面缓存",
   "diagnosticsHealthProbe": "运行健康检查",
   "diagnosticsLogs": "日志",
   "diagnosticsNotDetected": "未检测到",

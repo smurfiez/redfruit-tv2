@@ -110,14 +110,77 @@ class RankingState {
   }
 }
 
+/// One two-level selector snapshot kept until [RankingController.cacheTtl].
+@immutable
+class _CachedSelector {
+  const _CachedSelector({
+    required this.outer,
+    required this.inner,
+    required this.cachedAt,
+  });
+
+  final List<RankBoardDto> outer;
+  final List<RankBoardDto> inner;
+  final DateTime cachedAt;
+}
+
+/// One board's fully loaded grid kept until [RankingController.cacheTtl].
+@immutable
+class _CachedRankingBoard {
+  const _CachedRankingBoard({
+    required this.items,
+    required this.page,
+    required this.hasMore,
+    required this.cachedAt,
+  });
+
+  final List<SeriesCardDto> items;
+  final int page;
+  final bool hasMore;
+  final DateTime cachedAt;
+}
+
 /// Loads board entries page by page and survives board switches mid-flight.
 class RankingController extends StateNotifier<RankingState> {
-  RankingController(this._bridge) : super(const RankingState(loading: true)) {
+  RankingController(this._bridge, {DateTime Function()? clock})
+    : _clock = clock ?? DateTime.now,
+      super(const RankingState(loading: true)) {
     unawaited(_loadFirstPage(fetchSelector: true));
   }
 
+  static const Duration cacheTtl = Duration(minutes: 5);
+  static const int maxCachedBoards = 24;
+
   final Bridge _bridge;
+
+  /// Injectable so TTL expiry is unit-testable without a real `sleep`.
+  final DateTime Function() _clock;
+
   int _generation = 0;
+
+  final Map<String, _CachedSelector> _selectorCache =
+      <String, _CachedSelector>{};
+  final Map<String, _CachedRankingBoard> _boardCache =
+      <String, _CachedRankingBoard>{};
+
+  String _boardKey(String board, String? subBoard) =>
+      '$board::${subBoard ?? ''}';
+
+  bool _isFresh(DateTime cachedAt) => _clock().difference(cachedAt) < cacheTtl;
+
+  /// Bounded in-memory board cache: evict the oldest snapshot past the cap.
+  void _cacheBoard(String key, _CachedRankingBoard entry) {
+    _boardCache[key] = entry;
+    if (_boardCache.length <= maxCachedBoards) return;
+    String oldestKey = _boardCache.keys.first;
+    for (final MapEntry<String, _CachedRankingBoard> candidate
+        in _boardCache.entries) {
+      if (candidate.value.cachedAt.isBefore(_boardCache[oldestKey]!.cachedAt)) {
+        oldestKey = candidate.key;
+      }
+    }
+    _boardCache.remove(oldestKey);
+  }
 
   static String? _selectedInnerId(
     List<RankBoardDto> inner,
@@ -138,6 +201,7 @@ class RankingController extends StateNotifier<RankingState> {
     final int gen = ++_generation;
     final String board = state.board;
     String? subBoard = state.subBoard;
+    RankSelectorDto? fetchedSelector;
     state = state.copyWith(
       items: const <SeriesCardDto>[],
       page: 0,
@@ -154,6 +218,7 @@ class RankingController extends StateNotifier<RankingState> {
           outer: board,
         );
         if (!mounted || gen != _generation) return;
+        fetchedSelector = selector;
         if (selector.outer.isNotEmpty) {
           subBoard = _selectedInnerId(selector.inner, subBoard);
           state = state.copyWith(
@@ -190,11 +255,34 @@ class RankingController extends StateNotifier<RankingState> {
         page: 1,
       );
       if (!mounted || gen != _generation) return;
+      // Upstream pages can repeat ids across page boundaries; publish a
+      // deduplicated first page and keep that exact snapshot in the cache.
+      final Set<String> ids = <String>{};
+      final List<SeriesCardDto> items = page.items
+          .where((SeriesCardDto card) => ids.add(card.id))
+          .toList(growable: false);
       state = state.copyWith(
-        items: page.items,
+        items: items,
         page: page.page,
         hasMore: page.hasMore,
         loading: false,
+      );
+      final DateTime cachedAt = _clock();
+      if (fetchedSelector != null) {
+        _selectorCache[board] = _CachedSelector(
+          outer: fetchedSelector.outer,
+          inner: fetchedSelector.inner,
+          cachedAt: cachedAt,
+        );
+      }
+      _cacheBoard(
+        _boardKey(board, subBoard),
+        _CachedRankingBoard(
+          items: items,
+          page: page.page,
+          hasMore: page.hasMore,
+          cachedAt: cachedAt,
+        ),
       );
     } catch (error) {
       if (!mounted || gen != _generation) return;
@@ -228,11 +316,26 @@ class RankingController extends StateNotifier<RankingState> {
       // forever. A duplicate-only page that upstream calls final is the end.
       final bool endOfList =
           appended.isEmpty && (!page.hasMore || page.items.isEmpty);
+      final bool hasMore = endOfList ? false : page.hasMore;
+      final List<SeriesCardDto> merged = <SeriesCardDto>[
+        ...state.items,
+        ...appended,
+      ];
       state = state.copyWith(
-        items: <SeriesCardDto>[...state.items, ...appended],
+        items: merged,
         page: nextPage,
-        hasMore: endOfList ? false : page.hasMore,
+        hasMore: hasMore,
         loadingMore: false,
+      );
+      // Keep every paginated page so switching away and back does not lose them.
+      _cacheBoard(
+        _boardKey(board, subBoard),
+        _CachedRankingBoard(
+          items: merged,
+          page: nextPage,
+          hasMore: hasMore,
+          cachedAt: _clock(),
+        ),
       );
     } catch (error) {
       if (!mounted || gen != _generation) return;
@@ -240,9 +343,41 @@ class RankingController extends StateNotifier<RankingState> {
     }
   }
 
-  /// Switches the outer content row, refreshes its inner boards, and reloads.
+  /// Switches the outer content row, refreshing its inner boards and grid.
+  ///
+  /// A fresh selector + grid pair is served entirely from the in-memory cache.
   void selectOuterBoard(String boardId) {
     if (boardId == state.board) return;
+    final _CachedSelector? cached = _selectorCache[boardId];
+    if (cached != null && _isFresh(cached.cachedAt)) {
+      final String? subBoard = _selectedInnerId(cached.inner, null);
+      final _CachedRankingBoard? board =
+          _boardCache[_boardKey(boardId, subBoard)];
+      // Invalidate an in-flight load for the outgoing board before republishing.
+      ++_generation;
+      if (board != null && _isFresh(board.cachedAt)) {
+        state = RankingState(
+          board: boardId,
+          subBoard: subBoard,
+          outerBoards: cached.outer,
+          innerBoards: cached.inner,
+          items: board.items,
+          page: board.page,
+          hasMore: board.hasMore,
+          loading: false,
+        );
+        return;
+      }
+      state = RankingState(
+        board: boardId,
+        subBoard: subBoard,
+        outerBoards: cached.outer,
+        innerBoards: cached.inner,
+        loading: true,
+      );
+      unawaited(_loadFirstPage(fetchSelector: false));
+      return;
+    }
     state = RankingState(
       board: boardId,
       outerBoards: state.outerBoards,
@@ -252,10 +387,29 @@ class RankingController extends StateNotifier<RankingState> {
   }
 
   /// Switches the inner board under the active outer content row and reloads.
+  ///
+  /// A fresh grid for that sub-board is served without a bridge call.
   void selectInnerBoard(String subBoardId) {
     if (subBoardId == state.subBoard) return;
+    final String board = state.board;
+    final _CachedRankingBoard? cached =
+        _boardCache[_boardKey(board, subBoardId)];
+    if (cached != null && _isFresh(cached.cachedAt)) {
+      ++_generation;
+      state = state.copyWith(
+        subBoard: subBoardId,
+        items: cached.items,
+        page: cached.page,
+        hasMore: cached.hasMore,
+        loading: false,
+        loadingMore: false,
+        clearError: true,
+        clearLoadMoreError: true,
+      );
+      return;
+    }
     state = RankingState(
-      board: state.board,
+      board: board,
       subBoard: subBoardId,
       outerBoards: state.outerBoards,
       innerBoards: state.innerBoards,
@@ -267,8 +421,9 @@ class RankingController extends StateNotifier<RankingState> {
   /// Convenience wrapper for the fallback [RankingBoard] enum.
   void selectBoard(RankingBoard board) => selectOuterBoard(board.slug);
 
-  /// Repeats whichever request failed.
+  /// Repeats whichever request failed, bypassing the current board's cache.
   Future<void> retry() async {
+    _boardCache.remove(_boardKey(state.board, state.subBoard));
     if (state.items.isEmpty) {
       return _loadFirstPage(fetchSelector: state.outerBoards.isEmpty);
     }

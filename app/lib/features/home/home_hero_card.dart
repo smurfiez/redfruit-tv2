@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Focusable 16:9 home hero stage plus its dimmed neighbour posters.
 
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/bridge.dart';
+import '../../core/cover_image_cache.dart';
 import '../../core/focus/remote_key_handler.dart';
 import '../../design/theme_tokens.dart';
 import '../../di.dart';
@@ -34,44 +37,58 @@ class HomeProxyImage extends ConsumerStatefulWidget {
 }
 
 class _HomeProxyImageState extends ConsumerState<HomeProxyImage> {
-  late Future<String> _urlFuture;
+  String? _resolvedUrl;
 
   @override
   void initState() {
     super.initState();
-    _urlFuture = _resolve(widget.rawUrl);
+    _syncUrl();
   }
 
   @override
   void didUpdateWidget(covariant HomeProxyImage oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.rawUrl != widget.rawUrl) {
-      _urlFuture = _resolve(widget.rawUrl);
+      _syncUrl();
     }
   }
 
-  Future<String> _resolve(String rawUrl) =>
-      ref.read(bridgeProvider).imageProxyUrl(rawHttpsUrl: rawUrl);
+  void _syncUrl() {
+    final bridge = ref.read(bridgeProvider);
+    final cached = CoverImageCache.peek(bridge, widget.rawUrl);
+    if (cached != null && cached.isNotEmpty) {
+      _resolvedUrl = cached;
+      return;
+    }
+    _resolvedUrl = null;
+    unawaited(_resolve(bridge, widget.rawUrl));
+  }
+
+  Future<void> _resolve(Bridge bridge, String raw) async {
+    try {
+      final url = await CoverImageCache.resolve(bridge, raw);
+      if (url.isEmpty) return;
+      if (!mounted || widget.rawUrl != raw) return;
+      setState(() => _resolvedUrl = url);
+    } catch (_) {
+      // Leave the skeleton visible when proxy resolution fails.
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
-    return FutureBuilder<String>(
-      future: _urlFuture,
-      builder: (context, snapshot) {
-        final url = snapshot.data;
-        if (url == null || url.isEmpty) return const _PosterFallback();
-        return Image.network(
-          url,
-          fit: widget.fit,
-          cacheWidth: widget.cacheWidth,
-          opacity: widget.opacity < 1.0
-              ? AlwaysStoppedAnimation<double>(widget.opacity)
-              : null,
-          errorBuilder: (context, error, stack) => const _PosterFallback(),
-          loadingBuilder: (context, child, progress) =>
-              progress == null ? child : const _PosterFallback(),
-        );
-      },
+    final String? url = _resolvedUrl;
+    if (url == null || url.isEmpty) return const _PosterFallback();
+    return Image.network(
+      url,
+      fit: widget.fit,
+      cacheWidth: widget.cacheWidth,
+      opacity: widget.opacity < 1.0
+          ? AlwaysStoppedAnimation<double>(widget.opacity)
+          : null,
+      errorBuilder: (context, error, stack) => const _PosterFallback(),
+      loadingBuilder: (context, child, progress) =>
+          progress == null ? child : const _PosterFallback(),
     );
   }
 }

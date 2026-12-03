@@ -62,6 +62,57 @@ pub struct SeriesCard {
     pub upcoming: bool,
 }
 
+/// Discover filter dimensions, in the order the upstream selector panel and
+/// the UI present them. The Chinese labels are the ones shipped by
+/// `DiscoveryFilters.kt`; the keys are the upstream `selector_rows[].type`.
+pub const DISCOVER_FILTER_LABELS: [(&str, &str); 8] = [
+    ("genre", "类型"),
+    ("category_dim_theme", "主题"),
+    ("category_dim_role", "设定"),
+    ("category_dim_epoch", "背景"),
+    ("sort", "推荐"),
+    ("gender", "受众"),
+    ("online_time", "时间"),
+    ("creation_status", "状态"),
+];
+
+/// One selectable value inside a discover filter row (`selector_item_id` /
+/// `show_name`).
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct DiscoverFilterOption {
+    pub id: String,
+    pub label: String,
+}
+
+/// One discover selector row: an upstream `type` plus its localized label and
+/// the options it published on the first page.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct DiscoverFilterGroup {
+    pub group_type: String,
+    pub label: String,
+    pub options: Vec<DiscoverFilterOption>,
+}
+
+/// A filtered discover page: cards plus the selector panel returned with the
+/// first page (empty on continuations), with an opaque `offset:session` cursor.
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct FilteredDiscoverPage {
+    pub items: Vec<SeriesCard>,
+    pub groups: Vec<DiscoverFilterGroup>,
+    pub page: i32,
+    pub next_cursor: Option<String>,
+    pub has_more: bool,
+}
+
+/// Upstream selector ids and request values share the `[a-zA-Z0-9_-]{1,80}`
+/// alphabet; anything else is dropped rather than reflected into a request.
+pub(crate) fn valid_filter_option_id(value: &str) -> bool {
+    (1..=80).contains(&value.len())
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+}
+
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct EpisodeRef {
     pub id: String,
@@ -374,8 +425,15 @@ pub fn discover_page(body: &str, page: i32) -> Result<CatalogPage, EngineError> 
         ],
     )
     .ok_or_else(|| EngineError::InvalidModel("landpage feed has no item array".into()))?;
+    // The landpage feed repeats rows across cells and pages. Keep the first
+    // occurrence of each id so the UI never renders the same card twice.
+    let mut seen = std::collections::HashSet::new();
+    let items = cards_from(items)
+        .into_iter()
+        .filter(|card| seen.insert(card.id.clone()))
+        .collect();
     Ok(CatalogPage {
-        items: cards_from(items),
+        items,
         page,
         next_cursor: text_of(&j, &["next_cursor", "next_offset"]).or_else(|| {
             j.get("data")
@@ -383,6 +441,118 @@ pub fn discover_page(body: &str, page: i32) -> Result<CatalogPage, EngineError> 
         }),
         has_more: flag_of(j.get("data").and_then(|d| d.get("has_more")))
             || flag_of(j.get("has_more")),
+    })
+}
+
+/// Parse a selector-filtered landpage feed into cards, filter groups and a
+/// pagination cursor. The selector panel is only present on the first page;
+/// continuations answer with `data.video_data` and `req_type: only_content`.
+///
+/// `fallback_offset` / `fallback_session` come from the cursor the caller used:
+/// a response that omits its own cursor still advances past the cards it just
+/// returned, and keeps the session across pages.
+pub fn filtered_discover_page(
+    body: &str,
+    page: i32,
+    fallback_offset: i64,
+    fallback_session: &str,
+) -> Result<FilteredDiscoverPage, EngineError> {
+    let j = parse_body(body)?;
+    check_code(&j)?;
+    let data = j.get("data");
+    let raw_items = find_array(
+        &j,
+        &[
+            &["data", "video_data"],
+            &["data", "items"],
+            &["data", "list"],
+            &["data", "cells"],
+        ],
+    )
+    .ok_or_else(|| EngineError::InvalidModel("filtered landpage feed has no item array".into()))?;
+    let mut seen = std::collections::HashSet::new();
+    let mut items = Vec::new();
+    for raw in raw_items {
+        let card = card_from(raw);
+        if card.id.is_empty() || card.title.trim().is_empty() {
+            continue;
+        }
+        if !seen.insert(card.id.clone()) {
+            continue;
+        }
+        items.push(card);
+    }
+
+    let mut groups: Vec<DiscoverFilterGroup> = Vec::new();
+    if let Some(rows) = data.and_then(|data| data.get("selector_rows")).and_then(Value::as_array) {
+        for row in rows {
+            let Some(group_type) = text_of(row, &["type"]) else {
+                continue;
+            };
+            let Some((_, label)) = DISCOVER_FILTER_LABELS
+                .iter()
+                .find(|(key, _)| *key == group_type)
+            else {
+                continue;
+            };
+            if groups.iter().any(|group| group.group_type == group_type) {
+                continue;
+            }
+            let mut options: Vec<DiscoverFilterOption> = Vec::new();
+            if let Some(values) = row.get("items").and_then(Value::as_array) {
+                for value in values {
+                    let Some(id) = text_of(value, &["selector_item_id"]) else {
+                        continue;
+                    };
+                    if !valid_filter_option_id(&id) {
+                        continue;
+                    }
+                    let Some(name) = text_of(value, &["show_name"]) else {
+                        continue;
+                    };
+                    if name.is_empty() || name.chars().count() > 40 {
+                        continue;
+                    }
+                    if options.iter().any(|option| option.id == id) {
+                        continue;
+                    }
+                    options.push(DiscoverFilterOption { id, label: name });
+                    if options.len() == 128 {
+                        break;
+                    }
+                }
+            }
+            groups.push(DiscoverFilterGroup {
+                group_type,
+                label: (*label).to_string(),
+                options,
+            });
+        }
+    }
+
+    let has_more = flag_of(data.and_then(|data| data.get("has_more"))) && page < 100;
+    let next_cursor = if has_more {
+        let next_offset = data
+            .and_then(|data| int_of(data, &["next_offset", "next_cursor"]))
+            .unwrap_or(fallback_offset + items.len() as i64);
+        let session = data
+            .and_then(|data| text_of(data, &["session_id"]))
+            .unwrap_or_else(|| fallback_session.to_string());
+        Some(if session.is_empty() {
+            next_offset.to_string()
+        } else {
+            format!("{next_offset}:{session}")
+        })
+    } else {
+        None
+    };
+
+    Ok(FilteredDiscoverPage {
+        items,
+        groups,
+        page,
+        next_cursor,
+        has_more,
     })
 }
 

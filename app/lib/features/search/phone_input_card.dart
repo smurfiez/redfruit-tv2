@@ -1,28 +1,23 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// LAN phone-input card: QR code + 1 s polling of the Rust phone bridge.
-
-import 'dart:async';
+// LAN phone-input card: static QR for the app-wide search receiver.
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 
-import '../../core/bridge.dart';
-import '../../core/lan_ip.dart';
 import '../../design/theme_tokens.dart';
-import '../../di.dart';
 import '../../l10n/app_localizations.dart';
+import 'phone_search_receiver.dart';
 
 /// Lets the viewer type the query on a phone on the same Wi-Fi.
 ///
-/// The card resolves the LAN IPv4 address, asks Rust to start the phone-input
-/// server, shows its URL as a QR code and polls once a second. A missing
-/// address, a dead server or one failed poll degrade quietly — search by remote
-/// always keeps working.
+/// The card only renders the session owned by [phoneSearchReceiverProvider].
+/// The server is never stopped here: it is a device-wide receiver that must
+/// outlive this widget, including navigation away from the search screen.
 class PhoneInputCard extends ConsumerStatefulWidget {
   const PhoneInputCard({super.key, required this.onQuery});
 
-  /// A complete query typed on the phone.
+  /// A complete query typed on the phone (used when mounted standalone).
   final ValueChanged<String> onQuery;
 
   @override
@@ -30,84 +25,37 @@ class PhoneInputCard extends ConsumerStatefulWidget {
 }
 
 class _PhoneInputCardState extends ConsumerState<PhoneInputCard> {
-  static const Duration pollInterval = Duration(seconds: 1);
-
-  late final Bridge _bridge;
-
-  PhoneInputSessionDto? _session;
-  Timer? _poll;
-  bool _unavailable = false;
-
   @override
   void initState() {
     super.initState();
-    // Captured eagerly: `dispose` must be able to stop the session even when
-    // the LAN probe never finished.
-    _bridge = ref.read(bridgeProvider);
-    unawaited(_bootstrap());
-  }
-
-  Future<void> _bootstrap() async {
-    String? ip;
-    try {
-      ip = await ref.read(lanIpv4Provider.future);
-    } catch (_) {
-      ip = null;
-    }
-    if (!mounted) return;
-    if (ip == null || ip.isEmpty) {
-      setState(() => _unavailable = true);
-      return;
-    }
-    try {
-      final PhoneInputSessionDto session = await _bridge.startPhoneInput(
-        lanIpv4: ip,
-      );
-      if (!mounted) return;
-      setState(() => _session = session);
-      _poll = Timer.periodic(
-        pollInterval,
-        (_) => unawaited(_pollOnce(session.token)),
-      );
-    } catch (_) {
-      if (!mounted) return;
-      setState(() => _unavailable = true);
-    }
-  }
-
-  Future<void> _pollOnce(String token) async {
-    try {
-      final String? answer = await _bridge.pollPhoneInput(token: token);
-      if (!mounted || answer == null) return;
-      final String trimmed = answer.trim();
-      if (trimmed.isEmpty) return;
-      widget.onQuery(trimmed);
-    } catch (_) {
-      // One failed poll must never kill the loop; the next tick retries.
-    }
-  }
-
-  @override
-  void dispose() {
-    _poll?.cancel();
-    _poll = null;
-    unawaited(_stopSession());
-    super.dispose();
-  }
-
-  Future<void> _stopSession() async {
-    try {
-      await _bridge.stopPhoneInput();
-    } catch (_) {
-      // Shutdown is best effort: the screen is already going away.
-    }
+    ref.read(phoneSearchReceiverProvider.notifier).ensureStarted();
   }
 
   @override
   Widget build(BuildContext context) {
+    final PhoneSearchReceiverState state = ref.watch(
+      phoneSearchReceiverProvider,
+    );
+
+    // Under `RedfruitApp` the app-level listener already navigates with the
+    // delivered query; only a standalone card drives `onQuery` directly.
+    ref.listen<PhoneSearchReceiverState>(
+      phoneSearchReceiverProvider,
+      (PhoneSearchReceiverState? previous, PhoneSearchReceiverState next) {
+        if (next.seq == previous?.seq) return;
+        final String? query = next.lastQuery;
+        if (query == null || query.trim().isEmpty) return;
+        if (!ref
+            .read(phoneSearchReceiverProvider.notifier)
+            .claimDelivery(next.seq)) {
+          return;
+        }
+        widget.onQuery(query);
+      },
+    );
+
     final RedfruitTokens tokens = RedfruitTokens.of(context);
     final AppLocalizations l10n = AppLocalizations.of(context);
-
     return DecoratedBox(
       decoration: BoxDecoration(
         color: tokens.bgGrouped,
@@ -116,25 +64,29 @@ class _PhoneInputCardState extends ConsumerState<PhoneInputCard> {
       ),
       child: Padding(
         padding: const EdgeInsets.all(14),
-        child: _content(l10n, tokens),
+        child: _content(state, l10n, tokens),
       ),
     );
   }
 
-  Widget _content(AppLocalizations l10n, RedfruitTokens tokens) {
-    final PhoneInputSessionDto? session = _session;
+  Widget _content(
+    PhoneSearchReceiverState state,
+    AppLocalizations l10n,
+    RedfruitTokens tokens,
+  ) {
+    final session = state.session;
     if (session == null) {
       return Row(
         children: <Widget>[
           Icon(
-            _unavailable ? Icons.wifi_off_rounded : Icons.smartphone_outlined,
+            state.unavailable ? Icons.wifi_off_rounded : Icons.smartphone_outlined,
             size: 22,
             color: tokens.labelTertiary,
           ),
           const SizedBox(width: 10),
           Expanded(
             child: Text(
-              _unavailable ? l10n.searchPhoneUnavailable : l10n.commonLoading,
+              state.unavailable ? l10n.searchPhoneUnavailable : l10n.commonLoading,
               maxLines: 2,
               style: TextStyle(
                 fontSize: 14,
@@ -204,6 +156,7 @@ class _PhoneInputCardState extends ConsumerState<PhoneInputCard> {
               const SizedBox(height: 6),
               Text(
                 session.url,
+                key: const ValueKey<String>('search-phone-url'),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(

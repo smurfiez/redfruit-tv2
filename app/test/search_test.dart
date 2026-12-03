@@ -5,13 +5,23 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:qr_flutter/qr_flutter.dart';
+import 'package:redfruit_tv/app.dart';
 import 'package:redfruit_tv/bridge/dto.dart';
+import 'package:redfruit_tv/core/codec_probe.dart';
 import 'package:redfruit_tv/core/fake_bridge.dart';
 import 'package:redfruit_tv/core/lan_ip.dart';
+import 'package:redfruit_tv/core/player/fake_player_controller.dart';
+import 'package:redfruit_tv/core/player/player_factory.dart';
+import 'package:redfruit_tv/data/database.dart';
+import 'package:redfruit_tv/data/secure_store.dart';
 import 'package:redfruit_tv/data/settings_store.dart';
+import 'package:redfruit_tv/di.dart';
+import 'package:redfruit_tv/features/home/home_screen.dart';
 import 'package:redfruit_tv/features/search/search_controller.dart';
 import 'package:redfruit_tv/features/search/search_screen.dart';
 import 'package:redfruit_tv/features/search/tv_keyboard.dart';
+import 'package:redfruit_tv/router.dart';
 
 import 'support/harness.dart';
 
@@ -32,6 +42,34 @@ SeriesCardDto _resultCard(String id) => SeriesCardDto(
   episodeCount: 10,
   upcoming: false,
 );
+
+/// Pumps the real `RedfruitApp` with only fake seams, so a phone delivery must
+/// travel through the global receiver and the real router.
+Future<ProviderContainer> _pumpApp(WidgetTester tester, FakeBridge bridge) async {
+  tester.view.physicalSize = const Size(1280, 720);
+  tester.view.devicePixelRatio = 1.0;
+  addTearDown(tester.view.reset);
+  final AppDatabase database = AppDatabase.memory();
+  addTearDown(database.close);
+  await tester.pumpWidget(
+    ProviderScope(
+      overrides: <Override>[
+        bridgeProvider.overrideWithValue(bridge),
+        playerControllerProvider.overrideWithValue(FakePlayerController()),
+        databaseProvider.overrideWithValue(database),
+        secureStoreProvider.overrideWithValue(InMemorySecureStore()),
+        settingsStoreProvider.overrideWithValue(
+          SettingsStore(MapSettingsPersistence()),
+        ),
+        codecProbeProvider.overrideWithValue(FakeCodecProbe()),
+        lanIpv4Provider.overrideWith((Ref ref) async => '192.168.1.20'),
+      ],
+      child: const RedfruitApp(),
+    ),
+  );
+  await tester.pumpAndSettle();
+  return ProviderScope.containerOf(tester.element(find.byType(RedfruitApp)));
+}
 
 /// Page 1 holds only 6 hits but claims more pages: the first screen must fill
 /// itself by prefetching page 2 right after submit.
@@ -165,6 +203,21 @@ void main() {
       ],
     );
     await h.pump(tester, const SearchScreen());
+
+    // The QR and its label both render the static URL from the global session.
+    expect(
+      find.byWidgetPredicate(
+        (Widget widget) =>
+            widget is QrImageView &&
+            widget.key == const ValueKey<String>('search-phone-qr'),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.text('http://192.168.1.20:9/phone'),
+      findsOneWidget,
+    );
+
     await h.advance(tester, const Duration(milliseconds: 1100));
 
     expect(
@@ -181,7 +234,26 @@ void main() {
     );
 
     await h.show(tester, const SizedBox.shrink());
-    expect(h.bridge.phoneInputStopped, isTrue);
+    expect(h.bridge.phoneInputStopped, isFalse);
+    expect(h.bridge.callCount('stop_phone_input'), 0);
+  });
+
+  testWidgets('phone_input_card_dispose_leaves_static_receiver_running', (
+    tester,
+  ) async {
+    final TestHarness h = TestHarness(
+      extraOverrides: <Override>[
+        lanIpv4Provider.overrideWith((Ref ref) async => '192.168.1.20'),
+      ],
+    );
+    await h.pump(tester, const SearchScreen());
+    await h.advance(tester, const Duration(milliseconds: 450));
+    expect(h.bridge.callCount('start_phone_input'), 1);
+    expect(find.byKey(const ValueKey<String>('search-phone-qr')), findsOneWidget);
+
+    await h.show(tester, const SizedBox.shrink());
+    expect(h.bridge.callCount('stop_phone_input'), 0);
+    expect(h.bridge.phoneInputStopped, isFalse);
   });
 
   testWidgets('empty_search_shows_non_error_empty_state', (tester) async {
@@ -284,7 +356,10 @@ void main() {
     await _tapKey(tester, 'search-ime-submit');
     await tester.pumpAndSettle();
 
-    expect(h.bridge.callsTo('search').last.args['query'], 'fake');
+    expect(
+      h.bridge.callsTo('search').map((call) => call.args['query']),
+      contains('fake'),
+    );
     expect(_primaryFocusInside(tester, 'search-results'), isTrue);
 
     // External phone input updates the TextField controller and submits search.
@@ -296,7 +371,8 @@ void main() {
     expect(h.bridge.callsTo('search').last.args['query'], 'fake variety');
 
     await h.show(tester, const SizedBox.shrink());
-    expect(h.bridge.phoneInputStopped, isTrue);
+    expect(h.bridge.phoneInputStopped, isFalse);
+    expect(h.bridge.callCount('stop_phone_input'), 0);
   });
 
   testWidgets('system_ime_mode_dpad_navigates_and_reopens_ime', (tester) async {
@@ -456,5 +532,44 @@ void main() {
     expect(h.bridge.callCount('search'), 2, reason: 'no refetch past the end');
 
     await h.show(tester, const SizedBox.shrink());
+  });
+
+  testWidgets('phone_query_navigates_from_home_and_runs_search', (tester) async {
+    final FakeBridge bridge = FakeBridge();
+    final ProviderContainer container = await _pumpApp(tester, bridge);
+    expect(find.byType(HomeScreen), findsOneWidget);
+    expect(bridge.callCount('start_phone_input'), 1);
+
+    // Queue the answer only after the starting route is verified: a 400 ms
+    // poll can fire while the initial frames settle.
+    bridge.phoneInputQueue.add('  app phone hit  ');
+    await tester.pump(const Duration(milliseconds: 450));
+    await tester.pumpAndSettle();
+
+    final router = container.read(routerProvider);
+    expect(router.state.uri.path, '/search');
+    expect(router.state.uri.queryParameters['q'], 'app phone hit');
+    expect(router.state.uri.queryParameters['seq'], '1');
+    expect(find.byType(SearchScreen), findsOneWidget);
+    expect(bridge.callCount('search'), 1);
+    expect(bridge.callsTo('search').last.args['query'], 'app phone hit');
+    expect(bridge.callCount('stop_phone_input'), 0);
+  });
+
+  testWidgets('phone_query_from_detail_replaces_playback_route', (tester) async {
+    final FakeBridge bridge = FakeBridge();
+    final ProviderContainer container = await _pumpApp(tester, bridge);
+    container.read(routerProvider).go('/detail/s1');
+    await tester.pumpAndSettle();
+    expect(container.read(routerProvider).state.uri.path, '/detail/s1');
+
+    bridge.phoneInputQueue.add('detail phone hit');
+    await tester.pump(const Duration(milliseconds: 450));
+    await tester.pumpAndSettle();
+
+    expect(container.read(routerProvider).state.uri.path, '/search');
+    expect(find.byType(SearchScreen), findsOneWidget);
+    expect(bridge.callCount('search'), 1);
+    expect(bridge.callsTo('search').last.args['query'], 'detail phone hit');
   });
 }

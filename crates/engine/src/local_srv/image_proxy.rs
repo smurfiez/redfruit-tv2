@@ -15,6 +15,10 @@ pub const MAX_IMAGE_BYTES: usize = 4 * 1024 * 1024;
 pub const IMAGE_TIMEOUT_SECS: u64 = 10;
 /// Disk budget of the LRU cache under `<cache_dir>/img_cache/`.
 pub const CACHE_LIMIT_BYTES: u64 = 64 * 1024 * 1024;
+/// Persistent disk budget for `<cache_dir>/cover_cache/` (128 MiB).
+pub const COVER_CACHE_LIMIT_BYTES: u64 = 128 * 1024 * 1024;
+/// Subdirectory name under `<cache_dir>` dedicated exclusively to cover images.
+pub const COVER_CACHE_DIR_NAME: &str = "cover_cache";
 /// Image CDN suffixes the proxy is allowed to reach (SSRF guard).
 ///
 /// `fqnovelpic.com` is where catalog covers actually live
@@ -170,6 +174,15 @@ impl ImageCache {
         Self::with_capacity(dir, CACHE_LIMIT_BYTES)
     }
 
+    /// Dedicated cover-image cache: lives in `<cache_root>/cover_cache/` with
+    /// its own 128 MiB budget, independent of the general image cache.
+    pub fn new_cover(cache_root: &Path) -> Self {
+        Self::with_capacity(
+            cache_root.join(COVER_CACHE_DIR_NAME),
+            COVER_CACHE_LIMIT_BYTES,
+        )
+    }
+
     pub fn with_capacity(dir: impl Into<PathBuf>, capacity: u64) -> Self {
         Self {
             dir: dir.into(),
@@ -187,11 +200,11 @@ impl ImageCache {
 
     /// Cache key = SHA-256 of the absolute URL.
     ///
-    /// Signed CDN URLs are normalized first: the ephemeral ByteDance/fqnovelpic
-    /// signing params (`x-expires`, `x-signature`, `x-orig-authkey`, `lk3s`,
-    /// `from`) rotate on every upstream response, so hashing the raw URL would
-    /// re-download the same cover on each new signature. URLs without those
-    /// params hash their raw bytes unchanged.
+    /// Signed CDN URLs are normalized first: the eight ephemeral
+    /// ByteDance/fqnovelpic signing params ([`Self::normalize_url`]) rotate on
+    /// every upstream response, so hashing the raw URL would re-download the
+    /// same cover on each new signature. URLs without those params hash their
+    /// raw bytes unchanged.
     pub fn key(url: &str) -> String {
         let normalized = Self::normalize_url(url);
         let mut hasher = Sha256::new();
@@ -203,8 +216,17 @@ impl ImageCache {
     /// path and every remaining query param in their original (deterministic)
     /// order. Returns the input untouched when it does not parse or carries no
     /// ephemeral param.
-    fn normalize_url(url: &str) -> String {
-        const EPHEMERAL: [&str; 5] = ["x-expires", "x-signature", "x-orig-authkey", "lk3s", "from"];
+    pub fn normalize_url(url: &str) -> String {
+        const EPHEMERAL: [&str; 8] = [
+            "x-expires",
+            "x-signature",
+            "x-orig-authkey",
+            "x-orig-expires",
+            "x-orig-sign",
+            "lk3s",
+            "rk3s",
+            "from",
+        ];
         let Ok(parsed) = reqwest::Url::parse(url) else {
             return url.to_string();
         };
@@ -264,11 +286,19 @@ impl ImageCache {
     }
 
     /// Store an image and trim the directory back under the budget.
+    ///
+    /// Both files are written to `<name>.tmp` first and renamed into place, so
+    /// a concurrent reader (or an app killed mid-write) can only ever observe a
+    /// complete `.bin` image plus its `.type` sidecar.
     pub async fn put(&self, url: &str, image: &Image) -> std::io::Result<()> {
         tokio::fs::create_dir_all(&self.dir).await?;
         let (bytes_path, type_path) = self.paths(url);
-        tokio::fs::write(&bytes_path, &image.bytes).await?;
-        tokio::fs::write(&type_path, &image.content_type).await?;
+        let bytes_tmp = bytes_path.with_extension("bin.tmp");
+        let type_tmp = type_path.with_extension("type.tmp");
+        tokio::fs::write(&bytes_tmp, &image.bytes).await?;
+        tokio::fs::write(&type_tmp, &image.content_type).await?;
+        tokio::fs::rename(&bytes_tmp, &bytes_path).await?;
+        tokio::fs::rename(&type_tmp, &type_path).await?;
         self.trim().await;
         Ok(())
     }
@@ -365,5 +395,127 @@ impl ImageCache {
 fn touch(path: &Path) {
     if let Ok(file) = std::fs::OpenOptions::new().write(true).open(path) {
         let _ = file.set_modified(SystemTime::now());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs::OpenOptions;
+
+    fn cover_url(query: &str) -> String {
+        format!("https://p3-reading-sign.fqnovelpic.com/novel-pic/abc.jpg?{query}")
+    }
+
+    #[test]
+    fn normalize_strips_all_eight_ephemeral_params_case_insensitively() {
+        let rotated = cover_url(
+            "X-EXPIRES=2&x-signature=b&x-orig-authkey=k&x-orig-expires=3&x-orig-sign=s&lk3s=l&rk3s=r&from=app&width=300&height=400",
+        );
+        let stable = cover_url("width=300&height=400");
+        assert_eq!(ImageCache::normalize_url(&rotated), stable);
+        assert_eq!(ImageCache::key(&rotated), ImageCache::key(&stable));
+
+        // A URL without an ephemeral param is returned byte-for-byte unchanged.
+        assert_eq!(ImageCache::normalize_url(&stable), stable);
+        assert_eq!(ImageCache::normalize_url("not a url"), "not a url");
+    }
+
+    #[test]
+    fn normalize_preserves_explicit_port_path_and_param_order() {
+        let url = "https://cdn.example.com:8443/a/b.jpg?x-orig-expires=9&z=1&a=2";
+        assert_eq!(
+            ImageCache::normalize_url(url),
+            "https://cdn.example.com:8443/a/b.jpg?z=1&a=2"
+        );
+    }
+
+    #[test]
+    fn cover_cache_has_dedicated_dir_and_budget() {
+        let root = tempfile::tempdir().unwrap();
+        let cover = ImageCache::new_cover(root.path());
+        assert_eq!(cover.dir(), root.path().join(COVER_CACHE_DIR_NAME));
+        assert_eq!(cover.capacity(), COVER_CACHE_LIMIT_BYTES);
+        assert_eq!(cover.capacity(), 128 * 1024 * 1024);
+    }
+
+    #[tokio::test]
+    async fn put_writes_atomically_without_leaving_tmp_files() {
+        let root = tempfile::tempdir().unwrap();
+        let cache = ImageCache::new_cover(root.path());
+        let url = cover_url("x-expires=1&keep=1");
+        let image = Image {
+            bytes: b"jpeg-bytes".to_vec(),
+            content_type: "image/jpeg".to_string(),
+        };
+        cache.put(&url, &image).await.unwrap();
+
+        let key = ImageCache::key(&url);
+        let (bin, ty) = cache.paths(&url);
+        assert_eq!(std::fs::read(&bin).unwrap(), image.bytes);
+        assert_eq!(std::fs::read_to_string(&ty).unwrap().trim(), "image/jpeg");
+        assert!(!root.path().join(format!("{key}.bin.tmp")).exists());
+        assert!(!root.path().join(format!("{key}.type.tmp")).exists());
+        assert_eq!(cache.get(&url).await.unwrap(), image);
+    }
+
+    #[tokio::test]
+    async fn stale_tmp_files_are_ignored_and_replaced() {
+        let root = tempfile::tempdir().unwrap();
+        let cache = ImageCache::new(root.path());
+        let url = cover_url("x-expires=1");
+        let key = ImageCache::key(&url);
+        std::fs::create_dir_all(root.path()).unwrap();
+        std::fs::write(root.path().join(format!("{key}.bin.tmp")), b"partial").unwrap();
+        std::fs::write(root.path().join(format!("{key}.type.tmp")), "image/png").unwrap();
+        assert!(cache.get(&url).await.is_none());
+
+        let image = Image {
+            bytes: b"complete".to_vec(),
+            content_type: "image/jpeg".to_string(),
+        };
+        cache.put(&url, &image).await.unwrap();
+        assert_eq!(cache.get(&url).await.unwrap(), image);
+        assert!(!root.path().join(format!("{key}.bin.tmp")).exists());
+        assert!(!root.path().join(format!("{key}.type.tmp")).exists());
+    }
+
+    #[tokio::test]
+    async fn trim_evicts_least_recently_used_entry_and_sidecar() {
+        let root = tempfile::tempdir().unwrap();
+        let cache = ImageCache::with_capacity(root.path(), 10);
+        let image = Image {
+            bytes: vec![b'x'; 4],
+            content_type: "image/jpeg".to_string(),
+        };
+        for i in 0..3u64 {
+            let url = cover_url(&format!("id={i}&keep=1"));
+            cache.put(&url, &image).await.unwrap();
+            // Deterministic, strictly increasing mtimes: pin each entry's LRU
+            // position instead of relying on filesystem timestamp precision.
+            let when = SystemTime::UNIX_EPOCH + Duration::from_secs(i);
+            let (bin, ty) = cache.paths(&url);
+            OpenOptions::new()
+                .write(true)
+                .open(&bin)
+                .unwrap()
+                .set_modified(when)
+                .unwrap();
+            OpenOptions::new()
+                .write(true)
+                .open(&ty)
+                .unwrap()
+                .set_modified(when)
+                .unwrap();
+        }
+
+        assert_eq!(cache.total_bytes().await, 8);
+        let evicted = cover_url("id=0&keep=1");
+        assert!(cache.get(&evicted).await.is_none());
+        let (bin, ty) = cache.paths(&evicted);
+        assert!(!bin.exists());
+        assert!(!ty.exists());
+        assert!(cache.get(&cover_url("id=1&keep=1")).await.is_some());
+        assert!(cache.get(&cover_url("id=2&keep=1")).await.is_some());
     }
 }

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Discover catalog state: category tabs, topic filters and the paged grid.
+// Discover catalog state: server-defined filter rows, paged grid and a small
+// per-selection cache that makes switching back to a previous filter instant.
 
 import 'dart:async';
 
@@ -9,32 +10,16 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/bridge.dart';
 import '../../di.dart';
 
-/// Lifecycle of the current category page.
+/// Lifecycle of the current filtered page.
 enum DiscoverStatus { loading, ready, error }
-
-/// Fallback genre filters shown when the upstream category endpoint returns
-/// no server-defined `topics` (merged with tags extracted from loaded cards).
-const List<String> defaultDiscoverGenres = <String>[
-  '都市',
-  '重生',
-  '古代',
-  '现代',
-  '喜剧',
-  '甜宠',
-  '逆袭',
-  '大女主',
-  '悬疑',
-  '成长',
-];
 
 /// Everything the Discover screen renders.
 @immutable
 class DiscoverState {
   const DiscoverState({
-    this.categories = const <CategoryTabDto>[],
-    this.categoryId,
-    this.topicId,
-    this.filtersExpanded = false,
+    this.groups = const <DiscoverFilterGroupDto>[],
+    this.selections = const <String, String>{},
+    this.filtersExpanded = true,
     this.items = const <SeriesCardDto>[],
     this.page = 0,
     this.cursor,
@@ -45,17 +30,17 @@ class DiscoverState {
     this.errorMessage,
   });
 
-  final List<CategoryTabDto> categories;
+  /// Server-defined selector rows, in upstream order. `genre` is the top bar,
+  /// every other non-empty row becomes a collapsible detail strip.
+  final List<DiscoverFilterGroupDto> groups;
 
-  /// Selected category; `null` until the tab list arrives.
-  final String? categoryId;
+  /// `groupType -> optionId` for every active filter; an absent type is "all".
+  final Map<String, String> selections;
 
-  /// Selected topic inside [categoryId], `null` means "all topics".
-  final String? topicId;
-
-  /// Genre chips are folded by default so the poster grid keeps its rows.
+  /// Detail rows start open, matching upstream `DiscoveryBrowserState.expanded`.
   final bool filtersExpanded;
 
+  /// Already server-filtered and deduplicated by `id`.
   final List<SeriesCardDto> items;
   final int page;
   final String? cursor;
@@ -65,70 +50,57 @@ class DiscoverState {
   final bool loadMoreFailed;
   final String? errorMessage;
 
-  CategoryTabDto? get category {
-    for (final tab in categories) {
-      if (tab.id == categoryId) return tab;
+  /// The content-type row that owns the top chip bar.
+  DiscoverFilterGroupDto? get genreGroup {
+    for (final group in groups) {
+      if (group.groupType == 'genre') return group;
     }
     return null;
   }
 
-  /// True when the loaded category carries its own server-side topic chips.
-  bool get usesServerTopics => category?.topics.isNotEmpty ?? false;
+  /// Every non-genre row that actually has options to show.
+  List<DiscoverFilterGroupDto> get detailGroups => groups
+      .where(
+        (DiscoverFilterGroupDto group) =>
+            group.groupType != 'genre' && group.options.isNotEmpty,
+      )
+      .toList(growable: false);
 
-  /// Topic chips for the filters drawer.
-  ///
-  /// Server-defined topics win untouched. When upstream returns none, the
-  /// chips are derived from the loaded cards' genre tags (most frequent first)
-  /// and topped up with [defaultDiscoverGenres] so the drawer is never blank,
-  /// even before the first page arrives.
-  List<TopicChipDto> get topics {
-    final serverTopics = category?.topics;
-    if (serverTopics != null && serverTopics.isNotEmpty) return serverTopics;
-    final counts = <String, int>{};
-    final firstSeen = <String, int>{};
-    for (final item in items) {
-      for (final tag in item.tags) {
-        if (tag.isEmpty) continue;
-        if (!counts.containsKey(tag)) firstSeen[tag] = firstSeen.length;
-        counts[tag] = (counts[tag] ?? 0) + 1;
+  String? selectedOption(String groupType) => selections[groupType];
+
+  bool get hasActiveFilters => selections.isNotEmpty;
+
+  /// Label of the chosen option in [groupType], or `null` when unavailable.
+  String? selectedOptionLabel(String groupType) {
+    final id = selections[groupType];
+    if (id == null) return null;
+    for (final group in groups) {
+      if (group.groupType != groupType) continue;
+      for (final option in group.options) {
+        if (option.id == id) return option.label;
       }
     }
-    final dynamicTags = counts.keys.toList(growable: false)
-      ..sort((String a, String b) {
-        final byCount = counts[b]!.compareTo(counts[a]!);
-        if (byCount != 0) return byCount;
-        return firstSeen[a]!.compareTo(firstSeen[b]!);
-      });
-    final merged = <String>[...dynamicTags.take(16)];
-    for (final genre in defaultDiscoverGenres) {
-      if (!merged.contains(genre)) merged.add(genre);
-    }
-    return merged
-        .map((String tag) => TopicChipDto(id: tag, label: tag))
-        .toList(growable: false);
+    return null;
   }
 
-  /// Cards the grid renders: server-filtered [items] as-is, or a client-side
-  /// genre filter over the already-loaded page when topics are local.
-  List<SeriesCardDto> get visibleItems {
-    final query = topicId;
-    if (query == null || usesServerTopics) return items;
-    return items
-        .where(
-          (SeriesCardDto card) => card.tags.any(
-            (String tag) =>
-                tag == query || tag.contains(query) || query.contains(tag),
-          ),
-        )
-        .toList(growable: false);
+  /// One-line description of the active filters, or [allLabel] when none.
+  String summaryText(String allLabel) {
+    if (selections.isEmpty) return allLabel;
+    final labels = <String>[];
+    for (final group in groups) {
+      final label = selectedOptionLabel(group.groupType);
+      if (label != null) labels.add(label);
+    }
+    if (labels.isEmpty) return allLabel;
+    return labels.join(' · ');
   }
+
+  List<SeriesCardDto> get visibleItems => items;
 
   DiscoverState copyWith({
-    List<CategoryTabDto>? categories,
-    String? categoryId,
-    bool clearCategory = false,
-    String? topicId,
-    bool clearTopic = false,
+    List<DiscoverFilterGroupDto>? groups,
+    Map<String, String>? selections,
+    bool clearSelections = false,
     bool? filtersExpanded,
     List<SeriesCardDto>? items,
     int? page,
@@ -142,9 +114,10 @@ class DiscoverState {
     bool clearError = false,
   }) {
     return DiscoverState(
-      categories: categories ?? this.categories,
-      categoryId: clearCategory ? null : (categoryId ?? this.categoryId),
-      topicId: clearTopic ? null : (topicId ?? this.topicId),
+      groups: groups ?? this.groups,
+      selections: clearSelections
+          ? const <String, String>{}
+          : (selections ?? this.selections),
       filtersExpanded: filtersExpanded ?? this.filtersExpanded,
       items: items ?? this.items,
       page: page ?? this.page,
@@ -161,9 +134,8 @@ class DiscoverState {
   bool operator ==(Object other) =>
       identical(this, other) ||
       other is DiscoverState &&
-          listEquals(other.categories, categories) &&
-          other.categoryId == categoryId &&
-          other.topicId == topicId &&
+          listEquals(other.groups, groups) &&
+          mapEquals(other.selections, selections) &&
           other.filtersExpanded == filtersExpanded &&
           listEquals(other.items, items) &&
           other.page == page &&
@@ -176,9 +148,8 @@ class DiscoverState {
 
   @override
   int get hashCode => Object.hash(
-        Object.hashAll(categories),
-        categoryId,
-        topicId,
+        Object.hashAll(groups),
+        Object.hashAllUnordered(selections.entries),
         filtersExpanded,
         Object.hashAll(items),
         page,
@@ -191,29 +162,49 @@ class DiscoverState {
       );
 }
 
-/// Loads categories, then one filtered page at a time.
-///
-/// Switching category or topic always resets items, page and cursor before the
-/// next page-1 request, and stale answers are dropped by generation id.
-class DiscoverController extends StateNotifier<DiscoverState> {
-  /// A client-side topic filter must leave at least this many visible cards
-  /// (3 full 5-column TV rows) or the grid looks starved and focus stalls.
-  static const int _minFilteredVisible = 15;
+/// One cached answer for a canonical selection key.
+class _CachedDiscoverEntry {
+  const _CachedDiscoverEntry({
+    required this.groups,
+    required this.items,
+    required this.page,
+    this.cursor,
+    required this.hasMore,
+    required this.cachedAt,
+  });
 
-  /// Bounded auto-fill: at most this many chained pages are pulled for one
-  /// sparse filter before the user must scroll (or refocus) to ask for more.
-  static const int _maxAutoFillPages = 5;
+  final List<DiscoverFilterGroupDto> groups;
+  final List<SeriesCardDto> items;
+  final int page;
+  final String? cursor;
+  final bool hasMore;
+  final DateTime cachedAt;
+}
+
+/// Loads one filtered page at a time and caches fresh answers by selection.
+///
+/// Selecting a genre starts from an empty selection map (each content type has
+/// its own filter taxonomy); other rows add to the current selection. A fresh
+/// cache hit is published immediately, with no spinner and no network call.
+class DiscoverController extends StateNotifier<DiscoverState> {
+  DiscoverController(this._ref) : super(const DiscoverState());
+
+  /// Freshness window for a cached selection.
+  static const Duration cacheTtl = Duration(minutes: 5);
+
+  /// Upper bound on cached selections; the least-recently-used is evicted.
+  static const int maxCacheEntries = 24;
 
   /// Consecutive pages that appended zero new cards before `hasMore` is
   /// flipped off, guarding against a server cursor that never advances.
   static const int _maxEmptyAppends = 2;
 
-  DiscoverController(this._ref) : super(const DiscoverState());
-
   final Ref _ref;
 
   Bridge get _bridge => _ref.read(bridgeProvider);
 
+  final Map<String, _CachedDiscoverEntry> _cache =
+      <String, _CachedDiscoverEntry>{};
   int _generation = 0;
   int _emptyAppendStreak = 0;
   bool _disposed = false;
@@ -226,7 +217,7 @@ class DiscoverController extends StateNotifier<DiscoverState> {
     // Deferred so the first publish never runs inside a widget life-cycle.
     Future<void>.microtask(() {
       if (_disposed) return;
-      unawaited(_loadCategories());
+      unawaited(_reload(forceRefresh: false));
     });
   }
 
@@ -246,46 +237,115 @@ class DiscoverController extends StateNotifier<DiscoverState> {
     state = next;
   }
 
-  Future<void> _loadCategories() async {
-    _publish(state.copyWith(status: DiscoverStatus.loading, clearError: true));
-    List<CategoryTabDto> categories;
-    try {
-      categories = await _bridge.discoverCategories();
-    } catch (error) {
-      if (_disposed) return;
-      _publish(
-        state.copyWith(
-          status: DiscoverStatus.error,
-          errorMessage: error.toString(),
-        ),
-      );
-      return;
-    }
-    if (_disposed) return;
-    final selected = state.categoryId ??
-        (categories.isEmpty ? null : categories.first.id);
-    _publish(
-      state.copyWith(
-        categories: categories,
-        categoryId: selected,
-        clearCategory: selected == null,
-      ),
-    );
-    if (selected == null) {
-      _publish(state.copyWith(status: DiscoverStatus.ready));
-      return;
-    }
-    await _reload();
+  /// Canonical `type=id&type=id` key; order must not affect cache identity.
+  String _cacheKey(Map<String, String> selections) {
+    final parts = <String>[
+      for (final MapEntry<String, String> entry in selections.entries)
+        '${entry.key}=${entry.value}',
+    ]..sort();
+    return parts.join('&');
   }
 
-  /// Reloads page 1 for the current category/topic after resetting the cursor.
-  Future<void> _reload() async {
-    final categoryId = state.categoryId;
-    if (categoryId == null) return;
+  _CachedDiscoverEntry? _freshEntry(String key) {
+    final entry = _cache.remove(key);
+    if (entry == null) return null;
+    if (DateTime.now().difference(entry.cachedAt) >= cacheTtl) return null;
+    // Re-insert so eviction follows least-recent use.
+    _cache[key] = entry;
+    return entry;
+  }
+
+  void _putCache(String key, _CachedDiscoverEntry entry) {
+    _cache.remove(key);
+    _cache[key] = entry;
+    while (_cache.length > maxCacheEntries) {
+      _cache.remove(_cache.keys.first);
+    }
+  }
+
+  List<SeriesCardDto> _dedupe(List<SeriesCardDto> cards) {
+    final seen = <String>{};
+    return cards
+        .where((SeriesCardDto card) => seen.add(card.id))
+        .toList(growable: false);
+  }
+
+  List<DiscoverFilterSelectionDto> _selections(
+    Map<String, String> selected,
+  ) =>
+      <DiscoverFilterSelectionDto>[
+        for (final MapEntry<String, String> entry in selected.entries)
+          DiscoverFilterSelectionDto(
+            groupType: entry.key,
+            optionId: entry.value,
+          ),
+      ];
+
+  void _publishCached(
+    _CachedDiscoverEntry entry,
+    Map<String, String> selections,
+  ) {
+    _publish(
+      state.copyWith(
+        selections: selections,
+        groups: entry.groups.isNotEmpty ? entry.groups : state.groups,
+        items: entry.items,
+        page: entry.page,
+        cursor: entry.cursor,
+        clearCursor: entry.cursor == null,
+        hasMore: entry.hasMore,
+        status: DiscoverStatus.ready,
+        loadingMore: false,
+        loadMoreFailed: false,
+        clearError: true,
+      ),
+    );
+  }
+
+  /// Picks an option (or `null` for "all") in one filter row.
+  ///
+  /// Genre changes reset every other dimension: content types have independent
+  /// taxonomies. A fresh cached answer is shown instantly instead of fetched.
+  Future<void> selectFilter(String groupType, String? optionId) async {
+    final next = <String, String>{
+      if (groupType != 'genre') ...state.selections,
+    };
+    if (optionId != null) next[groupType] = optionId;
+    if (mapEquals(next, state.selections)) return;
+    _publish(state.copyWith(selections: next));
+    await _reload(selections: next, forceRefresh: false);
+  }
+
+  /// Clears every selection, reusing the fresh unfiltered answer if possible.
+  Future<void> resetFilters() async {
+    if (state.selections.isEmpty) return;
+    await _reload(selections: const <String, String>{}, forceRefresh: false);
+  }
+
+  /// Re-fetches the current selection, bypassing and replacing the cache.
+  Future<void> refresh() => _reload(forceRefresh: true);
+
+  void toggleFilters() =>
+      _publish(state.copyWith(filtersExpanded: !state.filtersExpanded));
+
+  Future<void> _reload({
+    Map<String, String>? selections,
+    required bool forceRefresh,
+  }) async {
+    final selected = selections ?? state.selections;
+    final key = _cacheKey(selected);
+    if (!forceRefresh) {
+      final cached = _freshEntry(key);
+      if (cached != null) {
+        _publishCached(cached, selected);
+        return;
+      }
+    }
     final generation = ++_generation;
     _emptyAppendStreak = 0;
     _publish(
       state.copyWith(
+        selections: selected,
         items: const <SeriesCardDto>[],
         page: 1,
         clearCursor: true,
@@ -297,16 +357,30 @@ class DiscoverController extends StateNotifier<DiscoverState> {
       ),
     );
     try {
-      final page = await _bridge.discoverFeed(
-        categoryId: categoryId,
-        topicId: state.topicId,
+      final page = await _bridge.discoverFiltered(
+        selections: _selections(selected),
         page: 1,
         cursor: null,
+        forceRefresh: forceRefresh,
       );
       if (_disposed || generation != _generation) return;
+      final items = _dedupe(page.items);
+      final groups = page.groups.isNotEmpty ? page.groups : state.groups;
+      _putCache(
+        key,
+        _CachedDiscoverEntry(
+          groups: groups,
+          items: items,
+          page: 1,
+          cursor: page.nextCursor,
+          hasMore: page.hasMore,
+          cachedAt: DateTime.now(),
+        ),
+      );
       _publish(
         state.copyWith(
-          items: page.items,
+          groups: groups,
+          items: items,
           page: 1,
           cursor: page.nextCursor,
           clearCursor: page.nextCursor == null,
@@ -325,62 +399,21 @@ class DiscoverController extends StateNotifier<DiscoverState> {
     }
   }
 
-  /// Switches tab and reloads from page 1; topics belong to their category.
-  Future<void> selectCategory(String categoryId) async {
-    _publish(
-      state.copyWith(
-        categoryId: categoryId,
-        clearTopic: true,
-      ),
-    );
-    await _reload();
-  }
-
-  /// Picks a topic (or `null` for all topics).
-  ///
-  /// Server topics re-query page 1; local genre tags filter the loaded page
-  /// client-side, pulling another page when the filter leaves the grid sparse.
-  Future<void> selectTopic(String? topicId) async {
-    if (state.topicId == topicId) return;
-    _publish(
-      state.copyWith(topicId: topicId, clearTopic: topicId == null),
-    );
-    if (state.usesServerTopics) {
-      await _reload();
-      return;
-    }
-    if (!state.usesServerTopics &&
-        topicId != null &&
-        state.visibleItems.length < _minFilteredVisible &&
-        state.hasMore &&
-        !state.loadingMore) {
-      unawaited(loadMore(autoFillDepth: 0));
-    }
-  }
-
-  void toggleFilters() =>
-      _publish(state.copyWith(filtersExpanded: !state.filtersExpanded));
-
-  /// Fetches the next page, keeping the cursor returned by the previous one.
-  ///
-  /// While a client-side topic filter leaves the grid sparse
-  /// ([_minFilteredVisible] visible cards), further pages are chained
-  /// automatically — but never more than [_maxAutoFillPages] beyond the
-  /// triggering call, so the loop is always bounded.
-  Future<void> loadMore({int autoFillDepth = 0}) async {
-    final categoryId = state.categoryId;
-    if (categoryId == null) return;
+  /// Appends the next page, dropping ids already present and keeping the cache
+  /// in sync. Two consecutive empty pages turn `hasMore` off (stuck cursor).
+  Future<void> loadMore() async {
     if (state.status != DiscoverStatus.ready) return;
     if (!state.hasMore || state.loadingMore) return;
     final generation = _generation;
+    final selected = state.selections;
     final nextPage = state.page + 1;
     _publish(state.copyWith(loadingMore: true, loadMoreFailed: false));
     try {
-      final page = await _bridge.discoverFeed(
-        categoryId: categoryId,
-        topicId: state.topicId,
+      final page = await _bridge.discoverFiltered(
+        selections: _selections(selected),
         page: nextPage,
         cursor: state.cursor,
+        forceRefresh: false,
       );
       if (_disposed || generation != _generation) return;
       final known = state.items.map((SeriesCardDto card) => card.id).toSet();
@@ -388,34 +421,40 @@ class DiscoverController extends StateNotifier<DiscoverState> {
           .where((SeriesCardDto card) => known.add(card.id))
           .toList(growable: false);
       _emptyAppendStreak = appended.isEmpty ? _emptyAppendStreak + 1 : 0;
-      final stuckCursor = _emptyAppendStreak >= _maxEmptyAppends;
+      final hasMore = _emptyAppendStreak >= _maxEmptyAppends
+          ? false
+          : page.hasMore;
+      final items = <SeriesCardDto>[...state.items, ...appended];
+      final groups = page.groups.isNotEmpty ? page.groups : state.groups;
+      _putCache(
+        _cacheKey(selected),
+        _CachedDiscoverEntry(
+          groups: groups,
+          items: items,
+          page: nextPage,
+          cursor: page.nextCursor,
+          hasMore: hasMore,
+          cachedAt: DateTime.now(),
+        ),
+      );
       _publish(
         state.copyWith(
-          items: <SeriesCardDto>[...state.items, ...appended],
+          groups: groups,
+          items: items,
           page: nextPage,
           cursor: page.nextCursor,
           clearCursor: page.nextCursor == null,
-          hasMore: stuckCursor ? false : page.hasMore,
+          hasMore: hasMore,
           loadingMore: false,
         ),
       );
-      // Sparse local genre filter: keep pulling until the filtered grid is
-      // no longer starved (bounded by _maxAutoFillPages per triggering call).
-      if (state.topicId != null &&
-          !state.usesServerTopics &&
-          state.hasMore &&
-          state.visibleItems.length < _minFilteredVisible &&
-          autoFillDepth < _maxAutoFillPages) {
-        unawaited(loadMore(autoFillDepth: autoFillDepth + 1));
-      }
     } catch (_) {
       if (_disposed || generation != _generation) return;
       _publish(state.copyWith(loadingMore: false, loadMoreFailed: true));
     }
   }
 
-  /// Tops the grid up when it does not yet fill the viewport, so a short
-  /// first page or a sparse filter never dead-ends focus at the bottom.
+  /// Tops the grid up when a short first page cannot scroll to a load-more tile.
   Future<void> ensureViewportFilled() {
     if (state.status != DiscoverStatus.ready) return Future<void>.value();
     if (!state.hasMore || state.loadingMore || state.loadMoreFailed) {
@@ -424,28 +463,23 @@ class DiscoverController extends StateNotifier<DiscoverState> {
     return loadMore();
   }
 
-  /// Paginates automatically once focus reaches within 5 rows of the bottom,
-  /// or as soon as the grid is small enough that focus could stall.
+  /// Paginates automatically once focus reaches within five rows of the end.
   void onCardFocused(int index, int columns) {
     if (state.status != DiscoverStatus.ready) return;
     if (!state.hasMore || state.loadingMore || state.loadMoreFailed) return;
-    final int count = state.visibleItems.length;
+    final int count = state.items.length;
     if (index < count - columns * 5 && count > columns * 4) return;
     unawaited(loadMore());
   }
 
-  /// Retries whatever failed: the tab list, page 1, or the manual load-more.
+  /// Retries whatever failed: the first page, or the manual load-more.
   Future<void> retry() async {
-    if (state.categories.isEmpty) {
-      await _loadCategories();
-      return;
-    }
     if (state.loadMoreFailed) {
       _publish(state.copyWith(loadMoreFailed: false));
       await loadMore();
       return;
     }
-    await _reload();
+    await _reload(forceRefresh: true);
   }
 }
 

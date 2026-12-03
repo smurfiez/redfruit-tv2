@@ -9,6 +9,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../core/bridge.dart';
+import '../../core/cover_image_cache.dart';
 import '../../core/focus/remote_key_handler.dart';
 import '../../core/session.dart';
 import '../../data/database.dart';
@@ -229,27 +230,30 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
       );
     }
     final List<LocalHistoryData> rows = _controller.localHistory;
-    return ListView.separated(
-      padding: const EdgeInsets.only(bottom: 12),
+    return _PosterGrid(
       itemCount: rows.length,
-      separatorBuilder: (_, _) => const SizedBox(height: 8),
       itemBuilder: (BuildContext context, int index) {
         final LocalHistoryData row = rows[index];
-        return _HistoryRow(
-          rowKey: ValueKey<String>('library-history-${row.seriesId}'),
+        final String badge = row.episodeIndex > 0
+            ? '${l10n.mobileEpisodeShort(row.episodeIndex)} · ${_mmss(row.positionMs)}'
+            : '${l10n.libraryResumeBadge} · ${_mmss(row.positionMs)}';
+        return _PosterCard(
+          cardKey: ValueKey<String>('library-history-${row.seriesId}'),
           title: row.title,
           coverUrl: row.coverUrl,
-          resumeLabel: l10n.libraryResumeBadge,
-          positionLabel: _mmss(row.positionMs),
+          badgeLabel: badge,
+          progress: row.durationMs > 0
+              ? (row.positionMs / row.durationMs).clamp(0.0, 1.0)
+              : null,
           onOpen: () => _openPlayer(
             context,
             seriesId: row.seriesId,
             episodeId: row.episodeId,
             startMs: row.positionMs,
           ),
-          clearKey: ValueKey<String>('library-history-clear-${row.seriesId}'),
-          clearLabel: l10n.commonClear,
-          onClear: () =>
+          removeKey: ValueKey<String>('library-history-clear-${row.seriesId}'),
+          removeLabel: l10n.commonClear,
+          onRemove: () =>
               unawaited(_controller.clearLocalHistory(row.seriesId)),
         );
       },
@@ -395,18 +399,18 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
         messageKey: const ValueKey<String>('library-empty'),
       );
     }
-    return ListView.separated(
-      padding: const EdgeInsets.only(bottom: 12),
+    return _PosterGrid(
       itemCount: rows.length,
-      separatorBuilder: (_, _) => const SizedBox(height: 8),
       itemBuilder: (BuildContext context, int index) {
         final CloudProgressDto row = rows[index];
-        return _HistoryRow(
-          rowKey: ValueKey<String>('library-cloud-history-${row.seriesId}'),
+        return _PosterCard(
+          cardKey: ValueKey<String>('library-cloud-history-${row.seriesId}'),
           title: row.title.isNotEmpty ? row.title : row.seriesId,
           coverUrl: row.coverUrl,
-          resumeLabel: l10n.libraryResumeBadge,
-          positionLabel: _mmss(row.currentPlayMs),
+          badgeLabel: '${l10n.mobileEpisodeShort(row.vidIndex + 1)} · ${_mmss(row.currentPlayMs)}',
+          progress: row.totalMs > 0
+              ? (row.currentPlayMs / row.totalMs).clamp(0.0, 1.0)
+              : null,
           onOpen: () => _openPlayer(
             context,
             seriesId: row.seriesId,
@@ -653,6 +657,8 @@ class _PosterCard extends StatelessWidget {
     this.removeKey,
     this.removeLabel,
     this.onRemove,
+    this.badgeLabel,
+    this.progress,
   });
 
   final Key cardKey;
@@ -662,10 +668,13 @@ class _PosterCard extends StatelessWidget {
   final Key? removeKey;
   final String? removeLabel;
   final VoidCallback? onRemove;
+  final String? badgeLabel;
+  final double? progress;
 
   @override
   Widget build(BuildContext context) {
     final tokens = RedfruitTokens.of(context);
+    final double? progress = this.progress;
     return Padding(
       padding: const EdgeInsets.all(4),
       child: Column(
@@ -675,7 +684,54 @@ class _PosterCard extends StatelessWidget {
             child: _FocusArea(
               areaKey: cardKey,
               onTap: onOpen,
-              child: _PosterImage(rawUrl: coverUrl),
+              child: Stack(
+                fit: StackFit.expand,
+                children: <Widget>[
+                  _PosterImage(rawUrl: coverUrl),
+                  if (badgeLabel != null && badgeLabel!.isNotEmpty)
+                    Positioned(
+                      left: 6,
+                      top: 6,
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          color: Colors.black54,
+                          borderRadius: BorderRadius.circular(7),
+                        ),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 3,
+                          ),
+                          child: Text(
+                            badgeLabel!,
+                            style: const TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              color: Colors.white,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  if (progress != null && progress > 0)
+                    Positioned(
+                      left: 0,
+                      right: 0,
+                      bottom: 0,
+                      child: SizedBox(
+                        height: 3,
+                        child: ColoredBox(
+                          color: Colors.black45,
+                          child: FractionallySizedBox(
+                            alignment: Alignment.centerLeft,
+                            widthFactor: progress.clamp(0.0, 1.0),
+                            child: ColoredBox(color: tokens.accent),
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
             ),
           ),
           const SizedBox(height: 6),
@@ -699,126 +755,6 @@ class _PosterCard extends StatelessWidget {
                 icon: Icons.remove_circle_outline_rounded,
                 onPressed: onRemove!,
               ),
-            ),
-          ],
-        ],
-      ),
-    );
-  }
-}
-
-class _HistoryRow extends StatelessWidget {
-  const _HistoryRow({
-    required this.rowKey,
-    required this.title,
-    required this.coverUrl,
-    required this.resumeLabel,
-    required this.positionLabel,
-    required this.onOpen,
-    this.clearKey,
-    this.clearLabel,
-    this.onClear,
-  });
-
-  final Key rowKey;
-  final String title;
-  final String coverUrl;
-  final String resumeLabel;
-  final String positionLabel;
-  final VoidCallback onOpen;
-  final Key? clearKey;
-  final String? clearLabel;
-  final VoidCallback? onClear;
-
-  @override
-  Widget build(BuildContext context) {
-    final tokens = RedfruitTokens.of(context);
-    return SizedBox(
-      height: 104,
-      child: Row(
-        children: <Widget>[
-          Expanded(
-            child: _FocusArea(
-              areaKey: rowKey,
-              onTap: onOpen,
-              child: Row(
-                children: <Widget>[
-                  SizedBox(
-                    width: 66,
-                    height: 88,
-                    child: ClipRRect(
-                      borderRadius: BorderRadius.circular(10),
-                      child: _PosterImage(rawUrl: coverUrl),
-                    ),
-                  ),
-                  const SizedBox(width: 16),
-                  Expanded(
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: <Widget>[
-                        Text(
-                          title,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 17,
-                            fontWeight: FontWeight.w600,
-                            color: tokens.labelPrimary,
-                          ),
-                        ),
-                        const SizedBox(height: 10),
-                        Row(
-                          children: <Widget>[
-                            DecoratedBox(
-                              decoration: BoxDecoration(
-                                color: tokens.accent,
-                                borderRadius: BorderRadius.circular(7),
-                              ),
-                              child: Padding(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 8,
-                                  vertical: 2,
-                                ),
-                                child: Text(
-                                  resumeLabel,
-                                  style: TextStyle(
-                                    fontSize: 13,
-                                    fontWeight: FontWeight.w600,
-                                    color: tokens.accentOnFill,
-                                  ),
-                                ),
-                              ),
-                            ),
-                            const SizedBox(width: 10),
-                            Text(
-                              positionLabel,
-                              style: TextStyle(
-                                fontSize: 14,
-                                fontWeight: FontWeight.w500,
-                                color: tokens.labelSecondary,
-                                fontFeatures: const <FontFeature>[
-                                  FontFeature.tabularFigures(),
-                                ],
-                              ),
-                            ),
-                          ],
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                ],
-              ),
-            ),
-          ),
-          if (onClear != null) ...<Widget>[
-            const SizedBox(width: 10),
-            _MiniAction(
-              key: clearKey,
-              label: clearLabel,
-              icon: Icons.delete_outline_rounded,
-              onPressed: onClear!,
             ),
           ],
         ],
@@ -894,15 +830,63 @@ class _FocusAreaState extends State<_FocusArea> {
   }
 }
 
-class _PosterImage extends ConsumerWidget {
+class _PosterImage extends ConsumerStatefulWidget {
   const _PosterImage({required this.rawUrl});
 
   final String rawUrl;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<_PosterImage> createState() => _PosterImageState();
+}
+
+class _PosterImageState extends ConsumerState<_PosterImage> {
+  String? _proxied;
+
+  @override
+  void initState() {
+    super.initState();
+    _syncUrl();
+  }
+
+  @override
+  void didUpdateWidget(covariant _PosterImage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.rawUrl != widget.rawUrl) {
+      _syncUrl();
+    }
+  }
+
+  void _syncUrl() {
+    final String raw = widget.rawUrl;
+    if (raw.isEmpty) {
+      _proxied = null;
+      return;
+    }
+    final Bridge bridge = ref.read(bridgeProvider);
+    final String? cached = CoverImageCache.peek(bridge, raw);
+    if (cached != null && cached.isNotEmpty) {
+      _proxied = cached;
+      return;
+    }
+    _proxied = null;
+    unawaited(_resolve(bridge, raw));
+  }
+
+  Future<void> _resolve(Bridge bridge, String raw) async {
+    try {
+      final String url = await CoverImageCache.resolve(bridge, raw);
+      if (url.isEmpty) return;
+      if (!mounted || widget.rawUrl != raw) return;
+      setState(() => _proxied = url);
+    } catch (_) {
+      // Keep the placeholder visible when proxy resolution fails.
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final tokens = RedfruitTokens.of(context);
-    if (rawUrl.isEmpty) {
+    if (widget.rawUrl.isEmpty) {
       return ColoredBox(
         color: tokens.bgGrouped,
         child: Center(
@@ -914,28 +898,23 @@ class _PosterImage extends ConsumerWidget {
         ),
       );
     }
-    return FutureBuilder<String>(
-      future: ref.read(bridgeProvider).imageProxyUrl(rawHttpsUrl: rawUrl),
-      builder: (BuildContext context, AsyncSnapshot<String> snapshot) {
-        final String? proxied = snapshot.data;
-        if (proxied == null || proxied.isEmpty) {
-          return ColoredBox(color: tokens.bgGrouped, child: const SizedBox.expand());
-        }
-        return Image.network(
-          proxied,
-          fit: BoxFit.cover,
-          cacheWidth: 300,
-          errorBuilder: (_, _, _) =>
-              ColoredBox(color: tokens.bgGrouped, child: const SizedBox.expand()),
-          loadingBuilder: (BuildContext context, Widget child, ImageChunkEvent? progress) =>
-              progress == null
-                  ? child
-                  : ColoredBox(
-                      color: tokens.bgGrouped,
-                      child: const SizedBox.expand(),
-                    ),
-        );
-      },
+    final String? proxied = _proxied;
+    if (proxied == null || proxied.isEmpty) {
+      return ColoredBox(color: tokens.bgGrouped, child: const SizedBox.expand());
+    }
+    return Image.network(
+      proxied,
+      fit: BoxFit.cover,
+      cacheWidth: 300,
+      errorBuilder: (_, _, _) =>
+          ColoredBox(color: tokens.bgGrouped, child: const SizedBox.expand()),
+      loadingBuilder: (BuildContext context, Widget child, ImageChunkEvent? progress) =>
+          progress == null
+              ? child
+              : ColoredBox(
+                  color: tokens.bgGrouped,
+                  child: const SizedBox.expand(),
+                ),
     );
   }
 }

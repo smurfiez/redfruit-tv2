@@ -2,6 +2,7 @@
 // Ranking boards: two-level outer + inner switching and empty-selector fallback.
 
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:redfruit_tv/core/bridge.dart';
 import 'package:redfruit_tv/core/fake_bridge.dart';
@@ -316,4 +317,147 @@ void main() {
       await h.show(tester, const SizedBox.shrink());
     },
   );
+
+  testWidgets('ranking_outer_all_human_all_serves_all_from_cache', (
+    tester,
+  ) async {
+    final TestHarness h = TestHarness();
+    await h.pump(tester, const SizedBox.shrink());
+    final RankingController controller = h.container.read(
+      rankingControllerProvider.notifier,
+    );
+    await tester.pumpAndSettle();
+
+    expect(h.bridge.callCount('ranking_boards'), 1);
+    expect(h.bridge.callCount('ranking'), 1);
+    expect(
+      h.container.read(rankingControllerProvider).subBoard,
+      'ranklist_hot_sc',
+    );
+
+    controller.selectOuterBoard('human');
+    await tester.pumpAndSettle();
+    expect(h.container.read(rankingControllerProvider).board, 'human');
+
+    controller.selectOuterBoard('all');
+    await tester.pumpAndSettle();
+
+    final RankingState back = h.container.read(rankingControllerProvider);
+    expect(back.board, 'all');
+    expect(back.subBoard, 'ranklist_hot_sc');
+    expect(back.loading, isFalse);
+    expect(h.bridge.callCount('ranking'), 2);
+    expect(h.bridge.callCount('ranking_boards'), 2);
+    expect(
+      h.bridge.callsTo('ranking').where((BridgeCall call) {
+        return call.args['board'] == 'all';
+      }),
+      hasLength(1),
+    );
+  });
+
+  testWidgets('ranking_inner_a_b_a_serves_a_from_cache', (tester) async {
+    final TestHarness h = TestHarness();
+    await h.pump(tester, const SizedBox.shrink());
+    final RankingController controller = h.container.read(
+      rankingControllerProvider.notifier,
+    );
+    await tester.pumpAndSettle();
+
+    final List<SeriesCardDto> firstItems =
+        h.container.read(rankingControllerProvider).items;
+    expect(firstItems, isNotEmpty);
+    expect(h.bridge.callCount('ranking'), 1);
+
+    controller.selectInnerBoard('ranklist_hot_play_sc');
+    await tester.pumpAndSettle();
+    expect(
+      h.container.read(rankingControllerProvider).subBoard,
+      'ranklist_hot_play_sc',
+    );
+    expect(h.bridge.callCount('ranking'), 2);
+
+    controller.selectInnerBoard('ranklist_hot_sc');
+    await tester.pumpAndSettle();
+
+    final RankingState back = h.container.read(rankingControllerProvider);
+    expect(back.subBoard, 'ranklist_hot_sc');
+    expect(back.loading, isFalse);
+    expect(back.items, firstItems);
+    expect(h.bridge.callCount('ranking'), 2);
+  });
+
+  testWidgets('ranking_return_after_load_more_preserves_all_pages', (
+    tester,
+  ) async {
+    final _PagedRankingBridge bridge = _PagedRankingBridge();
+    final TestHarness h = TestHarness(bridge: bridge);
+    await h.pump(tester, const SizedBox.shrink());
+    final RankingController controller = h.container.read(
+      rankingControllerProvider.notifier,
+    );
+    await tester.pumpAndSettle();
+
+    await controller.loadMore();
+    await tester.pumpAndSettle();
+    final RankingState loaded = h.container.read(rankingControllerProvider);
+    expect(loaded.items, hasLength(40));
+    expect(loaded.page, 2);
+    expect(loaded.hasMore, isTrue);
+
+    controller.selectOuterBoard('human');
+    await tester.pumpAndSettle();
+    controller.selectOuterBoard('all');
+    await tester.pumpAndSettle();
+
+    final RankingState back = h.container.read(rankingControllerProvider);
+    expect(back.board, 'all');
+    expect(back.loading, isFalse);
+    expect(back.items, hasLength(40));
+    expect(back.items.map((SeriesCardDto card) => card.id), contains('rank-0'));
+    expect(back.items.map((SeriesCardDto card) => card.id), contains('rank-39'));
+    expect(back.page, 2);
+    expect(back.hasMore, isTrue);
+    expect(
+      bridge.callsTo('ranking').where((BridgeCall call) {
+        return call.args['board'] == 'all';
+      }),
+      hasLength(2),
+    );
+  });
+
+  testWidgets('ranking_expired_cache_refetches_from_bridge', (tester) async {
+    final FakeBridge bridge = FakeBridge();
+    DateTime now = DateTime(2026, 12, 4, 9, 0);
+    final TestHarness h = TestHarness(
+      bridge: bridge,
+      extraOverrides: <Override>[
+        rankingControllerProvider.overrideWith(
+          (Ref ref) => RankingController(bridge, clock: () => now),
+        ),
+      ],
+    );
+    await h.pump(tester, const SizedBox.shrink());
+    final RankingController controller = h.container.read(
+      rankingControllerProvider.notifier,
+    );
+    await tester.pumpAndSettle();
+    expect(bridge.callCount('ranking'), 1);
+
+    bridge.reset();
+    now = now.add(RankingController.cacheTtl + const Duration(seconds: 1));
+
+    controller.selectOuterBoard('human');
+    await tester.pumpAndSettle();
+    controller.selectOuterBoard('all');
+    await tester.pumpAndSettle();
+
+    expect(
+      bridge.callsTo('ranking').map((BridgeCall call) => call.args['board']),
+      contains('all'),
+    );
+    expect(bridge.callCount('ranking'), 2);
+    expect(bridge.callCount('ranking_boards'), 2);
+    expect(h.container.read(rankingControllerProvider).board, 'all');
+  });
 }

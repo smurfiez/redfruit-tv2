@@ -61,6 +61,18 @@ pub async fn discover_feed(
         .await
 }
 
+pub async fn discover_filtered(
+    selections: Vec<DiscoverFilterSelectionDto>,
+    page: i32,
+    cursor: Option<String>,
+    force_refresh: bool,
+) -> anyhow::Result<DiscoverFilteredPageDto> {
+    ensure_engine();
+    engine()
+        .discover_filtered(selections, page, cursor, force_refresh)
+        .await
+}
+
 pub async fn search(query: String, page: i32) -> anyhow::Result<CatalogPageDto> {
     ensure_engine();
     engine().search(query, page).await
@@ -322,4 +334,9 @@ pub async fn diagnostics_snapshot() -> anyhow::Result<DiagnosticsDto> {
 pub async fn clear_image_cache() -> anyhow::Result<u64> {
     ensure_engine();
     engine().clear_image_cache().await
+}
+
+pub async fn clear_cover_cache() -> anyhow::Result<u64> {
+    ensure_engine();
+    engine().clear_cover_cache().await
 }

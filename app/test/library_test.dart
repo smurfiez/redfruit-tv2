@@ -1,18 +1,52 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Library tabs: local Drift rows never mix with cloud rows. Signing in opens
-// on the Account shelf; cloud history rows carry real titles and covers.
+// Library tabs: local Drift rows never mix with cloud rows. Signing in stays on
+// the Local shelf until the user picks Account; history renders as poster cards.
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:redfruit_tv/bridge/dto.dart';
+import 'package:redfruit_tv/core/fake_bridge.dart';
+import 'package:redfruit_tv/data/database.dart';
 import 'package:redfruit_tv/data/secure_store.dart';
+import 'package:redfruit_tv/features/library/library_controller.dart';
 import 'package:redfruit_tv/features/library/library_screen.dart';
 
 import 'support/harness.dart';
 
 void main() {
+  test('library_controller_stays_local_until_the_user_selects_account', () async {
+    final FakeBridge bridge = FakeBridge();
+    final AppDatabase database = AppDatabase.memory();
+    final LibraryController controller = LibraryController(bridge, database);
+    addTearDown(controller.dispose);
+    addTearDown(database.close);
+
+    expect(controller.scope, LibraryScope.local);
+    expect(controller.signedIn, isFalse);
+
+    // Credentials alone must not hijack the shelf or trigger a cloud fetch.
+    controller.setCredentials('{"token":"x"}');
+    expect(controller.scope, LibraryScope.local);
+    expect(controller.signedIn, isTrue);
+    expect(bridge.callCount('cloud_favorites'), 0);
+    expect(controller.cloudFavorites, isEmpty);
+
+    // Cloud data loads only when the Account scope is explicitly selected.
+    await controller.selectScope(LibraryScope.account);
+    expect(controller.scope, LibraryScope.account);
+    expect(bridge.callCount('cloud_favorites'), greaterThanOrEqualTo(1));
+
+    // Signing out returns to Local and drops every cloud row.
+    controller.setCredentials(null);
+    expect(controller.scope, LibraryScope.local);
+    expect(controller.signedIn, isFalse);
+    expect(controller.cloudFavorites, isEmpty);
+    expect(controller.cloudHistory, isEmpty);
+    expect(controller.cloudReservations, isEmpty);
+  });
+
   testWidgets(
-    'library_separates_local_and_account_tabs_and_online_upcoming_reservations',
+    'library_stays_local_on_signin_and_keeps_the_tabs_separate',
     (WidgetTester tester) async {
       final h = TestHarness(
         secureStore: InMemorySecureStore('cookie=fake-session'),
@@ -38,32 +72,32 @@ void main() {
 
       await h.pump(tester, const LibraryScreen());
 
-      // Signed-in default: the Library opens on the Account shelf, so cloud
-      // favourites load without a manual tab switch.
-      expect(find.text('Fake Drama One'), findsOneWidget);
-      expect(find.text('Local Fave One'), findsNothing);
-      expect(h.bridge.callCount('cloud_favorites'), greaterThanOrEqualTo(1));
-
-      // The Local tab keeps Drift rows only.
-      await tester.tap(
-        find.byKey(const ValueKey<String>('library-tab-local')),
-      );
-      await tester.pumpAndSettle();
-      // Local / Favorites shows Drift rows only.
+      // Signing in no longer switches to Account: the Library opens on Local
+      // and cloud rows are not fetched until the user asks for them.
       expect(find.text('Local Fave One'), findsOneWidget);
       expect(find.text('Fake Drama One'), findsNothing);
+      expect(h.bridge.callCount('cloud_favorites'), 0);
 
-      // Local / Watch History shows the resume badge and MM:SS position.
+      // Local / Watch History uses the same grid as Favorites, with a resume
+      // badge and clear action on each poster.
       await tester.tap(
         find.byKey(const ValueKey<String>('library-sub-history')),
       );
       await tester.pumpAndSettle();
+      expect(find.byType(GridView), findsOneWidget);
       expect(find.text('Local History Two'), findsOneWidget);
-      expect(find.text('Resume'), findsOneWidget);
-      expect(find.text('00:42'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey<String>('library-history-local-2')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey<String>('library-history-clear-local-2')),
+        findsOneWidget,
+      );
+      expect(find.text('Resume · 00:42'), findsOneWidget);
       expect(find.text('Fake Drama One'), findsNothing);
 
-      // Account tab: cloud favourites replace, never merge with, local rows.
+      // Account is opt-in: cloud favourites appear after the manual switch.
       await tester.tap(
         find.byKey(const ValueKey<String>('library-tab-account')),
       );
@@ -122,8 +156,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(h.lastPath, '/detail/local-1');
 
-      // Resume rows target the player at the stored position. The harness only
-      // captures one- and two-segment routes, so the URL is checked directly.
+      // The resume route is built with the stored position as startMs.
       expect(
         playerRouteFor(
           seriesId: 'local-2',
@@ -131,6 +164,75 @@ void main() {
           startMs: 42000,
         ),
         '/player/local-2/local-2-e1?startMs=42000',
+      );
+    },
+  );
+
+  testWidgets(
+    'library_history_poster_tap_resumes_the_player_at_startMs',
+    (WidgetTester tester) async {
+      final h = TestHarness();
+      await h.database.saveHistory(
+        seriesId: 'local-2',
+        title: 'Local History Two',
+        coverUrl: 'https://cdn.test/local2.jpg',
+        episodeId: 'local-2-e1',
+        episodeIndex: 1,
+        positionMs: 42000,
+        durationMs: 600000,
+        totalEpisodes: 12,
+      );
+      await h.pump(tester, const LibraryScreen());
+
+      await tester.tap(
+        find.byKey(const ValueKey<String>('library-sub-history')),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Ep 1 · 00:42'), findsOneWidget);
+
+      await tester.tap(
+        find.byKey(const ValueKey<String>('library-history-local-2')),
+      );
+      await tester.pumpAndSettle();
+      expect(h.lastPath, '/player/local-2/local-2-e1');
+      expect(h.lastQuery['startMs'], '42000');
+    },
+  );
+
+  testWidgets(
+    'library_history_clear_button_removes_the_local_resume_point',
+    (WidgetTester tester) async {
+      final h = TestHarness();
+      await h.database.saveHistory(
+        seriesId: 'local-2',
+        title: 'Local History Two',
+        coverUrl: 'https://cdn.test/local2.jpg',
+        episodeId: 'local-2-e1',
+        episodeIndex: 0,
+        positionMs: 42000,
+        durationMs: 600000,
+        totalEpisodes: 12,
+      );
+      await h.pump(tester, const LibraryScreen());
+
+      await tester.tap(
+        find.byKey(const ValueKey<String>('library-sub-history')),
+      );
+      await tester.pumpAndSettle();
+      expect(await h.database.history(), hasLength(1));
+
+      await tester.tap(
+        find.byKey(const ValueKey<String>('library-history-clear-local-2')),
+      );
+      await tester.pumpAndSettle();
+      expect(await h.database.history(), isEmpty);
+      expect(
+        find.byKey(const ValueKey<String>('library-history-local-2')),
+        findsNothing,
+      );
+      expect(
+        find.byKey(const ValueKey<String>('library-empty')),
+        findsOneWidget,
       );
     },
   );
@@ -169,12 +271,29 @@ void main() {
 
       await h.pump(tester, const LibraryScreen());
 
+      // Cloud history is only reachable after the user selects Account.
+      await tester.tap(
+        find.byKey(const ValueKey<String>('library-tab-account')),
+      );
+      await tester.pumpAndSettle();
       await tester.tap(
         find.byKey(const ValueKey<String>('library-sub-cloud-history')),
       );
       await tester.pumpAndSettle();
+
+      expect(find.byType(GridView), findsOneWidget);
       expect(find.text('Cloud Drama'), findsOneWidget);
       expect(find.text('901'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey<String>('library-cloud-history-900')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey<String>('library-cloud-history-901')),
+        findsOneWidget,
+      );
+      expect(find.text('Ep 4 · 00:01'), findsOneWidget);
+      expect(find.text('Ep 1 · 00:00'), findsOneWidget);
     },
   );
 
@@ -188,7 +307,12 @@ void main() {
 
       await h.pump(tester, const LibraryScreen());
 
-      // The signed-in default (Account) is where the failure is visible.
+      // Local stays usable; the cloud failure is visible on the Account shelf.
+      expect(find.text('Something went wrong'), findsNothing);
+      await tester.tap(
+        find.byKey(const ValueKey<String>('library-tab-account')),
+      );
+      await tester.pumpAndSettle();
       expect(find.text('Something went wrong'), findsOneWidget);
       expect(find.text('Fake Drama One'), findsNothing);
     },

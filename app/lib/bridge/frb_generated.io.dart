@@ -80,6 +80,20 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   DiagnosticsDto dco_decode_diagnostics_dto(dynamic raw);
 
   @protected
+  DiscoverFilterGroupDto dco_decode_discover_filter_group_dto(dynamic raw);
+
+  @protected
+  DiscoverFilterOptionDto dco_decode_discover_filter_option_dto(dynamic raw);
+
+  @protected
+  DiscoverFilterSelectionDto dco_decode_discover_filter_selection_dto(
+    dynamic raw,
+  );
+
+  @protected
+  DiscoverFilteredPageDto dco_decode_discover_filtered_page_dto(dynamic raw);
+
+  @protected
   EngineInitDto dco_decode_engine_init_dto(dynamic raw);
 
   @protected
@@ -108,6 +122,20 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<DanmakuDto> dco_decode_list_danmaku_dto(dynamic raw);
+
+  @protected
+  List<DiscoverFilterGroupDto> dco_decode_list_discover_filter_group_dto(
+    dynamic raw,
+  );
+
+  @protected
+  List<DiscoverFilterOptionDto> dco_decode_list_discover_filter_option_dto(
+    dynamic raw,
+  );
+
+  @protected
+  List<DiscoverFilterSelectionDto>
+  dco_decode_list_discover_filter_selection_dto(dynamic raw);
 
   @protected
   List<EpisodeRefDto> dco_decode_list_episode_ref_dto(dynamic raw);
@@ -257,6 +285,26 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   DiagnosticsDto sse_decode_diagnostics_dto(SseDeserializer deserializer);
 
   @protected
+  DiscoverFilterGroupDto sse_decode_discover_filter_group_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  DiscoverFilterOptionDto sse_decode_discover_filter_option_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  DiscoverFilterSelectionDto sse_decode_discover_filter_selection_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  DiscoverFilteredPageDto sse_decode_discover_filtered_page_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   EngineInitDto sse_decode_engine_init_dto(SseDeserializer deserializer);
 
   @protected
@@ -289,6 +337,20 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<DanmakuDto> sse_decode_list_danmaku_dto(SseDeserializer deserializer);
+
+  @protected
+  List<DiscoverFilterGroupDto> sse_decode_list_discover_filter_group_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<DiscoverFilterOptionDto> sse_decode_list_discover_filter_option_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<DiscoverFilterSelectionDto>
+  sse_decode_list_discover_filter_selection_dto(SseDeserializer deserializer);
 
   @protected
   List<EpisodeRefDto> sse_decode_list_episode_ref_dto(
@@ -483,6 +545,30 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_discover_filter_group_dto(
+    DiscoverFilterGroupDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_discover_filter_option_dto(
+    DiscoverFilterOptionDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_discover_filter_selection_dto(
+    DiscoverFilterSelectionDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_discover_filtered_page_dto(
+    DiscoverFilteredPageDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_engine_init_dto(EngineInitDto self, SseSerializer serializer);
 
   @protected
@@ -521,6 +607,24 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_danmaku_dto(
     List<DanmakuDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_discover_filter_group_dto(
+    List<DiscoverFilterGroupDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_discover_filter_option_dto(
+    List<DiscoverFilterOptionDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_discover_filter_selection_dto(
+    List<DiscoverFilterSelectionDto> self,
     SseSerializer serializer,
   );
 

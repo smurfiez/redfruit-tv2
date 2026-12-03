@@ -23,6 +23,7 @@ use redfruit_engine::local_srv::{
 use serde::Deserialize;
 use tokio::net::TcpListener;
 use tokio::sync::{broadcast, oneshot};
+use tokio::sync::broadcast::error::TryRecvError;
 
 /// Referer the image CDN expects from the TV app.
 const IMAGE_REFERER: &str = "https://hongguoduanju.com/";
@@ -134,7 +135,10 @@ fn image_response(bytes: Vec<u8>, content_type: String) -> Response {
         StatusCode::OK,
         [
             (header::CONTENT_TYPE, content_type),
-            (header::CACHE_CONTROL, "public, max-age=86400".to_string()),
+            (
+                header::CACHE_CONTROL,
+                "public, max-age=2592000, immutable".to_string(),
+            ),
         ],
         bytes,
     )
@@ -150,11 +154,12 @@ pub struct ImageProxy {
 
 impl ImageProxy {
     pub async fn start(client: redfruit_engine::http::HttpClient, cache_dir: &Path) -> Result<Self> {
-        let dir = cache_dir.join("img_cache");
-        let cache = ImageCache::new(&dir);
+        // Covers get their own bounded cache, independent of the general image
+        // cache so a full video/session cache never evicts poster art.
+        let cache = ImageCache::new_cover(cache_dir);
         let state = Arc::new(ImageState {
             client,
-            cache: ImageCache::new(&dir),
+            cache: ImageCache::new_cover(cache_dir),
         });
         let server = Server::start(image_router(state), "127.0.0.1:0").await?;
         Ok(Self { server, cache })
@@ -182,12 +187,17 @@ impl ImageProxy {
 pub struct PhoneInput {
     pub token: String,
     pub url: String,
+    /// LAN address this listener was started for; the FFI reuses a live
+    /// listener when the caller asks for the same address again so a phone
+    /// bookmark keeps working across UI rebuilds.
+    pub lan_ipv4: String,
     session: PhoneInputSession,
     queries: Mutex<broadcast::Receiver<String>>,
 }
 
 impl PhoneInput {
     pub async fn start(lan_ipv4: &str) -> Result<Self> {
+        let lan_ipv4 = lan_ipv4.trim();
         let session = start_phone_input(lan_ipv4)
             .await
             .map_err(|error| anyhow::anyhow!(error.to_string()))?;
@@ -195,17 +205,30 @@ impl PhoneInput {
         Ok(Self {
             token: session.token().to_string(),
             url: session.url().to_string(),
+            lan_ipv4: lan_ipv4.to_string(),
             session,
             queries,
         })
     }
 
-    /// Take the next query the phone submitted, if any.
+    /// Drain the channel and return the most recent query the phone submitted.
+    ///
+    /// A slow UI polls less often than a user types, so intermediate queries
+    /// are dropped in favour of the latest one rather than replayed one per
+    /// frame. Lagged notifications are part of that drain, not an error.
     pub fn poll(&self) -> Option<String> {
-        match self.queries.lock() {
-            Ok(mut queries) => queries.try_recv().ok(),
-            Err(_) => None,
+        let Ok(mut queries) = self.queries.lock() else {
+            return None;
+        };
+        let mut latest = None;
+        loop {
+            match queries.try_recv() {
+                Ok(query) => latest = Some(query),
+                Err(TryRecvError::Empty | TryRecvError::Closed) => break,
+                Err(TryRecvError::Lagged(_)) => continue,
+            }
         }
+        latest
     }
 
     pub async fn stop(self) {

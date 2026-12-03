@@ -184,6 +184,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get homeUnfavorite => 'Remove Favorite';
 
   @override
+  String get homeLoadingNextBatch => 'Loading next batch…';
+
+  @override
   String actionRelatedCount(int n) {
     return 'Related ($n)';
   }
@@ -193,6 +196,18 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get discoverAll => 'All';
+
+  @override
+  String get discoverHideFilters => 'Hide Filters';
+
+  @override
+  String get discoverShowFilters => 'Show Filters';
+
+  @override
+  String get discoverReset => 'Reset';
+
+  @override
+  String get discoverAllTypes => 'All Types';
 
   @override
   String get searchPlaceholder => 'Search dramas';
@@ -432,6 +447,12 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get diagnosticsClearCache => 'Clear Cache';
+
+  @override
+  String get diagnosticsCoverCache => 'Cover Cache';
+
+  @override
+  String get diagnosticsClearCoverCache => 'Clear Cover Cache';
 
   @override
   String get diagnosticsHealthProbe => 'Run Health Probe';

@@ -85,6 +85,33 @@ void main() {
       expect(harness.lastPath, '/account');
     });
 
+    testWidgets('signed-in mobile library opens on Local, not Account', (
+      WidgetTester tester,
+    ) async {
+      final harness = TestHarness(
+        formFactor: AppFormFactor.mobile,
+        secureStore: InMemorySecureStore('cookie=fake-session'),
+      );
+      await harness.database.addFavorite(
+        seriesId: 's1',
+        title: 'Fake Drama One',
+        coverUrl: 'https://cdn.test/s1.jpg',
+        episodeCount: 2,
+      );
+      harness.bridge.favorites.add('s1');
+      await harness.pumpMobile(tester, const MobileLibraryScreen());
+
+      expect(_key('mobile-library-favorite-s1'), findsOneWidget);
+      expect(_key('mobile-library-cloud-favorite-s1'), findsNothing);
+      expect(harness.bridge.callCount('cloud_favorites'), 0);
+
+      // Cloud rows load only after the user explicitly picks Account.
+      await tester.tap(find.text('Account'));
+      await tester.pumpAndSettle();
+
+      expect(_key('mobile-library-cloud-favorite-s1'), findsOneWidget);
+    });
+
     testWidgets('swiping a history row deletes the local resume point', (
       WidgetTester tester,
     ) async {

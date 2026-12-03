@@ -12,8 +12,8 @@ use std::sync::{Arc, RwLock};
 
 use anyhow::{bail, Context};
 use redfruit_engine::catalog::home::{
-    categories_from, cell_flow_from, discover_page, home_cell_feed, CellFlow, CELL_CHANGE_PATH,
-    TAB_PATH,
+    categories_from, cell_flow_from, discover_page, filtered_discover_page, home_cell_feed, CellFlow,
+    CELL_CHANGE_PATH, TAB_PATH,
 };
 use redfruit_engine::catalog::ranking::{rank_selector_from, rank_session_from, ranking_page};
 use redfruit_engine::catalog::search::{prioritize, search_page, SearchKind};
@@ -29,6 +29,7 @@ use redfruit_engine::identity::device::{
 };
 use redfruit_engine::identity::session::PlaybackDeviceSession;
 use redfruit_engine::local_srv::stream_proxy::{RANGE_CHUNK, STREAM_REFERER};
+use redfruit_engine::local_srv::image_proxy::{ImageCache, COVER_CACHE_DIR_NAME};
 use redfruit_engine::local_srv::video_cache::{
     CachedVideoMeta, VideoCache, MAX_CACHED_VIDEO_BYTES,
 };
@@ -136,6 +137,28 @@ struct CachedRankingBoards {
     at: std::time::Instant,
 }
 
+/// One selector-filtered discover page plus the instant it was fetched.
+struct CachedDiscoverPage {
+    page: DiscoverFilteredPageDto,
+    at: std::time::Instant,
+}
+
+/// Ranking continuation state as it stood immediately after a cached page was
+/// fetched, so a later page resumes with the exact offset/session/seen ids.
+#[derive(Clone)]
+struct RankCursorSnapshot {
+    next_offset: i64,
+    session_id: String,
+    seen: Vec<String>,
+}
+
+/// One ranking page plus the cursor state that produced its successor.
+struct CachedRankingPage {
+    page: CatalogPageDto,
+    cursor_after: RankCursorSnapshot,
+    at: std::time::Instant,
+}
+
 /// Reuse a resolved ladder for this long. Home preview → player and the
 /// player's next-episode prewarm both land inside it.
 const LADDER_TTL: std::time::Duration = std::time::Duration::from_secs(300);
@@ -150,6 +173,14 @@ const DETAIL_CACHE_LIMIT: usize = 32;
 /// Reuse ranking board metadata for this long.
 const RANKING_BOARDS_TTL: std::time::Duration = std::time::Duration::from_secs(600);
 const RANKING_BOARDS_CACHE_LIMIT: usize = 16;
+
+/// Reuse a filtered discover page for this long; a pull-to-refresh bypasses it.
+const DISCOVER_TTL: std::time::Duration = std::time::Duration::from_secs(300);
+const DISCOVER_CACHE_LIMIT: usize = 48;
+
+/// Reuse a ranking page (and its continuation cursor) for this long.
+const RANKING_PAGE_TTL: std::time::Duration = std::time::Duration::from_secs(300);
+const RANKING_PAGE_CACHE_LIMIT: usize = 40;
 
 const PREWARM_LIMIT: usize = 2;
 
@@ -195,6 +226,10 @@ pub struct RealEngine {
     detail_cache: tokio::sync::Mutex<BTreeMap<String, CachedDetail>>,
     /// Cached ranking board selectors, keyed by `outer`.
     ranking_boards_cache: tokio::sync::Mutex<BTreeMap<String, CachedRankingBoards>>,
+    /// Cached filtered discover pages, keyed by canonical selection+page+cursor.
+    discover_cache: tokio::sync::Mutex<BTreeMap<String, CachedDiscoverPage>>,
+    /// Cached ranking pages, keyed by `(board, sub_board, page)`.
+    ranking_pages_cache: tokio::sync::Mutex<BTreeMap<(String, String, i32), CachedRankingPage>>,
     /// Serialises model resolution so concurrent callers share one request.
     resolve_gate: tokio::sync::Mutex<()>,
     playback: tokio::sync::Mutex<Option<Arc<PlaybackDeviceSession>>>,
@@ -296,6 +331,8 @@ impl RealEngine {
             stream_models: tokio::sync::Mutex::new(BTreeMap::new()),
             detail_cache: tokio::sync::Mutex::new(BTreeMap::new()),
             ranking_boards_cache: tokio::sync::Mutex::new(BTreeMap::new()),
+            discover_cache: tokio::sync::Mutex::new(BTreeMap::new()),
+            ranking_pages_cache: tokio::sync::Mutex::new(BTreeMap::new()),
             resolve_gate: tokio::sync::Mutex::new(()),
             playback: tokio::sync::Mutex::new(None),
             phone: tokio::sync::Mutex::new(None),
@@ -772,6 +809,11 @@ impl RealEngine {
     /// (falling back to the temp dir when no cache dir was configured).
     fn image_cache_dir(&self) -> std::path::PathBuf {
         self.cache_root().join("img_cache")
+    }
+
+    /// Dedicated cover-image cache directory: `<cache_dir>/cover_cache/`.
+    fn cover_cache_dir(&self) -> std::path::PathBuf {
+        self.cache_root().join(COVER_CACHE_DIR_NAME)
     }
 
     /// Configured cache root, or the temp-dir fallback the proxy used before
@@ -2080,30 +2122,123 @@ impl EngineApi for RealEngine {
         })
     }
 
+    fn discover_filtered(
+        &self,
+        selections: Vec<DiscoverFilterSelectionDto>,
+        page: i32,
+        cursor: Option<String>,
+        force_refresh: bool,
+    ) -> BoxFuture<'_, anyhow::Result<DiscoverFilteredPageDto>> {
+        Box::pin(async move {
+            // Canonical key: selections sorted so two UIs that publish the same
+            // chips in a different order share one entry.
+            let mut parts: Vec<String> = selections
+                .iter()
+                .map(|selection| format!("{}={}", selection.group_type, selection.option_id))
+                .collect();
+            parts.sort();
+            let key = format!(
+                "{}|p={}|c={}",
+                parts.join("&"),
+                page,
+                cursor.as_deref().unwrap_or("")
+            );
+
+            if !force_refresh {
+                let cache = self.discover_cache.lock().await;
+                if let Some(entry) = cache.get(&key) {
+                    if entry.at.elapsed() < DISCOVER_TTL {
+                        return Ok(entry.page.clone());
+                    }
+                }
+            }
+
+            let raw_cursor = cursor.as_deref().unwrap_or("");
+            let (offset_raw, session_id) = match raw_cursor.split_once(':') {
+                Some((offset, session)) => (offset, session),
+                None => (raw_cursor, ""),
+            };
+            let offset = offset_raw.parse::<i64>().unwrap_or(0);
+            let pairs_sel: Vec<(String, String)> = selections
+                .iter()
+                .map(|selection| (selection.group_type.clone(), selection.option_id.clone()))
+                .collect();
+            let body = vendor::discover_filter_body(&pairs_sel, offset, 24, session_id);
+            let device = self.ensure_guest().await?;
+            let pairs = vendor::catalog_params(&device, now_ms());
+            let raw = self
+                .signed_post_text(vendor::DISCOVER_LANDPAGE_PATH, &pairs, &body, &device)
+                .await?;
+            let parsed =
+                filtered_discover_page(&raw, page.max(1), offset, session_id)
+                    .map_err(engine_error_to_anyhow)?;
+            let dto = DiscoverFilteredPageDto {
+                items: parsed.items.into_iter().map(to_card).collect(),
+                groups: parsed
+                    .groups
+                    .into_iter()
+                    .map(|group| DiscoverFilterGroupDto {
+                        group_type: group.group_type,
+                        label: group.label,
+                        options: group
+                            .options
+                            .into_iter()
+                            .map(|option| DiscoverFilterOptionDto {
+                                id: option.id,
+                                label: option.label,
+                            })
+                            .collect(),
+                    })
+                    .collect(),
+                page: parsed.page,
+                next_cursor: parsed.next_cursor,
+                has_more: parsed.has_more,
+            };
+            let mut cache = self.discover_cache.lock().await;
+            cache.insert(
+                key,
+                CachedDiscoverPage {
+                    page: dto.clone(),
+                    at: std::time::Instant::now(),
+                },
+            );
+            evict_oldest_if_over(&mut cache, DISCOVER_CACHE_LIMIT, |entry| entry.at);
+            Ok(dto)
+        })
+    }
+
+    /// Clear only the dedicated cover-image cache. The general image cache and
+    /// downloaded episodes are unaffected; see [`Self::clear_image_cache`].
+    fn clear_cover_cache(&self) -> BoxFuture<'_, anyhow::Result<u64>> {
+        Box::pin(async move {
+            let slot = self.image.lock().await;
+            Ok(match slot.as_ref() {
+                Some(proxy) => proxy.clear().await,
+                None => ImageCache::new(self.cover_cache_dir()).clear().await,
+            })
+        })
+    }
+
     fn diagnostics_snapshot(&self) -> BoxFuture<'_, anyhow::Result<DiagnosticsDto>> {
         Box::pin(async move {
-            let mut cache_bytes = {
+            // Cover art lives in its own budget and is reported separately so
+            // Settings can clear it without dropping downloaded episodes.
+            let cover_cache_bytes = {
                 let slot = self.image.lock().await;
                 match slot.as_ref() {
                     Some(proxy) => proxy.bytes_on_disk().await,
-                    // No proxy has run this session, but cached files from a
-                    // previous launch still live under the cache dir; report
-                    // them instead of a misleading 0.
-                    None => {
-                        redfruit_engine::local_srv::image_proxy::ImageCache::new(
-                            self.image_cache_dir(),
-                        )
-                        .total_bytes()
-                        .await
-                    }
+                    None => ImageCache::new(self.cover_cache_dir()).total_bytes().await,
                 }
             };
-            // The decrypted episode cache shares the storage budget.
+            // The general image cache (from older launches) and the decrypted
+            // episode cache share the legacy `cache_bytes` budget.
+            let mut cache_bytes = ImageCache::new(self.image_cache_dir()).total_bytes().await;
             cache_bytes += self.video_cache().total_bytes().await;
             Ok(DiagnosticsDto {
                 device_id: self.device_id(),
                 app_version: env!("CARGO_PKG_VERSION").to_string(),
                 cache_bytes,
+                cover_cache_bytes,
                 active_streams: self.streams.lock().await.len() as u32,
                 preload_events: self
                     .preload_events
@@ -2121,23 +2256,15 @@ impl EngineApi for RealEngine {
             // A running preload writes into the cache we are about to clear.
             self.cancel_active_preload().await;
             self.prewarmed.lock().await.clear();
-            let image_freed = {
-                let slot = self.image.lock().await;
-                match slot.as_ref() {
-                    Some(proxy) => proxy.clear().await,
-                    // No proxy this session, but files from a previous launch must
-                    // still be clearable from Settings → Storage & Cache.
-                    None => {
-                        redfruit_engine::local_srv::image_proxy::ImageCache::new(
-                            self.image_cache_dir(),
-                        )
-                        .clear()
-                        .await
-                    }
-                }
-            };
+            // Cover art is deliberately kept: it is cheap to reuse and is
+            // cleared only through `clear_cover_cache`.
+            let legacy_image_freed = ImageCache::new(self.image_cache_dir()).clear().await;
             let video_freed = self.video_cache().clear().await;
-            Ok(image_freed + video_freed)
+            self.discover_cache.lock().await.clear();
+            self.ranking_pages_cache.lock().await.clear();
+            self.ranking_boards_cache.lock().await.clear();
+            self.detail_cache.lock().await.clear();
+            Ok(legacy_image_freed + video_freed)
         })
     }
 
@@ -2300,6 +2427,29 @@ impl EngineApi for RealEngine {
             // selects the inner board (empty for the server default).
             let page = page.max(1);
             let sub = sub_board.as_deref().unwrap_or("");
+            let key = (board.clone(), sub.to_string(), page);
+            // A cached page also restores the continuation cursor: without it,
+            // the next page would resume from a different offset/session and
+            // repeat cards the UI already showed.
+            let restored = {
+                let cache = self.ranking_pages_cache.lock().await;
+                match cache.get(&key) {
+                    Some(entry) if entry.at.elapsed() < RANKING_PAGE_TTL => {
+                        Some((entry.page.clone(), entry.cursor_after.clone()))
+                    }
+                    _ => None,
+                }
+            };
+            if let Some((dto, cursor_after)) = restored {
+                *self.rank_cursor.lock().await = RankCursor {
+                    board: board.clone(),
+                    sub_board: sub.to_string(),
+                    next_offset: cursor_after.next_offset,
+                    session_id: cursor_after.session_id,
+                    seen: cursor_after.seen,
+                };
+                return Ok(dto);
+            }
             // Bug 4: page 2+ must resume the board — the `next_offset` the
             // previous page echoed plus its `session_id` and the ids already
             // delivered (`filter_ids`) — instead of re-reading page 2 forever.
@@ -2349,7 +2499,26 @@ impl EngineApi for RealEngine {
                     }
                 }
             }
-            Ok(to_page(parsed))
+            let cursor_after = {
+                let slot = self.rank_cursor.lock().await;
+                RankCursorSnapshot {
+                    next_offset: slot.next_offset,
+                    session_id: slot.session_id.clone(),
+                    seen: slot.seen.clone(),
+                }
+            };
+            let dto = to_page(parsed);
+            let mut cache = self.ranking_pages_cache.lock().await;
+            cache.insert(
+                key,
+                CachedRankingPage {
+                    page: dto.clone(),
+                    cursor_after,
+                    at: std::time::Instant::now(),
+                },
+            );
+            evict_oldest_if_over(&mut cache, RANKING_PAGE_CACHE_LIMIT, |entry| entry.at);
+            Ok(dto)
         })
     }
 
@@ -2754,11 +2923,22 @@ impl EngineApi for RealEngine {
         lan_ipv4: String,
     ) -> BoxFuture<'_, anyhow::Result<PhoneInputSessionDto>> {
         Box::pin(async move {
+            let lan_ipv4 = lan_ipv4.trim();
             let mut slot = self.phone.lock().await;
+            // A phone bookmark carries this URL; rebuilding the UI must not
+            // restart the listener on a different port or invalidate it.
+            if let Some(existing) = slot.as_ref() {
+                if existing.lan_ipv4 == lan_ipv4 {
+                    return Ok(PhoneInputSessionDto {
+                        token: existing.token.clone(),
+                        url: existing.url.clone(),
+                    });
+                }
+            }
             if let Some(previous) = slot.take() {
                 previous.stop().await;
             }
-            let session = PhoneInput::start(&lan_ipv4).await?;
+            let session = PhoneInput::start(lan_ipv4).await?;
             let dto = PhoneInputSessionDto {
                 token: session.token.clone(),
                 url: session.url.clone(),
@@ -3097,14 +3277,16 @@ impl EngineApi for RealEngine {
             self.stream_models.lock().await.clear();
             self.detail_cache.lock().await.clear();
             self.ranking_boards_cache.lock().await.clear();
+            self.discover_cache.lock().await.clear();
+            self.ranking_pages_cache.lock().await.clear();
             self.close_stream_listener().await;
             Ok(registered.device_id)
         })
     }
 }
 
-fn evict_oldest_if_over<T>(
-    cache: &mut BTreeMap<String, T>,
+fn evict_oldest_if_over<K: Ord + Clone, T>(
+    cache: &mut BTreeMap<K, T>,
     limit: usize,
     timestamp: impl Fn(&T) -> std::time::Instant,
 ) {

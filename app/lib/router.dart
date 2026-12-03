@@ -61,7 +61,13 @@ GoRouter _tvRouter() {
           _tab('/home', () => const HomeScreen()),
           _tab('/discover', () => const DiscoverScreen()),
           _tab('/rankings', () => const RankingScreen()),
-          _tab('/search', () => const SearchScreen()),
+          GoRoute(
+            path: '/search',
+            builder: (context, state) => SearchScreen(
+              initialQuery: state.uri.queryParameters['q'],
+              searchSeq: state.uri.queryParameters['seq'],
+            ),
+          ),
           _tab('/library', () => const LibraryScreen()),
           _tab('/account', () => const AccountScreen()),
           _tab('/settings', () => const SettingsScreen()),

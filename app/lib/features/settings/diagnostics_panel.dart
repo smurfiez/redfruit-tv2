@@ -9,6 +9,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/bridge.dart';
 import '../../core/codec_probe.dart';
+import '../../core/cover_image_cache.dart';
 import '../../core/focus/remote_key_handler.dart';
 import '../../design/liquid_glass.dart';
 import '../../design/theme_tokens.dart';
@@ -195,6 +196,7 @@ class ImageCachePane extends ConsumerStatefulWidget {
 
 class _ImageCachePaneState extends ConsumerState<ImageCachePane> {
   int? _cacheBytes;
+  int? _coverCacheBytes;
   bool _failed = false;
   List<String> _preloadEvents = const <String>[];
 
@@ -206,11 +208,13 @@ class _ImageCachePaneState extends ConsumerState<ImageCachePane> {
 
   Future<void> _load() async {
     int? bytes;
+    int? coverBytes;
     List<String> events = const <String>[];
     try {
       final DiagnosticsDto snapshot =
           await ref.read(bridgeProvider).diagnosticsSnapshot();
       bytes = snapshot.cacheBytes;
+      coverBytes = snapshot.coverCacheBytes;
       events = snapshot.preloadEvents;
     } catch (_) {
       bytes = null;
@@ -218,6 +222,7 @@ class _ImageCachePaneState extends ConsumerState<ImageCachePane> {
     if (!mounted) return;
     setState(() {
       _cacheBytes = bytes;
+      _coverCacheBytes = coverBytes;
       _failed = bytes == null;
       _preloadEvents = events;
     });
@@ -238,6 +243,27 @@ class _ImageCachePaneState extends ConsumerState<ImageCachePane> {
     if (!mounted) return;
     setState(() {
       _cacheBytes = 0;
+      // The persistent cover cache is intentionally left untouched.
+      _failed = false;
+    });
+  }
+
+  Future<void> _clearCover() async {
+    final Bridge bridge = ref.read(bridgeProvider);
+    try {
+      await bridge.clearCoverCache();
+      CoverImageCache.clear(bridge);
+      // Drop decoded covers so a cleared disk cache cannot survive in RAM.
+      PaintingBinding.instance.imageCache.clear();
+      PaintingBinding.instance.imageCache.clearLiveImages();
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _failed = true);
+      return;
+    }
+    if (!mounted) return;
+    setState(() {
+      _coverCacheBytes = 0;
       _failed = false;
     });
   }
@@ -251,20 +277,37 @@ class _ImageCachePaneState extends ConsumerState<ImageCachePane> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
           SettingsInfoRow(
+            key: const ValueKey<String>('settings-cache-size'),
             label: l10n.diagnosticsCacheSize,
             value: _failed
                 ? l10n.diagnosticsNotDetected
                 : '${formatCacheMb(_cacheBytes ?? 0)} MB',
           ),
+          SettingsInfoRow(
+            key: const ValueKey<String>('settings-cover-cache-size'),
+            label: l10n.diagnosticsCoverCache,
+            value: _failed
+                ? l10n.diagnosticsNotDetected
+                : '${formatCacheMb(_coverCacheBytes ?? 0)} MB',
+          ),
           const SizedBox(height: 10),
-          Align(
-            alignment: AlignmentDirectional.centerStart,
-            child: SettingsActionButton(
-              key: const ValueKey<String>('settings-clear-cache'),
-              label: l10n.diagnosticsClearCache,
-              icon: Icons.cleaning_services_outlined,
-              onPressed: () => unawaited(_clear()),
-            ),
+          Wrap(
+            spacing: 12,
+            runSpacing: 12,
+            children: <Widget>[
+              SettingsActionButton(
+                key: const ValueKey<String>('settings-clear-cache'),
+                label: l10n.diagnosticsClearCache,
+                icon: Icons.cleaning_services_outlined,
+                onPressed: () => unawaited(_clear()),
+              ),
+              SettingsActionButton(
+                key: const ValueKey<String>('settings-clear-cover-cache'),
+                label: l10n.diagnosticsClearCoverCache,
+                icon: Icons.photo_library_outlined,
+                onPressed: () => unawaited(_clearCover()),
+              ),
+            ],
           ),
           if (_preloadEvents.isNotEmpty) ...<Widget>[
             const SizedBox(height: 10),
@@ -301,6 +344,7 @@ class DiagnosticsPanel extends ConsumerStatefulWidget {
 class _DiagnosticsPanelState extends ConsumerState<DiagnosticsPanel> {
   CodecProbeResult? _probe;
   int _cacheBytes = 0;
+  int _coverCacheBytes = 0;
   String? _deviceId;
   bool _loading = true;
   bool _failed = false;
@@ -329,6 +373,7 @@ class _DiagnosticsPanelState extends ConsumerState<DiagnosticsPanel> {
     setState(() {
       _probe = probe;
       _cacheBytes = snapshot?.cacheBytes ?? 0;
+      _coverCacheBytes = snapshot?.coverCacheBytes ?? 0;
       _deviceId = snapshot?.deviceId;
       _failed = snapshot == null;
       _loading = false;
@@ -388,10 +433,12 @@ class _DiagnosticsPanelState extends ConsumerState<DiagnosticsPanel> {
 
     String streams = 'streams ?';
     int? cacheBytes;
+    int? coverCacheBytes;
     try {
       final DiagnosticsDto snapshot = await bridge.diagnosticsSnapshot();
       streams = 'streams ${snapshot.activeStreams}';
       cacheBytes = snapshot.cacheBytes;
+      coverCacheBytes = snapshot.coverCacheBytes;
     } catch (_) {
       streams = 'streams ?';
     }
@@ -399,6 +446,7 @@ class _DiagnosticsPanelState extends ConsumerState<DiagnosticsPanel> {
     if (!mounted) return;
     setState(() {
       if (cacheBytes != null) _cacheBytes = cacheBytes;
+      if (coverCacheBytes != null) _coverCacheBytes = coverCacheBytes;
       _logs.add(
         '${_stamp()} · ${l10n.diagnosticsHealthProbe} · $ping · $streams · '
         'cache ${formatCacheMb(cacheBytes ?? _cacheBytes)} MB',
@@ -468,6 +516,10 @@ class _DiagnosticsPanelState extends ConsumerState<DiagnosticsPanel> {
                     SettingsInfoRow(
                       label: l10n.diagnosticsCacheSize,
                       value: '${formatCacheMb(_cacheBytes)} MB',
+                    ),
+                    SettingsInfoRow(
+                      label: l10n.diagnosticsCoverCache,
+                      value: '${formatCacheMb(_coverCacheBytes)} MB',
                     ),
                   ],
                 ),

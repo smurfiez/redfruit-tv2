@@ -1,29 +1,36 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// On-demand LAN phone-input server: a one-use-style form the phone opens on the
-// TV's LAN address and posts a search query back through a broadcast channel.
-// Port of PhoneSearchServer.kt (hongguoTV commit 101dc55): RFC1918-only bind
-// address, random token path, strict `Origin` check and immediate shutdown.
+// LAN phone-input server: a mobile form the phone opens on the TV's LAN
+// address and posts search queries back through a broadcast channel.
+// The path and port are static so a phone can bookmark the page. Strict
+// `Origin` checks keep cross-site posts out.
 // GPL-3.0-only.
 
 use crate::error::EngineError;
 use axum::body::Bytes;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
-use axum::response::{Html, IntoResponse, Response};
+use axum::response::{Html, IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
 use axum::Router;
-use base64::Engine as _;
 use std::net::{Ipv4Addr, SocketAddr};
+use std::ops::RangeInclusive;
 use tokio::net::TcpListener;
 use tokio::sync::{broadcast, oneshot};
 use tokio::task::JoinHandle;
 
+/// Preferred static port for the phone-input page.
+pub const DEFAULT_PORT: u16 = 18765;
+/// Static ports tried in order before falling back to an OS-assigned port.
+pub const FALLBACK_PORT_RANGE: RangeInclusive<u16> = 18765..=18775;
+/// Static, bookmarkable path token (`http://<ip>:<port>/search`).
+pub const STATIC_TOKEN: &str = "search";
 /// Characters a phone-submitted query may carry.
 pub const MAX_QUERY_CHARS: usize = 120;
-/// Length of the URL-safe path token.
-pub const TOKEN_CHARS: usize = 16;
-/// Capacity of the query broadcast channel.
-const QUERY_CHANNEL: usize = 8;
+/// Length of the static URL-safe path token.
+pub const TOKEN_CHARS: usize = 6;
+/// Capacity of the query broadcast channel: rapid live typing must not drop a
+/// submit before the TV polls it.
+const QUERY_CHANNEL: usize = 32;
 
 pub const SSDP_DESCRIPTION: &str = r#"<?xml version="1.0"?>
 <root xmlns="urn:schemas-upnp-org:device-1-0">
@@ -40,8 +47,8 @@ const FORM_PAGE: &str = r#"<!doctype html><html lang="zh-CN"><head><meta charset
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="color-scheme" content="light dark"><title>红果 TV · 手机输入</title>
 <style>
-:root{--bg:#f5f5f7;--panel:#fff;--fg:#111114;--muted:#6e6e76;--line:#d8d8dd;--accent:#bd4d16;--accent-fg:#fff}
-@media (prefers-color-scheme:dark){:root{--bg:#111114;--panel:#1c1c21;--fg:#f5f5f7;--muted:#9a9aa2;--line:#2f2f36;--accent:#e2662c;--accent-fg:#16110d}}
+:root{--bg:#f5f5f7;--panel:#fff;--fg:#111114;--muted:#6e6e76;--line:#d8d8dd;--accent:#bd4d16;--accent-fg:#fff;--ok:#1d7a46;--err:#c0342b}
+@media (prefers-color-scheme:dark){:root{--bg:#111114;--panel:#1c1c21;--fg:#f5f5f7;--muted:#9a9aa2;--line:#2f2f36;--accent:#e2662c;--accent-fg:#16110d;--ok:#5ed294;--err:#ff8a80}}
 *{box-sizing:border-box}
 html,body{margin:0;padding:0}
 body{background:var(--bg);color:var(--fg);font:17px/1.5 -apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","Helvetica Neue",sans-serif;
@@ -57,6 +64,9 @@ input[type=search]:focus{outline:2px solid var(--accent);outline-offset:2px}
 button{width:100%;margin-top:14px;font:inherit;font-weight:600;padding:16px;border:0;border-radius:14px;
 background:var(--accent);color:var(--accent-fg)}
 button:active{opacity:.85}
+p.status{margin:14px 0 0;min-height:1.4em;font-size:13px;line-height:1.4;color:var(--muted)}
+p.status.ok{color:var(--ok)}
+p.status.err{color:var(--err)}
 p.note{margin:18px 0 0;color:var(--muted);font-size:12px;line-height:1.5}
 </style></head><body><main>
 <h1>在电视上搜索<br>Search on TV</h1>
@@ -67,23 +77,39 @@ p.note{margin:18px 0 0;color:var(--muted);font-size:12px;line-height:1.5}
  enterkeyhint="search" inputmode="search" placeholder="输入剧名或关键词 · Title or keyword">
 <button type="submit">发送到电视 · Send to TV</button>
 </form>
+<p id="status" class="status" role="status" aria-live="polite">__STATUS__</p>
 <p class="note">页面仅在电视的手机输入窗口打开期间有效。<br>This page only works while the phone-input panel is open on the TV.</p>
-</main></body></html>"#;
-
-const DONE_PAGE: &str = r#"<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="color-scheme" content="light dark"><title>红果 TV · 已发送</title>
-<style>
-:root{--bg:#f5f5f7;--panel:#fff;--fg:#111114;--muted:#6e6e76;--accent:#bd4d16}
-@media (prefers-color-scheme:dark){:root{--bg:#111114;--panel:#1c1c21;--fg:#f5f5f7;--muted:#9a9aa2;--accent:#e2662c}}
-body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px;
-background:var(--bg);color:var(--fg);font:17px/1.5 -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif}
-main{max-width:420px;background:var(--panel);border-radius:20px;padding:28px 24px;text-align:center}
-h1{margin:0 0 8px;font-size:24px;color:var(--accent)}
-p{margin:0;color:var(--muted);font-size:14px}
-</style></head><body><main>
-<h1>已发送到电视 · Sent</h1>
-<p>请回到电视查看结果。<br>Go back to your TV to see the results.</p>
+<script>
+(() => {
+  const form = document.querySelector('form');
+  const q = document.getElementById('q');
+  const status = document.getElementById('status');
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const query = q.value.trim();
+    if (!query) {
+      status.className = 'status err';
+      status.textContent = '请输入关键词 · Enter a keyword';
+      return;
+    }
+    status.className = 'status';
+    status.textContent = '发送中… · Sending…';
+    try {
+      const res = await fetch('/__TOKEN__/submit', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'X-Requested-With': 'fetch' },
+        body: 'query=' + encodeURIComponent(query)
+      });
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      status.className = 'status ok';
+      status.textContent = '已发送到电视：“' + query + '” · Sent to TV';
+    } catch (err) {
+      status.className = 'status err';
+      status.textContent = '发送失败，请重试 · Could not reach the TV, try again';
+    }
+  });
+})();
+</script>
 </main></body></html>"#;
 
 #[derive(Clone)]
@@ -173,18 +199,31 @@ impl Drop for PhoneInputSession {
     }
 }
 
-/// Bind `0.0.0.0:0` and serve the phone form for one search session.
+/// Bind the static phone-input port, walking the fallback range before the
+/// last resort of an OS-assigned port. A phone bookmark keeps working across
+/// TV restarts as long as the preferred port is free.
+pub async fn bind_static_listener() -> Result<TcpListener, EngineError> {
+    for port in FALLBACK_PORT_RANGE {
+        let address = SocketAddr::from(([0, 0, 0, 0], port));
+        if let Ok(listener) = TcpListener::bind(address).await {
+            return Ok(listener);
+        }
+    }
+    TcpListener::bind(SocketAddr::from(([0, 0, 0, 0], 0)))
+        .await
+        .map_err(|error| EngineError::Http(format!("cannot bind phone input: {error}")))
+}
+
+/// Serve the static `/search` form on the LAN and broadcast submitted queries.
 pub async fn start_phone_input(lan_ipv4: &str) -> Result<PhoneInputSession, EngineError> {
     let ip = validate_lan_ipv4(lan_ipv4)?;
-    let listener = TcpListener::bind(SocketAddr::from(([0, 0, 0, 0], 0)))
-        .await
-        .map_err(|error| EngineError::Http(format!("cannot bind phone input: {error}")))?;
+    let listener = bind_static_listener().await?;
     let port = listener
         .local_addr()
         .map_err(|error| EngineError::Http(format!("no phone-input address: {error}")))?
         .port();
     let origin = format!("http://{ip}:{port}");
-    let token = random_token();
+    let token = STATIC_TOKEN.to_string();
     let (queries, _) = broadcast::channel(QUERY_CHANNEL);
     let app = router(PhoneState {
         token: token.clone(),
@@ -209,20 +248,24 @@ pub async fn start_phone_input(lan_ipv4: &str) -> Result<PhoneInputSession, Engi
     })
 }
 
-/// 16 URL-safe characters derived from 96 bits of entropy.
-fn random_token() -> String {
-    use rand::RngCore;
-    let mut bytes = [0u8; 12];
-    rand::thread_rng().fill_bytes(&mut bytes);
-    base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes)
-}
-
 /// Build the phone-input router for an already-bound listener.
 pub fn router(state: PhoneState) -> Router {
     Router::new()
+        .route("/", get(root))
         .route("/{token}", get(form))
         .route("/{token}/submit", post(submit))
         .with_state(state)
+}
+
+/// A user who types just `http://<ip>:<port>` lands on the form.
+async fn root(State(state): State<PhoneState>) -> Response {
+    Redirect::temporary(&format!("/{}", state.token)).into_response()
+}
+
+fn form_html(token: &str, status: &str) -> String {
+    FORM_PAGE
+        .replace("__TOKEN__", token)
+        .replace("__STATUS__", status)
 }
 
 async fn form(Path(token): Path<String>, State(state): State<PhoneState>) -> Response {
@@ -232,9 +275,25 @@ async fn form(Path(token): Path<String>, State(state): State<PhoneState>) -> Res
     (
         StatusCode::OK,
         [(axum::http::header::CACHE_CONTROL, "no-store")],
-        Html(FORM_PAGE.replace("__TOKEN__", &state.token)),
+        Html(form_html(&state.token, "")),
     )
         .into_response()
+}
+
+/// Requests from the inline script (and JSON clients) get JSON; the plain
+/// no-JS form gets the form back with an inline status, never a dead end.
+fn wants_json(headers: &HeaderMap) -> bool {
+    if headers
+        .get("x-requested-with")
+        .and_then(|value| value.to_str().ok())
+        == Some("fetch")
+    {
+        return true;
+    }
+    headers
+        .get(axum::http::header::ACCEPT)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|value| value.contains("application/json"))
 }
 
 async fn submit(
@@ -257,13 +316,41 @@ async fn submit(
     let Some(query) = parse_query(&body) else {
         return (StatusCode::BAD_REQUEST, "invalid query").into_response();
     };
-    let _ = state.queries.send(query);
+    let _ = state.queries.send(query.clone());
+    let no_store = [(axum::http::header::CACHE_CONTROL, "no-store")];
+    if wants_json(&headers) {
+        return (
+            StatusCode::OK,
+            no_store,
+            axum::Json(serde_json::json!({ "ok": true, "query": query })),
+        )
+            .into_response();
+    }
+    let status = format!(
+        "已发送到电视：{} · Sent to TV",
+        escape_html(&query)
+    );
     (
         StatusCode::OK,
-        [(axum::http::header::CACHE_CONTROL, "no-store")],
-        Html(DONE_PAGE),
+        no_store,
+        Html(form_html(&state.token, &status)),
     )
         .into_response()
+}
+
+fn escape_html(value: &str) -> String {
+    let mut escaped = String::with_capacity(value.len());
+    for ch in value.chars() {
+        match ch {
+            '&' => escaped.push_str("&amp;"),
+            '<' => escaped.push_str("&lt;"),
+            '>' => escaped.push_str("&gt;"),
+            '"' => escaped.push_str("&quot;"),
+            '\'' => escaped.push_str("&#39;"),
+            _ => escaped.push(ch),
+        }
+    }
+    escaped
 }
 
 /// Extract, trim and validate the `query` form field.

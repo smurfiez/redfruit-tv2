@@ -68,7 +68,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => -1785481011;
+  int get rustContentHash => 1774740019;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -85,6 +85,8 @@ abstract class RustLibApi extends BaseApi {
   });
 
   Future<void> crateApiCancelStreamPreload();
+
+  Future<int> crateApiClearCoverCache();
 
   Future<int> crateApiClearImageCache();
 
@@ -116,6 +118,13 @@ abstract class RustLibApi extends BaseApi {
     String? topicId,
     required int page,
     String? cursor,
+  });
+
+  Future<DiscoverFilteredPageDto> crateApiDiscoverFiltered({
+    required List<DiscoverFilterSelectionDto> selections,
+    required int page,
+    String? cursor,
+    required bool forceRefresh,
   });
 
   Future<CatalogPageDto> crateApiHomeFeed({required int page, String? cursor});
@@ -299,7 +308,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       const TaskConstMeta(debugName: "cancel_stream_preload", argNames: []);
 
   @override
-  Future<int> crateApiClearImageCache() {
+  Future<int> crateApiClearCoverCache() {
     return handler.executeNormal(
       NormalTask(
         callFfi: (port_) {
@@ -308,6 +317,33 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             generalizedFrbRustBinding,
             serializer,
             funcId: 3,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_CastedPrimitive_u_64,
+          decodeErrorData: sse_decode_AnyhowException,
+        ),
+        constMeta: kCrateApiClearCoverCacheConstMeta,
+        argValues: [],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiClearCoverCacheConstMeta =>
+      const TaskConstMeta(debugName: "clear_cover_cache", argNames: []);
+
+  @override
+  Future<int> crateApiClearImageCache() {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 4,
             port: port_,
           );
         },
@@ -337,7 +373,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 4,
+            funcId: 5,
             port: port_,
           );
         },
@@ -369,7 +405,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 5,
+            funcId: 6,
             port: port_,
           );
         },
@@ -403,7 +439,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 6,
+            funcId: 7,
             port: port_,
           );
         },
@@ -439,7 +475,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 7,
+            funcId: 8,
             port: port_,
           );
         },
@@ -468,7 +504,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 8,
+            funcId: 9,
             port: port_,
           );
         },
@@ -495,7 +531,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 9,
+            funcId: 10,
             port: port_,
           );
         },
@@ -531,7 +567,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 10,
+            funcId: 11,
             port: port_,
           );
         },
@@ -552,6 +588,44 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   );
 
   @override
+  Future<DiscoverFilteredPageDto> crateApiDiscoverFiltered({
+    required List<DiscoverFilterSelectionDto> selections,
+    required int page,
+    String? cursor,
+    required bool forceRefresh,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_list_discover_filter_selection_dto(selections, serializer);
+          sse_encode_i_32(page, serializer);
+          sse_encode_opt_String(cursor, serializer);
+          sse_encode_bool(forceRefresh, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 12,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_discover_filtered_page_dto,
+          decodeErrorData: sse_decode_AnyhowException,
+        ),
+        constMeta: kCrateApiDiscoverFilteredConstMeta,
+        argValues: [selections, page, cursor, forceRefresh],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiDiscoverFilteredConstMeta => const TaskConstMeta(
+    debugName: "discover_filtered",
+    argNames: ["selections", "page", "cursor", "forceRefresh"],
+  );
+
+  @override
   Future<CatalogPageDto> crateApiHomeFeed({required int page, String? cursor}) {
     return handler.executeNormal(
       NormalTask(
@@ -562,7 +636,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 11,
+            funcId: 13,
             port: port_,
           );
         },
@@ -590,7 +664,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 12,
+            funcId: 14,
             port: port_,
           );
         },
@@ -624,7 +698,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 13,
+            funcId: 15,
             port: port_,
           );
         },
@@ -653,7 +727,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 14,
+            funcId: 16,
             port: port_,
           );
         },
@@ -681,7 +755,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 15,
+            funcId: 17,
             port: port_,
           );
         },
@@ -717,7 +791,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 16,
+            funcId: 18,
             port: port_,
           );
         },
@@ -755,7 +829,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 17,
+            funcId: 19,
             port: port_,
           );
         },
@@ -794,7 +868,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 18,
+            funcId: 20,
             port: port_,
           );
         },
@@ -830,7 +904,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 19,
+            funcId: 21,
             port: port_,
           );
         },
@@ -859,7 +933,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 20,
+            funcId: 22,
             port: port_,
           );
         },
@@ -887,7 +961,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 21,
+            funcId: 23,
             port: port_,
           );
         },
@@ -921,7 +995,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 22,
+            funcId: 24,
             port: port_,
           );
         },
@@ -951,7 +1025,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 23,
+            funcId: 25,
             port: port_,
           );
         },
@@ -981,7 +1055,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 24,
+            funcId: 26,
             port: port_,
           );
         },
@@ -1013,7 +1087,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 25,
+            funcId: 27,
             port: port_,
           );
         },
@@ -1042,7 +1116,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 26,
+            funcId: 28,
             port: port_,
           );
         },
@@ -1078,7 +1152,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 27,
+            funcId: 29,
             port: port_,
           );
         },
@@ -1112,7 +1186,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 28,
+            funcId: 30,
             port: port_,
           );
         },
@@ -1140,7 +1214,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 29,
+            funcId: 31,
             port: port_,
           );
         },
@@ -1174,7 +1248,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 30,
+            funcId: 32,
             port: port_,
           );
         },
@@ -1206,7 +1280,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 31,
+            funcId: 33,
             port: port_,
           );
         },
@@ -1244,7 +1318,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 32,
+            funcId: 34,
             port: port_,
           );
         },
@@ -1273,7 +1347,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 33,
+            funcId: 35,
             port: port_,
           );
         },
@@ -1301,7 +1375,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 34,
+            funcId: 36,
             port: port_,
           );
         },
@@ -1329,7 +1403,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 35,
+            funcId: 37,
             port: port_,
           );
         },
@@ -1367,7 +1441,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 36,
+            funcId: 38,
             port: port_,
           );
         },
@@ -1403,7 +1477,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 37,
+            funcId: 39,
             port: port_,
           );
         },
@@ -1615,14 +1689,69 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   DiagnosticsDto dco_decode_diagnostics_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 5)
-      throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
+    if (arr.length != 6)
+      throw Exception('unexpected arr length: expect 6 but see ${arr.length}');
     return DiagnosticsDto(
       deviceId: dco_decode_String(arr[0]),
       appVersion: dco_decode_String(arr[1]),
       cacheBytes: dco_decode_CastedPrimitive_u_64(arr[2]),
-      activeStreams: dco_decode_u_32(arr[3]),
-      preloadEvents: dco_decode_list_String(arr[4]),
+      coverCacheBytes: dco_decode_CastedPrimitive_u_64(arr[3]),
+      activeStreams: dco_decode_u_32(arr[4]),
+      preloadEvents: dco_decode_list_String(arr[5]),
+    );
+  }
+
+  @protected
+  DiscoverFilterGroupDto dco_decode_discover_filter_group_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 3)
+      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
+    return DiscoverFilterGroupDto(
+      groupType: dco_decode_String(arr[0]),
+      label: dco_decode_String(arr[1]),
+      options: dco_decode_list_discover_filter_option_dto(arr[2]),
+    );
+  }
+
+  @protected
+  DiscoverFilterOptionDto dco_decode_discover_filter_option_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 2)
+      throw Exception('unexpected arr length: expect 2 but see ${arr.length}');
+    return DiscoverFilterOptionDto(
+      id: dco_decode_String(arr[0]),
+      label: dco_decode_String(arr[1]),
+    );
+  }
+
+  @protected
+  DiscoverFilterSelectionDto dco_decode_discover_filter_selection_dto(
+    dynamic raw,
+  ) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 2)
+      throw Exception('unexpected arr length: expect 2 but see ${arr.length}');
+    return DiscoverFilterSelectionDto(
+      groupType: dco_decode_String(arr[0]),
+      optionId: dco_decode_String(arr[1]),
+    );
+  }
+
+  @protected
+  DiscoverFilteredPageDto dco_decode_discover_filtered_page_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 5)
+      throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
+    return DiscoverFilteredPageDto(
+      items: dco_decode_list_series_card_dto(arr[0]),
+      groups: dco_decode_list_discover_filter_group_dto(arr[1]),
+      page: dco_decode_i_32(arr[2]),
+      nextCursor: dco_decode_opt_String(arr[3]),
+      hasMore: dco_decode_bool(arr[4]),
     );
   }
 
@@ -1699,6 +1828,35 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   List<DanmakuDto> dco_decode_list_danmaku_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return (raw as List<dynamic>).map(dco_decode_danmaku_dto).toList();
+  }
+
+  @protected
+  List<DiscoverFilterGroupDto> dco_decode_list_discover_filter_group_dto(
+    dynamic raw,
+  ) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>)
+        .map(dco_decode_discover_filter_group_dto)
+        .toList();
+  }
+
+  @protected
+  List<DiscoverFilterOptionDto> dco_decode_list_discover_filter_option_dto(
+    dynamic raw,
+  ) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>)
+        .map(dco_decode_discover_filter_option_dto)
+        .toList();
+  }
+
+  @protected
+  List<DiscoverFilterSelectionDto>
+  dco_decode_list_discover_filter_selection_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>)
+        .map(dco_decode_discover_filter_selection_dto)
+        .toList();
   }
 
   @protected
@@ -2168,14 +2326,73 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_deviceId = sse_decode_String(deserializer);
     var var_appVersion = sse_decode_String(deserializer);
     var var_cacheBytes = sse_decode_CastedPrimitive_u_64(deserializer);
+    var var_coverCacheBytes = sse_decode_CastedPrimitive_u_64(deserializer);
     var var_activeStreams = sse_decode_u_32(deserializer);
     var var_preloadEvents = sse_decode_list_String(deserializer);
     return DiagnosticsDto(
       deviceId: var_deviceId,
       appVersion: var_appVersion,
       cacheBytes: var_cacheBytes,
+      coverCacheBytes: var_coverCacheBytes,
       activeStreams: var_activeStreams,
       preloadEvents: var_preloadEvents,
+    );
+  }
+
+  @protected
+  DiscoverFilterGroupDto sse_decode_discover_filter_group_dto(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_groupType = sse_decode_String(deserializer);
+    var var_label = sse_decode_String(deserializer);
+    var var_options = sse_decode_list_discover_filter_option_dto(deserializer);
+    return DiscoverFilterGroupDto(
+      groupType: var_groupType,
+      label: var_label,
+      options: var_options,
+    );
+  }
+
+  @protected
+  DiscoverFilterOptionDto sse_decode_discover_filter_option_dto(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_id = sse_decode_String(deserializer);
+    var var_label = sse_decode_String(deserializer);
+    return DiscoverFilterOptionDto(id: var_id, label: var_label);
+  }
+
+  @protected
+  DiscoverFilterSelectionDto sse_decode_discover_filter_selection_dto(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_groupType = sse_decode_String(deserializer);
+    var var_optionId = sse_decode_String(deserializer);
+    return DiscoverFilterSelectionDto(
+      groupType: var_groupType,
+      optionId: var_optionId,
+    );
+  }
+
+  @protected
+  DiscoverFilteredPageDto sse_decode_discover_filtered_page_dto(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_items = sse_decode_list_series_card_dto(deserializer);
+    var var_groups = sse_decode_list_discover_filter_group_dto(deserializer);
+    var var_page = sse_decode_i_32(deserializer);
+    var var_nextCursor = sse_decode_opt_String(deserializer);
+    var var_hasMore = sse_decode_bool(deserializer);
+    return DiscoverFilteredPageDto(
+      items: var_items,
+      groups: var_groups,
+      page: var_page,
+      nextCursor: var_nextCursor,
+      hasMore: var_hasMore,
     );
   }
 
@@ -2285,6 +2502,47 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var ans_ = <DanmakuDto>[];
     for (var idx_ = 0; idx_ < len_; ++idx_) {
       ans_.add(sse_decode_danmaku_dto(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  List<DiscoverFilterGroupDto> sse_decode_list_discover_filter_group_dto(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <DiscoverFilterGroupDto>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_discover_filter_group_dto(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  List<DiscoverFilterOptionDto> sse_decode_list_discover_filter_option_dto(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <DiscoverFilterOptionDto>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_discover_filter_option_dto(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  List<DiscoverFilterSelectionDto>
+  sse_decode_list_discover_filter_selection_dto(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <DiscoverFilterSelectionDto>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_discover_filter_selection_dto(deserializer));
     }
     return ans_;
   }
@@ -2798,8 +3056,53 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_String(self.deviceId, serializer);
     sse_encode_String(self.appVersion, serializer);
     sse_encode_CastedPrimitive_u_64(self.cacheBytes, serializer);
+    sse_encode_CastedPrimitive_u_64(self.coverCacheBytes, serializer);
     sse_encode_u_32(self.activeStreams, serializer);
     sse_encode_list_String(self.preloadEvents, serializer);
+  }
+
+  @protected
+  void sse_encode_discover_filter_group_dto(
+    DiscoverFilterGroupDto self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.groupType, serializer);
+    sse_encode_String(self.label, serializer);
+    sse_encode_list_discover_filter_option_dto(self.options, serializer);
+  }
+
+  @protected
+  void sse_encode_discover_filter_option_dto(
+    DiscoverFilterOptionDto self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.id, serializer);
+    sse_encode_String(self.label, serializer);
+  }
+
+  @protected
+  void sse_encode_discover_filter_selection_dto(
+    DiscoverFilterSelectionDto self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.groupType, serializer);
+    sse_encode_String(self.optionId, serializer);
+  }
+
+  @protected
+  void sse_encode_discover_filtered_page_dto(
+    DiscoverFilteredPageDto self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_list_series_card_dto(self.items, serializer);
+    sse_encode_list_discover_filter_group_dto(self.groups, serializer);
+    sse_encode_i_32(self.page, serializer);
+    sse_encode_opt_String(self.nextCursor, serializer);
+    sse_encode_bool(self.hasMore, serializer);
   }
 
   @protected
@@ -2897,6 +3200,42 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_i_32(self.length, serializer);
     for (final item in self) {
       sse_encode_danmaku_dto(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_list_discover_filter_group_dto(
+    List<DiscoverFilterGroupDto> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_discover_filter_group_dto(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_list_discover_filter_option_dto(
+    List<DiscoverFilterOptionDto> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_discover_filter_option_dto(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_list_discover_filter_selection_dto(
+    List<DiscoverFilterSelectionDto> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_discover_filter_selection_dto(item, serializer);
     }
   }
 

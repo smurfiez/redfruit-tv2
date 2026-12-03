@@ -54,12 +54,20 @@ class _PagedBridge extends FakeBridge {
   }
 
   @override
-  Future<CatalogPageDto> discoverFeed({
-    required String categoryId,
-    String? topicId,
+  Future<DiscoverFilteredPageDto> discoverFiltered({
+    required List<DiscoverFilterSelectionDto> selections,
     required int page,
     String? cursor,
-  }) async => _slice(page, feedPageSize);
+    bool forceRefresh = false,
+  }) async {
+    final CatalogPageDto slice = _slice(page, feedPageSize);
+    return DiscoverFilteredPageDto(
+      items: slice.items,
+      groups: discoverFilterGroups,
+      page: page,
+      hasMore: slice.hasMore,
+    );
+  }
 
   @override
   Future<CatalogPageDto> ranking({
@@ -90,24 +98,28 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   group('mobile discover', () {
-    testWidgets('renders category pills, topic chips and the poster grid', (
+    testWidgets('renders genre and detail filter rails over the poster grid', (
       WidgetTester tester,
     ) async {
       final harness = await _pump(tester, const MobileDiscoverScreen());
 
       expect(find.text('Discover'), findsOneWidget);
       expect(
-        find.byKey(const ValueKey<String>('mobile-discover-category-cat-hot')),
+        find.byKey(const ValueKey<String>('mobile-discover-genre-all')),
         findsOneWidget,
       );
       expect(
-        find.byKey(const ValueKey<String>('mobile-discover-category-cat-new')),
+        find.byKey(const ValueKey<String>('mobile-discover-genre-drama')),
         findsOneWidget,
       );
-      // Server topics of the default category, plus the "all" chip.
-      expect(find.text('All'), findsOneWidget);
-      expect(find.text('Revenge'), findsOneWidget);
-      expect(find.text('Sweet'), findsOneWidget);
+      expect(
+        find.byKey(
+          const ValueKey<String>('mobile-discover-filter-category_dim_theme-sweet'),
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('复仇'), findsOneWidget);
+      expect(find.text('甜宠'), findsOneWidget);
 
       expect(
         find.byKey(const ValueKey<String>('mobile-discover-grid')),
@@ -119,52 +131,74 @@ void main() {
       final DiscoverState state = harness.container.read(
         discoverControllerProvider,
       );
-      expect(state.categoryId, 'cat-hot');
       expect(state.items, hasLength(3));
+      expect(state.genreGroup?.groupType, 'genre');
+      expect(state.detailGroups, hasLength(4));
     });
 
-    testWidgets('switching category reloads and falls back to genre chips', (
+    testWidgets('a genre chip re-queries page one with the selection', (
       WidgetTester tester,
     ) async {
       final harness = await _pump(tester, const MobileDiscoverScreen());
 
       await tester.tap(
-        find.byKey(const ValueKey<String>('mobile-discover-category-cat-new')),
+        find.byKey(const ValueKey<String>('mobile-discover-genre-variety')),
       );
       await tester.pumpAndSettle();
 
       final DiscoverState state = harness.container.read(
         discoverControllerProvider,
       );
-      expect(state.categoryId, 'cat-new');
-      expect(state.usesServerTopics, isFalse);
-      // No server topics => the local genre/tag fallback drives the chip rail.
+      expect(state.selectedOption('genre'), 'variety');
+      final call = harness.bridge.callsTo('discoverFiltered').last;
       expect(
-        state.topics.map((TopicChipDto topic) => topic.label),
-        contains('都市'),
+        (call.args['selections'] as List<DiscoverFilterSelectionDto>).single
+            .optionId,
+        'variety',
       );
-      expect(find.text('drama'), findsOneWidget);
-      expect(
-        harness.bridge.callsTo('discover_feed').last.args['categoryId'],
-        'cat-new',
-      );
+      expect(call.args['page'], 1);
+      expect(_gridCard('mobile-discover-card', 's3'), findsOneWidget);
     });
 
-    testWidgets('a topic chip re-queries page one with the topic id', (
+    testWidgets('a detail chip combines with the current genre', (
       WidgetTester tester,
     ) async {
       final harness = await _pump(tester, const MobileDiscoverScreen());
 
-      await tester.tap(find.text('Revenge'));
+      await tester.tap(
+        find.byKey(const ValueKey<String>('mobile-discover-genre-drama')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(
+          const ValueKey<String>('mobile-discover-filter-sort-hot'),
+        ),
+      );
       await tester.pumpAndSettle();
 
       final DiscoverState state = harness.container.read(
         discoverControllerProvider,
       );
-      expect(state.topicId, 'topic-revenge');
-      final call = harness.bridge.callsTo('discover_feed').last;
-      expect(call.args['topicId'], 'topic-revenge');
-      expect(call.args['page'], 1);
+      expect(state.selectedOption('genre'), 'drama');
+      expect(state.selectedOption('sort'), 'hot');
+      expect(harness.bridge.callCount('discoverFiltered'), 3);
+    });
+
+    testWidgets('refresh bypasses the cache with forceRefresh', (
+      WidgetTester tester,
+    ) async {
+      final harness = await _pump(tester, const MobileDiscoverScreen());
+
+      // Pull-to-refresh is exercised through the controller seam the header
+      // and RefreshIndicator both call.
+      await harness.container
+          .read(discoverControllerProvider.notifier)
+          .refresh();
+      await tester.pumpAndSettle();
+
+      final calls = harness.bridge.callsTo('discoverFiltered').toList();
+      expect(calls, hasLength(2));
+      expect(calls.last.args['forceRefresh'], isTrue);
     });
 
     testWidgets('scrolling near the end appends the next page', (

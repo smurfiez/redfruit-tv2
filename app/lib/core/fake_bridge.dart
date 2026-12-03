@@ -34,17 +34,21 @@ class FakeBridge implements Bridge {
     List<CommentDto>? commentFixtures,
     List<String>? suggestions,
     Map<String, RankSelectorDto>? rankSelectors,
+    List<DiscoverFilterGroupDto>? discoverFilterGroups,
     List<String> qrStates = const <String>['pending', 'scanned', 'authorized'],
     List<String?> phoneInputQueue = const <String?>[],
     this.delay = Duration.zero,
     this.deviceId = 'fake-device',
     this.cacheBytes = 0,
+    this.coverCacheBytes = 0,
   })  : catalog = catalog ?? defaultCatalog(),
         episodes = episodes ?? defaultEpisodes(),
         danmaku = danmaku ?? defaultDanmaku(),
         commentFixtures = commentFixtures ?? defaultComments(),
         suggestions = suggestions ?? defaultSuggestions(),
         rankSelectors = rankSelectors ?? defaultRankSelectors(),
+        discoverFilterGroups =
+            discoverFilterGroups ?? defaultDiscoverFilterGroups(),
         qrStates = List<String>.of(qrStates),
         phoneInputQueue = List<String?>.of(phoneInputQueue),
         favorites = <String>{},
@@ -70,6 +74,11 @@ class FakeBridge implements Bridge {
 
   /// Per-outer-board ranking selector fixtures.
   final Map<String, RankSelectorDto> rankSelectors;
+
+  /// Filter rows returned by [discoverFiltered]. Option ids that match a
+  /// [SeriesCardDto] tag (`drama`, `variety`, `revenge`) filter [catalog];
+  /// other option ids only shape the UI.
+  final List<DiscoverFilterGroupDto> discoverFilterGroups;
 
   /// One entry per `qrPoll`: `pending`, `scanned`, `authorized`, `expired`…
   final List<String> qrStates;
@@ -143,6 +152,7 @@ class FakeBridge implements Bridge {
 
   String deviceId;
   int cacheBytes;
+  int coverCacheBytes;
 
   /// Tokens of the streams [startStreamProxy] handed out and that are still live.
   final Map<String, String> activeStreams = <String, String>{};
@@ -234,6 +244,50 @@ class FakeBridge implements Bridge {
       page: page,
       hasMore: false,
     ),
+  );
+
+  @override
+  Future<DiscoverFilteredPageDto> discoverFiltered({
+    required List<DiscoverFilterSelectionDto> selections,
+    required int page,
+    String? cursor,
+    bool forceRefresh = false,
+  }) => _record(
+    'discoverFiltered',
+    <String, Object?>{
+      'selections': selections,
+      'page': page,
+      'cursor': cursor,
+      'forceRefresh': forceRefresh,
+    },
+    () {
+      final selected = <String, String>{
+        for (final DiscoverFilterSelectionDto selection in selections)
+          selection.groupType: selection.optionId,
+      };
+      // Genre and theme rows carry card tags; combining them intersects the
+      // catalog. Other rows only shape the UI, mirroring the fake's other
+      // non-filtering fixtures.
+      const tagTypes = <String>{'genre', 'category_dim_theme'};
+      final tagIds = <String>[];
+      selected.forEach((String type, String optionId) {
+        if (tagTypes.contains(type)) tagIds.add(optionId);
+      });
+      final seen = <String>{};
+      final items = <SeriesCardDto>[];
+      for (final card in catalog) {
+        if (!seen.add(card.id)) continue;
+        if (tagIds.every((String tag) => card.tags.contains(tag))) {
+          items.add(card);
+        }
+      }
+      return DiscoverFilteredPageDto(
+        items: items,
+        groups: discoverFilterGroups,
+        page: page,
+        hasMore: false,
+      );
+    },
   );
 
   @override
@@ -733,6 +787,7 @@ class FakeBridge implements Bridge {
       deviceId: deviceId,
       appVersion: '0.1.0-test',
       cacheBytes: cacheBytes,
+      coverCacheBytes: coverCacheBytes,
       activeStreams: activeStreams.length,
       preloadEvents: const <String>[],
     ),
@@ -745,6 +800,17 @@ class FakeBridge implements Bridge {
     () {
       final cleared = cacheBytes;
       cacheBytes = 0;
+      return cleared;
+    },
+  );
+
+  @override
+  Future<int> clearCoverCache() => _record(
+    'clearCoverCache',
+    const <String, Object?>{},
+    () {
+      final cleared = coverCacheBytes;
+      coverCacheBytes = 0;
       return cleared;
     },
   );
@@ -830,6 +896,7 @@ class FakeBridge implements Bridge {
     'home_feed',
     'discover_categories',
     'discover_feed',
+    'discoverFiltered',
     'search',
     'suggest',
     'ranking_boards',
@@ -861,6 +928,7 @@ class FakeBridge implements Bridge {
     'reset_device_identity',
     'diagnostics_snapshot',
     'clear_image_cache',
+    'clearCoverCache',
   ];
 
   // -------------------------------------------------------------------------
@@ -902,6 +970,55 @@ class FakeBridge implements Bridge {
       upcoming: true,
     ),
   ];
+
+  /// Five upstream-style filter rows. Only `drama`, `variety` and `revenge`
+  /// exist as tags in [defaultCatalog], so those are the ids that actually
+  /// narrow [discoverFiltered]'s result; the rest keep the UI realistic.
+  static List<DiscoverFilterGroupDto> defaultDiscoverFilterGroups() =>
+      const <DiscoverFilterGroupDto>[
+        DiscoverFilterGroupDto(
+          groupType: 'genre',
+          label: '类型',
+          options: <DiscoverFilterOptionDto>[
+            DiscoverFilterOptionDto(id: 'drama', label: '短剧'),
+            DiscoverFilterOptionDto(id: 'variety', label: '综艺'),
+            DiscoverFilterOptionDto(id: 'comic_series', label: '漫剧'),
+            DiscoverFilterOptionDto(id: 'ai_series', label: 'AI 剧'),
+          ],
+        ),
+        DiscoverFilterGroupDto(
+          groupType: 'category_dim_theme',
+          label: '主题',
+          options: <DiscoverFilterOptionDto>[
+            DiscoverFilterOptionDto(id: 'revenge', label: '复仇'),
+            DiscoverFilterOptionDto(id: 'sweet', label: '甜宠'),
+          ],
+        ),
+        DiscoverFilterGroupDto(
+          groupType: 'sort',
+          label: '推荐',
+          options: <DiscoverFilterOptionDto>[
+            DiscoverFilterOptionDto(id: 'default', label: '默认'),
+            DiscoverFilterOptionDto(id: 'hot', label: '热门'),
+          ],
+        ),
+        DiscoverFilterGroupDto(
+          groupType: 'gender',
+          label: '受众',
+          options: <DiscoverFilterOptionDto>[
+            DiscoverFilterOptionDto(id: 'female', label: '女性'),
+            DiscoverFilterOptionDto(id: 'male', label: '男性'),
+          ],
+        ),
+        DiscoverFilterGroupDto(
+          groupType: 'creation_status',
+          label: '状态',
+          options: <DiscoverFilterOptionDto>[
+            DiscoverFilterOptionDto(id: 'ongoing', label: '连载'),
+            DiscoverFilterOptionDto(id: 'completed', label: '完结'),
+          ],
+        ),
+      ];
 
   /// Episode lists that match [defaultCatalog].
   static Map<String, List<EpisodeRefDto>> defaultEpisodes() =>

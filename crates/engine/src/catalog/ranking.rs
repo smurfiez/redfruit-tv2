@@ -14,7 +14,7 @@ use crate::catalog::clean_url;
 use crate::catalog::home::{cards_from, find_array, CatalogPage, SeriesCard};
 use crate::error::EngineError;
 use serde_json::Value;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::LazyLock;
 
 /// `ContentRepository.rankSnapshot` refuses to claim a board wider than five
@@ -406,6 +406,18 @@ pub fn rank_page(body: &str, page: i32, board: RankBoard) -> Result<RankSnapshot
     })
 }
 
+/// Drop repeated cards by id, keeping the first occurrence in rank order.
+///
+/// A bookmall cell can repeat a video across its `cell_data` rows; showing it
+/// twice would shift every rank badge below it.
+fn dedupe_cards(cards: Vec<SeriesCard>) -> Vec<SeriesCard> {
+    let mut seen = BTreeSet::new();
+    cards
+        .into_iter()
+        .filter(|card| seen.insert(card.id.clone()))
+        .collect()
+}
+
 /// JSON ranking envelope used by the app's drama-board endpoint.
 ///
 /// `page` is the page the caller asked for; the envelope itself usually carries
@@ -454,7 +466,7 @@ fn json_envelope(body: &str, page: i32) -> Result<(RankBoard, CatalogPage), Engi
     Ok((
         board,
         CatalogPage {
-            items: cards_from(items),
+            items: dedupe_cards(cards_from(items)),
             page: int_of(&j, &["page"]).map(|p| p as i32).unwrap_or(page),
             next_cursor: None,
             has_more,
@@ -497,7 +509,7 @@ fn cell_view_page(
     Ok((
         board,
         CatalogPage {
-            items: cards_from(&items),
+            items: dedupe_cards(cards_from(&items)),
             page: int_of(root, &["page"]).map(|p| p as i32).unwrap_or(page),
             next_cursor: next_offset.map(|offset| offset.to_string()),
             has_more,

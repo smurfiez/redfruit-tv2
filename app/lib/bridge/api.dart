@@ -38,6 +38,18 @@ Future<CatalogPageDto> discoverFeed({
   cursor: cursor,
 );
 
+Future<DiscoverFilteredPageDto> discoverFiltered({
+  required List<DiscoverFilterSelectionDto> selections,
+  required int page,
+  String? cursor,
+  required bool forceRefresh,
+}) => RustLib.instance.api.crateApiDiscoverFiltered(
+  selections: selections,
+  page: page,
+  cursor: cursor,
+  forceRefresh: forceRefresh,
+);
+
 Future<CatalogPageDto> search({required String query, required int page}) =>
     RustLib.instance.api.crateApiSearch(query: query, page: page);
 
@@ -243,3 +255,5 @@ Future<DiagnosticsDto> diagnosticsSnapshot() =>
     RustLib.instance.api.crateApiDiagnosticsSnapshot();
 
 Future<int> clearImageCache() => RustLib.instance.api.crateApiClearImageCache();
+
+Future<int> clearCoverCache() => RustLib.instance.api.crateApiClearCoverCache();

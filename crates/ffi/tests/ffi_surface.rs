@@ -126,6 +126,23 @@ impl EngineApi for FakeEngine {
         )
     }
 
+    fn discover_filtered(
+        &self,
+        selections: Vec<DiscoverFilterSelectionDto>,
+        page_number: i32,
+        cursor: Option<String>,
+        force_refresh: bool,
+    ) -> BoxFuture<'_, anyhow::Result<DiscoverFilteredPageDto>> {
+        method!(
+            self,
+            "discover_filtered",
+            |selections, page_number, cursor, force_refresh| DiscoverFilteredPageDto {
+                page: page_number,
+                ..Default::default()
+            }
+        )
+    }
+
     fn search(
         &self,
         query: String,
@@ -491,6 +508,7 @@ impl EngineApi for FakeEngine {
             device_id: "333".into(),
             app_version: "0.1.0".into(),
             cache_bytes: 4_096,
+            cover_cache_bytes: 1_024,
             active_streams: 1,
             preload_events: Vec::new(),
         })
@@ -498,6 +516,10 @@ impl EngineApi for FakeEngine {
 
     fn clear_image_cache(&self) -> BoxFuture<'_, anyhow::Result<u64>> {
         method!(self, "clear_image_cache", || 42u64)
+    }
+
+    fn clear_cover_cache(&self) -> BoxFuture<'_, anyhow::Result<u64>> {
+        method!(self, "clear_cover_cache", || 24u64)
     }
 }
 

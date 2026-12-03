@@ -11,6 +11,7 @@ import 'package:redfruit_tv/core/player/player_factory.dart';
 import 'package:redfruit_tv/data/database.dart';
 import 'package:redfruit_tv/features/home/home_controller.dart';
 import 'package:redfruit_tv/features/home/home_screen.dart';
+import 'package:redfruit_tv/l10n/app_localizations.dart';
 
 import 'support/harness.dart';
 
@@ -139,6 +140,69 @@ void main() {
     expect(find.text('Fresh Drama A'), findsOneWidget);
     expect(find.text('Fake Drama One'), findsNothing);
     // …and focus stayed on the hero card throughout.
+    expect(find.byKey(const ValueKey<String>('home-hero')), findsOneWidget);
+    expect(tester.binding.focusManager.primaryFocus?.debugLabel, 'home-hero');
+  });
+
+  testWidgets('home_refresh_shows_loading_banner_until_next_batch_arrives', (
+    tester,
+  ) async {
+    final harness = TestHarness();
+    // Reduced motion keeps the banner's icon static, so `pumpAndSettle`
+    // never waits on an infinitely spinning progress indicator.
+    await harness.pump(
+      tester,
+      Builder(
+        builder: (context) => MediaQuery(
+          data: MediaQuery.of(context).copyWith(disableAnimations: true),
+          child: const HomeScreen(),
+        ),
+      ),
+    );
+
+    const bannerKey = ValueKey<String>('home-refresh-loading');
+    expect(find.byKey(bannerKey), findsNothing);
+
+    // Hold the refresh response so the loading state is observable.
+    const freshBatch = <SeriesCardDto>[
+      SeriesCardDto(
+        id: 'fresh-banner-1',
+        title: 'Fresh Banner Drama',
+        coverUrl: 'https://cdn.test/fresh-banner.jpg',
+        badge: '8 ep',
+        tags: <String>[],
+        episodeCount: 8,
+        firstEpisodeId: 'fresh-banner-1-e1',
+        upcoming: false,
+      ),
+    ];
+    harness.bridge.respond(
+      'home_feed',
+      CatalogPageDto(
+        items: List<SeriesCardDto>.of(freshBatch),
+        page: 1,
+        hasMore: false,
+      ),
+    );
+    harness.bridge.delays['home_feed'] = const Duration(seconds: 2);
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await tester.pump();
+
+    final l10n = lookupAppLocalizations(const Locale('en'));
+    expect(find.byKey(bannerKey), findsOneWidget);
+    expect(find.text(l10n.homeLoadingNextBatch), findsOneWidget);
+    // The hero stays mounted and focused while the batch is in flight.
+    expect(find.byKey(const ValueKey<String>('home-hero')), findsOneWidget);
+    expect(tester.binding.focusManager.primaryFocus?.debugLabel, 'home-hero');
+
+    // Complete the delayed refresh response.
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(bannerKey), findsNothing);
+    expect(find.text('Fresh Banner Drama'), findsOneWidget);
+    expect(find.text('Fake Drama One'), findsNothing);
     expect(find.byKey(const ValueKey<String>('home-hero')), findsOneWidget);
     expect(tester.binding.focusManager.primaryFocus?.debugLabel, 'home-hero');
   });

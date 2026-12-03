@@ -43,6 +43,12 @@ engine_api_methods! {
     home_feed(page: i32, cursor: Option<String>) -> CatalogPageDto;
     discover_categories() -> Vec<CategoryTabDto>;
     discover_feed(category_id: String, topic_id: Option<String>, page: i32, cursor: Option<String>) -> CatalogPageDto;
+    discover_filtered(
+        selections: Vec<DiscoverFilterSelectionDto>,
+        page: i32,
+        cursor: Option<String>,
+        force_refresh: bool,
+    ) -> DiscoverFilteredPageDto;
     search(query: String, page: i32) -> CatalogPageDto;
     suggest(query: String) -> Vec<String>;
     ranking_boards(outer: String) -> RankSelectorDto;
@@ -75,6 +81,7 @@ engine_api_methods! {
     reset_device_identity() -> String;
     diagnostics_snapshot() -> DiagnosticsDto;
     clear_image_cache() -> u64;
+    clear_cover_cache() -> u64;
 }
 
 static ENGINE: OnceLock<RwLock<Arc<dyn EngineApi>>> = OnceLock::new();

@@ -14,6 +14,7 @@ import '../../core/focus/remote_key_handler.dart';
 import '../../core/player/player_controller.dart';
 import '../../core/player/player_factory.dart';
 import '../../data/settings_store.dart';
+import '../../design/liquid_glass.dart';
 import '../../design/theme_tokens.dart';
 import '../../l10n/app_localizations.dart';
 import '../app_shell.dart';
@@ -205,35 +206,54 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     }
 
     final card = state.current;
+    final bool refreshing = state.status == HomeFeedStatus.loading;
 
-    return Column(
+    return Stack(
       children: <Widget>[
-        const SizedBox(height: 8),
-        Expanded(
-          child: LayoutBuilder(
-            builder: (context, constraints) {
-              final available = math.max(constraints.maxHeight - 8, 160.0);
-              final heroHeight = math.min(
-                available,
-                constraints.maxWidth * 9 / 16 * 0.66,
-              );
-              final heroWidth = heroHeight * 16 / 9;
-              return RepaintBoundary(
-                child: _stage(
-                  context,
-                  state,
-                  player,
-                  settings,
-                  heroWidth: heroWidth,
-                  heroHeight: heroHeight,
-                ),
-              );
-            },
-          ),
+        Column(
+          children: <Widget>[
+            const SizedBox(height: 8),
+            Expanded(
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  final available = math.max(constraints.maxHeight - 8, 160.0);
+                  final heroHeight = math.min(
+                    available,
+                    constraints.maxWidth * 9 / 16 * 0.66,
+                  );
+                  final heroWidth = heroHeight * 16 / 9;
+                  return RepaintBoundary(
+                    child: _stage(
+                      context,
+                      state,
+                      player,
+                      settings,
+                      heroWidth: heroWidth,
+                      heroHeight: heroHeight,
+                    ),
+                  );
+                },
+              ),
+            ),
+            // The synopsis is permanent: it stays readable while the inline
+            // preview plays, so the hero never loses its only description.
+            _SynopsisOverlay(card: card, tokens: tokens),
+          ],
         ),
-        // The synopsis is permanent: it stays readable while the inline
-        // preview plays, so the hero never loses its only description.
-        _SynopsisOverlay(card: card, tokens: tokens),
+        if (refreshing)
+          Positioned(
+            left: 0,
+            right: 0,
+            bottom: 36,
+            child: IgnorePointer(
+              child: Center(
+                child: _RefreshLoaderBanner(
+                  key: const ValueKey<String>('home-refresh-loading'),
+                  label: l10n.homeLoadingNextBatch,
+                ),
+              ),
+            ),
+          ),
       ],
     );
   }
@@ -317,6 +337,54 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             ],
           ],
         ),
+      ),
+    );
+  }
+}
+
+/// Compact glass banner shown while a D-pad Down refresh fetches the next
+/// batch. It is wrapped in `IgnorePointer` by the caller, so it never steals
+/// touch or focus from the hero.
+class _RefreshLoaderBanner extends StatelessWidget {
+  const _RefreshLoaderBanner({super.key, required this.label});
+
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = RedfruitTokens.of(context);
+    final disableAnimations = MediaQuery.disableAnimationsOf(context);
+    return LiquidGlassSurface(
+      borderRadius: const BorderRadius.all(Radius.circular(24)),
+      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          if (disableAnimations)
+            Icon(
+              Icons.refresh_rounded,
+              size: 18,
+              color: tokens.accent,
+            )
+          else
+            SizedBox(
+              width: 18,
+              height: 18,
+              child: CircularProgressIndicator(
+                strokeWidth: 2.2,
+                color: tokens.accent,
+              ),
+            ),
+          const SizedBox(width: 10),
+          Text(
+            label,
+            style: TextStyle(
+              fontSize: 15,
+              fontWeight: FontWeight.w600,
+              color: tokens.labelPrimary,
+            ),
+          ),
+        ],
       ),
     );
   }

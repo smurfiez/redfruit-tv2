@@ -86,20 +86,37 @@ void main() {
     (WidgetTester tester) async {
       final h = TestHarness();
       h.bridge.cacheBytes = 3 * 1024 * 1024;
+      h.bridge.coverCacheBytes = 2 * 1024 * 1024;
       await h.pump(tester, const SettingsScreen());
 
-      // Storage & Cache reads the cache size and clears it through the bridge.
+      // Storage & Cache reads both sizes; clearing video cache must not touch
+      // the persistent cover cache.
       await tester.tap(
         find.byKey(const ValueKey<String>('settings-section-storage')),
       );
       await tester.pumpAndSettle();
       expect(find.text('3.0 MB'), findsOneWidget);
+      expect(find.text('2.0 MB'), findsOneWidget);
       await tester.tap(
         find.byKey(const ValueKey<String>('settings-clear-cache')),
       );
       await tester.pumpAndSettle();
       expect(find.text('0.0 MB'), findsOneWidget);
+      expect(find.text('2.0 MB'), findsOneWidget);
       expect(h.bridge.callCount('clear_image_cache'), 1);
+      expect(h.bridge.callCount('clearCoverCache'), 0);
+
+      // The dedicated cover button clears only the cover cache.
+      final Finder clearCover = find.byKey(
+        const ValueKey<String>('settings-clear-cover-cache'),
+      );
+      await tester.ensureVisible(clearCover);
+      await tester.pumpAndSettle();
+      await tester.tap(clearCover);
+      await tester.pumpAndSettle();
+      expect(h.bridge.callCount('clearCoverCache'), 1);
+      expect(find.text('0.0 MB'), findsNWidgets(2));
+      expect(h.bridge.coverCacheBytes, 0);
 
       // Diagnostics reports the platform facts of this device.
       await tester.tap(

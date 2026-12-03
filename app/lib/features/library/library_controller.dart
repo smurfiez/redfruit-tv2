@@ -46,10 +46,6 @@ class LibraryController extends ChangeNotifier {
   bool _cloudFailed = false;
   /// Last cloud failure message, surfaced through RFLog for diagnostics.
   String? _cloudError;
-  /// Set once the user picks a scope by hand; until then signing in defaults
-  /// the Library to the Account shelf.
-  bool _userSelectedScope = false;
-
   bool _disposed = false;
 
   LibraryScope get scope => _scope;
@@ -95,10 +91,11 @@ class LibraryController extends ChangeNotifier {
 
   /// Attaches or drops the account credentials.
   ///
-  /// Cloud rows are cleared when signing out and reloaded when the Account tab
-  /// is showing; local rows are never touched. Signing in defaults the scope
-  /// to Account unless the user already picked one by hand; signing out always
-  /// returns to Local and forgets the manual choice.
+  /// Cloud rows are cleared on every credential change; local rows are never
+  /// touched. Signing in never switches the visible shelf: the Library stays
+  /// on the scope the user last selected (Local by default) and cloud rows are
+  /// loaded only when the Account scope is already showing. Signing out always
+  /// returns to Local.
   void setCredentials(String? credentials) {
     if (_credentials == credentials) return;
     _credentials = credentials;
@@ -109,10 +106,7 @@ class LibraryController extends ChangeNotifier {
     _cloudLoading = false;
     _cloudError = null;
     if (credentials == null) {
-      _userSelectedScope = false;
       _scope = LibraryScope.local;
-    } else if (!_userSelectedScope) {
-      _scope = LibraryScope.account;
     }
     if (credentials != null && _scope == LibraryScope.account) {
       unawaited(_loadCloud());
@@ -121,7 +115,6 @@ class LibraryController extends ChangeNotifier {
   }
 
   Future<void> selectScope(LibraryScope scope) async {
-    _userSelectedScope = true;
     if (_scope == scope) return;
     _scope = scope;
     _notify();

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Phone Discover: a sticky category/topic header over a three-column poster grid.
+// Phone Discover: server-defined genre and detail filter rails over the grid.
 
 import 'dart:async';
 
@@ -16,7 +16,7 @@ import '../../discover/discover_controller.dart';
 
 /// The Discover branch of the phone shell.
 ///
-/// The header (large title, category pills, topic chips) is pinned above a
+/// The header (title, genre rail and detail filter rows) is pinned above a
 /// pull-to-refresh grid that glides behind the floating glass tab bar.
 class MobileDiscoverScreen extends ConsumerStatefulWidget {
   const MobileDiscoverScreen({super.key});
@@ -63,7 +63,7 @@ class _MobileDiscoverScreenState extends ConsumerState<MobileDiscoverScreen> {
     unawaited(_controller.loadMore());
   }
 
-  Future<void> _refresh() => _controller.retry();
+  Future<void> _refresh() => _controller.refresh();
 
   /// Deferred check so a first page shorter than the viewport still paginates.
   void _scheduleLoadMoreIfNeeded(int index, int count) {
@@ -76,14 +76,9 @@ class _MobileDiscoverScreenState extends ConsumerState<MobileDiscoverScreen> {
     });
   }
 
-  void _selectCategory(String id) {
+  void _selectFilter(String groupType, String? optionId) {
     AppHaptics.selection();
-    unawaited(_controller.selectCategory(id));
-  }
-
-  void _selectTopic(String? id) {
-    AppHaptics.selection();
-    unawaited(_controller.selectTopic(id));
+    unawaited(_controller.selectFilter(groupType, optionId));
   }
 
   void _openDetail(SeriesCardDto card) {
@@ -107,8 +102,7 @@ class _MobileDiscoverScreenState extends ConsumerState<MobileDiscoverScreen> {
             _DiscoverHeader(
               title: l10n.navDiscover,
               state: state,
-              onSelectCategory: _selectCategory,
-              onSelectTopic: _selectTopic,
+              onSelectFilter: _selectFilter,
             ),
             Expanded(
               child: RefreshIndicator(
@@ -128,7 +122,7 @@ class _MobileDiscoverScreenState extends ConsumerState<MobileDiscoverScreen> {
     final tokens = RedfruitTokens.of(context);
     final l10n = AppLocalizations.of(context);
     final bottomInset = MediaQuery.paddingOf(context).bottom;
-    final cards = state.visibleItems;
+    final cards = state.items;
 
     if (state.status == DiscoverStatus.loading && cards.isEmpty) {
       return _PullableMessage(
@@ -185,25 +179,23 @@ class _MobileDiscoverScreenState extends ConsumerState<MobileDiscoverScreen> {
   }
 }
 
-/// Large iOS title plus the two chip rails. Pinned, so it never scrolls away.
+/// Large iOS title plus one rail per server-defined filter row. Pinned.
 class _DiscoverHeader extends StatelessWidget {
   const _DiscoverHeader({
     required this.title,
     required this.state,
-    required this.onSelectCategory,
-    required this.onSelectTopic,
+    required this.onSelectFilter,
   });
 
   final String title;
   final DiscoverState state;
-  final ValueChanged<String> onSelectCategory;
-  final ValueChanged<String?> onSelectTopic;
+  final void Function(String groupType, String? optionId) onSelectFilter;
 
   @override
   Widget build(BuildContext context) {
     final tokens = RedfruitTokens.of(context);
     final l10n = AppLocalizations.of(context);
-    final topics = state.topics;
+    final genre = state.genreGroup;
 
     return DecoratedBox(
       decoration: BoxDecoration(
@@ -226,39 +218,51 @@ class _DiscoverHeader extends StatelessWidget {
               ),
             ),
           ),
-          if (state.categories.isNotEmpty)
-            _ChipRail(
-              children: <Widget>[
-                for (final CategoryTabDto category in state.categories)
-                  _CatalogPill(
-                    key: ValueKey<String>(
-                      'mobile-discover-category-${category.id}',
-                    ),
-                    label: category.label,
-                    selected: category.id == state.categoryId,
-                    onTap: () => onSelectCategory(category.id),
-                  ),
-              ],
-            ),
           _ChipRail(
             children: <Widget>[
               _CatalogPill(
-                key: const ValueKey<String>('mobile-discover-topic-all'),
-                label: l10n.discoverAll,
-                selected: state.topicId == null,
-                onTap: () => onSelectTopic(null),
+                key: const ValueKey<String>('mobile-discover-genre-all'),
+                label: l10n.discoverAllTypes,
+                selected: state.selectedOption('genre') == null,
+                onTap: () => onSelectFilter('genre', null),
                 compact: true,
               ),
-              for (final TopicChipDto topic in topics)
+              for (final option in genre?.options ?? const <DiscoverFilterOptionDto>[])
                 _CatalogPill(
-                  key: ValueKey<String>('mobile-discover-topic-${topic.id}'),
-                  label: topic.label,
-                  selected: topic.id == state.topicId,
-                  onTap: () => onSelectTopic(topic.id),
+                  key: ValueKey<String>(
+                    'mobile-discover-genre-${option.id}',
+                  ),
+                  label: option.label,
+                  selected: state.selectedOption('genre') == option.id,
+                  onTap: () => onSelectFilter('genre', option.id),
                   compact: true,
                 ),
             ],
           ),
+          for (final group in state.detailGroups)
+            _ChipRail(
+              children: <Widget>[
+                _CatalogPill(
+                  key: ValueKey<String>(
+                    'mobile-discover-filter-${group.groupType}-all',
+                  ),
+                  label: l10n.discoverAll,
+                  selected: state.selectedOption(group.groupType) == null,
+                  onTap: () => onSelectFilter(group.groupType, null),
+                  compact: true,
+                ),
+                for (final option in group.options)
+                  _CatalogPill(
+                    key: ValueKey<String>(
+                      'mobile-discover-filter-${group.groupType}-${option.id}',
+                    ),
+                    label: option.label,
+                    selected: state.selectedOption(group.groupType) == option.id,
+                    onTap: () => onSelectFilter(group.groupType, option.id),
+                    compact: true,
+                  ),
+              ],
+            ),
         ],
       ),
     );
@@ -289,7 +293,7 @@ class _ChipRail extends StatelessWidget {
   }
 }
 
-/// A 44 pt tall selectable pill used by both rails.
+/// A 44 pt tall selectable pill used by every filter rail.
 class _CatalogPill extends StatelessWidget {
   const _CatalogPill({
     super.key,

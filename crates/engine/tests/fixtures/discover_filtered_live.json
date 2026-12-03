@@ -1,0 +1,85 @@
+{
+  "BaseResp": {
+    "StatusCode": 0,
+    "StatusMessage": "SUCCESS"
+  },
+  "code": 0,
+  "message": "success",
+  "data": {
+    "has_more": true,
+    "next_offset": 30,
+    "session_id": "20261202025833D8AB922DC8B441727290",
+    "video_data": [
+      {
+        "series_id": "9000000000000000001",
+        "title": "漫剧测试",
+        "cover": "https://cdn.test/9001.jpg",
+        "episode_cnt": 24,
+        "score": "8.5",
+        "series_intro": " selector 面板第一张卡 ",
+        "first_vid": "8801"
+      },
+      {
+        "series_id": "9000000000000000001",
+        "title": "重复行",
+        "cover": "https://cdn.test/duplicate.jpg",
+        "episode_cnt": 99
+      },
+      {
+        "series_id": "9000000000000000002",
+        "title": "AI 剧测试",
+        "cover": "https://cdn.test/9002.jpg",
+        "episode_cnt": 30,
+        "score": "9.1"
+      },
+      {
+        "series_id": "",
+        "title": "无 ID 行",
+        "cover": "https://cdn.test/no-id.jpg"
+      },
+      {
+        "series_id": "9000000000000000003",
+        "title": "   ",
+        "cover": "https://cdn.test/blank-title.jpg"
+      }
+    ],
+    "selector_rows": [
+      {
+        "type": "genre",
+        "items": [
+          { "selector_item_id": "comic_series", "show_name": "漫剧", "is_selected": true },
+          { "selector_item_id": "ai_series", "show_name": "AI 剧", "is_selected": false },
+          { "selector_item_id": "comic_series", "show_name": "漫剧（重复）", "is_selected": false },
+          { "selector_item_id": "bad id!", "show_name": "非法 ID", "is_selected": false },
+          { "selector_item_id": "all", "show_name": "", "is_selected": false },
+          { "selector_item_id": "long", "show_name": "长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长", "is_selected": false }
+        ]
+      },
+      {
+        "type": "category_dim_theme",
+        "items": [
+          { "selector_item_id": "theme_1", "show_name": "逆袭" },
+          { "selector_item_id": "theme_2", "show_name": "甜宠" }
+        ]
+      },
+      {
+        "type": "unknown_dimension",
+        "items": [
+          { "selector_item_id": "unknown_1", "show_name": "未知维度" }
+        ]
+      },
+      {
+        "type": "sort",
+        "items": [
+          { "selector_item_id": "hot", "show_name": "热度" }
+        ]
+      },
+      {
+        "type": "genre",
+        "items": [
+          { "selector_item_id": "later_row", "show_name": "重复分组" }
+        ]
+      }
+    ]
+  }
+}

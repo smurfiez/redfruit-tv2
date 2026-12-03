@@ -40,6 +40,13 @@ abstract class Bridge {
     String? cursor,
   });
 
+  Future<DiscoverFilteredPageDto> discoverFiltered({
+    required List<DiscoverFilterSelectionDto> selections,
+    required int page,
+    String? cursor,
+    bool forceRefresh = false,
+  });
+
   Future<CatalogPageDto> search({required String query, required int page});
 
   Future<List<String>> suggest({required String query});
@@ -189,6 +196,8 @@ abstract class Bridge {
   Future<DiagnosticsDto> diagnosticsSnapshot();
 
   Future<int> clearImageCache();
+
+  Future<int> clearCoverCache();
 }
 
 /// Production bridge: a thin 1:1 wrapper over the generated FFI functions.
@@ -222,6 +231,19 @@ class FfiBridge implements Bridge {
     topicId: topicId,
     page: page,
     cursor: cursor,
+  );
+
+  @override
+  Future<DiscoverFilteredPageDto> discoverFiltered({
+    required List<DiscoverFilterSelectionDto> selections,
+    required int page,
+    String? cursor,
+    bool forceRefresh = false,
+  }) => ffi.discoverFiltered(
+    selections: selections,
+    page: page,
+    cursor: cursor,
+    forceRefresh: forceRefresh,
   );
 
   @override
@@ -444,4 +466,7 @@ class FfiBridge implements Bridge {
 
   @override
   Future<int> clearImageCache() => ffi.clearImageCache();
+
+  @override
+  Future<int> clearCoverCache() => ffi.clearCoverCache();
 }

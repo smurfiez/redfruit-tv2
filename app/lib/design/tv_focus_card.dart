@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../core/bridge.dart';
+import '../core/cover_image_cache.dart';
 import '../core/focus/remote_key_handler.dart';
 import '../core/focus/tv_focus_scope.dart';
 import '../di.dart';
@@ -207,14 +208,7 @@ class _Poster extends ConsumerStatefulWidget {
 }
 
 class _PosterState extends ConsumerState<_Poster> {
-  static final Expando<Map<String, String>> _proxyCache =
-      Expando<Map<String, String>>('poster-proxy-cache');
-  static const int _maxCacheEntries = 500;
-
   String? _resolvedUrl;
-
-  Map<String, String> _cacheFor(Bridge bridge) =>
-      _proxyCache[bridge] ??= <String, String>{};
 
   @override
   void initState() {
@@ -237,28 +231,19 @@ class _PosterState extends ConsumerState<_Poster> {
       return;
     }
     final bridge = ref.read(bridgeProvider);
-    final cache = _cacheFor(bridge);
-    final cached = cache[raw];
+    final cached = CoverImageCache.peek(bridge, raw);
     if (cached != null && cached.isNotEmpty) {
       _resolvedUrl = cached;
       return;
     }
     _resolvedUrl = null;
-    unawaited(_resolve(bridge, cache, raw));
+    unawaited(_resolve(bridge, raw));
   }
 
-  Future<void> _resolve(
-    Bridge bridge,
-    Map<String, String> cache,
-    String raw,
-  ) async {
+  Future<void> _resolve(Bridge bridge, String raw) async {
     try {
-      final url = await bridge.imageProxyUrl(rawHttpsUrl: raw);
+      final url = await CoverImageCache.resolve(bridge, raw);
       if (url.isEmpty) return;
-      if (cache.length >= _maxCacheEntries) {
-        cache.remove(cache.keys.first);
-      }
-      cache[raw] = url;
       if (!mounted || widget.rawUrl != raw) return;
       setState(() => _resolvedUrl = url);
     } catch (_) {

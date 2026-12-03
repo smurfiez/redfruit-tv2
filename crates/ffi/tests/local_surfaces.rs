@@ -46,8 +46,8 @@ const ALLOWED_COVER: &str = "https://p3-sign.byteimg.com/cover.png";
 /// Seed the on-disk image cache exactly like a previous fetch would have, so the
 /// proxy can be exercised without any upstream host.
 async fn seed_cover(cache_dir: &std::path::Path, bytes: &[u8], content_type: &str) {
-    let dir = cache_dir.join("img_cache");
-    std::fs::create_dir_all(&dir).expect("img_cache dir");
+    let dir = cache_dir.join("cover_cache");
+    std::fs::create_dir_all(&dir).expect("cover_cache dir");
     let key = ImageCache::key(ALLOWED_COVER);
     std::fs::write(dir.join(format!("{key}.bin")), bytes).expect("cached bytes");
     std::fs::write(dir.join(format!("{key}.type")), content_type).expect("cached type");
@@ -77,10 +77,14 @@ async fn image_proxy_serves_cached_bytes_and_clears() {
     assert_eq!("image/png", response.headers()["content-type"]);
     assert_eq!(expected, response.bytes().await.unwrap().to_vec());
 
+    // Storage & Cache clears the general cache but leaves cover art alone.
     let freed = api::clear_image_cache().await.expect("clear");
-    assert!(freed >= 4, "expected cached bytes to be freed, got {freed}");
+    assert_eq!(0, freed);
     let diagnostics = api::diagnostics_snapshot().await.expect("diagnostics");
     assert_eq!(0, diagnostics.cache_bytes);
+    assert_eq!(4, diagnostics.cover_cache_bytes);
+    let cover_freed = api::clear_cover_cache().await.expect("clear covers");
+    assert_eq!(4, cover_freed);
 
     // With the cache gone the proxy has to refuse a loopback fixture: the SSRF
     // allowlist only ever reaches allowlisted CDN hosts.

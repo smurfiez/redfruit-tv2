@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Discover: category tabs, collapsible topic filters and a paged poster grid.
+// Discover: server-defined genre bar, collapsible filter rows and a paged grid.
 
 import 'dart:async';
 import 'dart:math' as math;
@@ -9,6 +9,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../core/bridge.dart';
 import '../../core/focus/remote_key_handler.dart';
 import '../../core/focus/tv_focus_scope.dart';
 import '../../design/theme_tokens.dart';
@@ -16,7 +17,7 @@ import '../../design/tv_focus_card.dart';
 import '../../l10n/app_localizations.dart';
 import 'discover_controller.dart';
 
-/// The Discover tab: browse by category, topic and poster grid.
+/// The Discover tab: browse server-defined filters over a poster grid.
 class DiscoverScreen extends ConsumerStatefulWidget {
   const DiscoverScreen({super.key});
 
@@ -26,8 +27,7 @@ class DiscoverScreen extends ConsumerStatefulWidget {
 
 class _DiscoverScreenState extends ConsumerState<DiscoverScreen> {
   late final DiscoverController _controller;
-  final List<FocusNode> _categoryNodes = <FocusNode>[];
-  final FocusNode _filtersNode = FocusNode(debugLabel: 'discover-filters');
+  final List<FocusNode> _genreNodes = <FocusNode>[];
   final ScrollController _gridScrollController = ScrollController();
   bool _disposing = false;
 
@@ -45,11 +45,10 @@ class _DiscoverScreenState extends ConsumerState<DiscoverScreen> {
     _gridScrollController.removeListener(_onGridScroll);
     _gridScrollController.dispose();
     _controller.detach();
-    for (final node in _categoryNodes) {
+    for (final node in _genreNodes) {
       node.dispose();
     }
-    _categoryNodes.clear();
-    _filtersNode.dispose();
+    _genreNodes.clear();
     super.dispose();
   }
 
@@ -72,18 +71,23 @@ class _DiscoverScreenState extends ConsumerState<DiscoverScreen> {
     }
   }
 
-  FocusNode _categoryNode(int index) {
-    while (_categoryNodes.length <= index) {
-      _categoryNodes.add(FocusNode(debugLabel: 'discover-category-$index'));
+  FocusNode _genreNode(int index) {
+    while (_genreNodes.length <= index) {
+      _genreNodes.add(FocusNode(debugLabel: 'discover-genre-$index'));
     }
-    return _categoryNodes[index];
+    return _genreNodes[index];
   }
 
-  void _moveCategory(int from, int delta) {
+  void _moveGenre(int from, int delta) {
     final target = from + delta;
-    final count = ref.read(discoverControllerProvider).categories.length;
+    final count = (ref.read(discoverControllerProvider).genreGroup?.options.length ?? 0) + 1;
     if (_disposing || target < 0 || target >= count) return;
-    _categoryNode(target).requestFocus();
+    _genreNode(target).requestFocus();
+  }
+
+  void _selectFilter(String groupType, String? optionId) {
+    _resetGridScroll();
+    unawaited(_controller.selectFilter(groupType, optionId));
   }
 
   @override
@@ -98,9 +102,9 @@ class _DiscoverScreenState extends ConsumerState<DiscoverScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: <Widget>[
-            const SizedBox(height: 10),
-            _categoryBar(context, state),
-            _filterBar(context, state, l10n),
+            _headerBar(context, state, l10n),
+            _filterPanel(context, state, l10n),
+            _summaryStrip(context, state, l10n),
             Expanded(child: _grid(context, state, l10n)),
           ],
         ),
@@ -108,99 +112,218 @@ class _DiscoverScreenState extends ConsumerState<DiscoverScreen> {
     );
   }
 
-  Widget _categoryBar(BuildContext context, DiscoverState state) {
-    return SizedBox(
-      height: 54,
-      child: state.categories.isEmpty
-          ? const SizedBox.shrink()
-          : SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.symmetric(horizontal: 18),
-              child: Row(
-                children: <Widget>[
-                  for (var index = 0; index < state.categories.length; index++)
-                    Padding(
-                      padding: EdgeInsets.only(
-                        right: index == state.categories.length - 1 ? 0 : 10,
-                      ),
-                      child: _TvChip(
-                        key: ValueKey<String>(
-                          'discover-category-${state.categories[index].id}',
-                        ),
-                        label: state.categories[index].label,
-                        selected:
-                            state.categories[index].id == state.categoryId,
-                        autofocus:
-                            state.categories[index].id == state.categoryId,
-                        focusNode: _categoryNode(index),
-                        onSelect: () {
-                          _resetGridScroll();
-                          unawaited(
-                            _controller.selectCategory(
-                              state.categories[index].id,
-                            ),
-                          );
-                        },
-                        onMoveLeft: () => _moveCategory(index, -1),
-                        onMoveRight: () => _moveCategory(index, 1),
-                      ),
-                    ),
-                ],
-              ),
-            ),
-    );
-  }
-
-  Widget _filterBar(
+  /// Genre rail on the left, compact actions on the right.
+  Widget _headerBar(
     BuildContext context,
     DiscoverState state,
     AppLocalizations l10n,
   ) {
     return Padding(
-      padding: const EdgeInsets.fromLTRB(18, 4, 18, 2),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+      padding: const EdgeInsets.fromLTRB(18, 10, 18, 2),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
         children: <Widget>[
-          _TvChip(
-            key: const ValueKey<String>('discover-filters-toggle'),
-            label: l10n.discoverFilters,
-            icon: state.filtersExpanded
-                ? Icons.expand_less_rounded
-                : Icons.tune_rounded,
-            selected: state.filtersExpanded,
-            focusNode: _filtersNode,
-            onSelect: _controller.toggleFilters,
-          ),
-          if (state.filtersExpanded)
-            Padding(
-              padding: const EdgeInsets.only(top: 8),
-              child: Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: <Widget>[
-                  _TvChip(
-                    key: const ValueKey<String>('discover-topic-all'),
-                    label: l10n.discoverAll,
-                    selected: state.topicId == null,
-                    onSelect: () {
-                      _resetGridScroll();
-                      unawaited(_controller.selectTopic(null));
-                    },
-                  ),
-                  for (final topic in state.topics)
-                    _TvChip(
-                      key: ValueKey<String>('discover-topic-${topic.id}'),
-                      label: topic.label,
-                      selected: state.topicId == topic.id,
-                      onSelect: () {
-                        _resetGridScroll();
-                        unawaited(_controller.selectTopic(topic.id));
-                      },
-                    ),
-                ],
-              ),
-            ),
+          Expanded(child: _genreBar(context, state, l10n)),
+          const SizedBox(width: 12),
+          _actions(state, l10n),
         ],
+      ),
+    );
+  }
+
+  Widget _genreBar(
+    BuildContext context,
+    DiscoverState state,
+    AppLocalizations l10n,
+  ) {
+    final options = state.genreGroup?.options ?? const <DiscoverFilterOptionDto>[];
+    return SizedBox(
+      height: 54,
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: Row(
+          children: <Widget>[
+            _TvChip(
+              key: const ValueKey<String>('discover-genre-all'),
+              label: l10n.discoverAllTypes,
+              selected: state.selectedOption('genre') == null,
+              autofocus: state.selectedOption('genre') == null,
+              focusNode: _genreNode(0),
+              onSelect: () => _selectFilter('genre', null),
+              onMoveRight: () => _moveGenre(0, 1),
+            ),
+            for (var index = 0; index < options.length; index++)
+              Padding(
+                padding: const EdgeInsets.only(left: 8),
+                child: _TvChip(
+                  key: ValueKey<String>('discover-genre-${options[index].id}'),
+                  label: options[index].label,
+                  selected: state.selectedOption('genre') == options[index].id,
+                  autofocus:
+                      state.selectedOption('genre') == options[index].id,
+                  focusNode: _genreNode(index + 1),
+                  onSelect: () =>
+                      _selectFilter('genre', options[index].id),
+                  onMoveLeft: () => _moveGenre(index + 1, -1),
+                  onMoveRight: () => _moveGenre(index + 1, 1),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _actions(DiscoverState state, AppLocalizations l10n) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: <Widget>[
+        _TvChip(
+          key: const ValueKey<String>('discover-filters-toggle'),
+          label: state.filtersExpanded
+              ? l10n.discoverHideFilters
+              : l10n.discoverShowFilters,
+          icon: state.filtersExpanded
+              ? Icons.expand_less_rounded
+              : Icons.tune_rounded,
+          selected: state.filtersExpanded,
+          compact: true,
+          onSelect: _controller.toggleFilters,
+        ),
+        if (state.hasActiveFilters)
+          Padding(
+            padding: const EdgeInsets.only(left: 8),
+            child: _TvChip(
+              key: const ValueKey<String>('discover-reset'),
+              label: l10n.discoverReset,
+              icon: Icons.restart_alt_rounded,
+              selected: false,
+              compact: true,
+              onSelect: () {
+                _resetGridScroll();
+                unawaited(_controller.resetFilters());
+              },
+            ),
+          ),
+        Padding(
+          padding: const EdgeInsets.only(left: 8),
+          child: _TvChip(
+            key: const ValueKey<String>('discover-refresh'),
+            label: l10n.commonRefresh,
+            icon: Icons.refresh_rounded,
+            selected: false,
+            compact: true,
+            onSelect: _controller.refresh,
+          ),
+        ),
+      ],
+    );
+  }
+
+  /// One scrollable strip per non-genre filter row, capped at 42% of the
+  /// viewport so the poster grid always keeps its rows.
+  Widget _filterPanel(
+    BuildContext context,
+    DiscoverState state,
+    AppLocalizations l10n,
+  ) {
+    if (!state.filtersExpanded || state.detailGroups.isEmpty) {
+      return const SizedBox.shrink();
+    }
+    final viewportHeight = MediaQuery.sizeOf(context).height;
+    final maxHeight = math.min(260.0, viewportHeight * 0.42);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(18, 6, 18, 2),
+      child: ConstrainedBox(
+        constraints: BoxConstraints(maxHeight: maxHeight),
+        child: SingleChildScrollView(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              for (final group in state.detailGroups)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 6),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.center,
+                    children: <Widget>[
+                      SizedBox(
+                        width: 52,
+                        child: Text(
+                          group.label,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 13,
+                            color: RedfruitTokens.of(context).labelSecondary,
+                          ),
+                        ),
+                      ),
+                      Expanded(
+                        child: SizedBox(
+                          height: 44,
+                          child: ListView(
+                            scrollDirection: Axis.horizontal,
+                            children: <Widget>[
+                              _TvChip(
+                                key: ValueKey<String>(
+                                  'discover-filter-${group.groupType}-all',
+                                ),
+                                label: l10n.discoverAll,
+                                selected:
+                                    state.selectedOption(group.groupType) ==
+                                    null,
+                                compact: true,
+                                onSelect: () =>
+                                    _selectFilter(group.groupType, null),
+                              ),
+                              for (final option in group.options)
+                                Padding(
+                                  padding: const EdgeInsets.only(left: 6),
+                                  child: _TvChip(
+                                    key: ValueKey<String>(
+                                      'discover-filter-${group.groupType}-${option.id}',
+                                    ),
+                                    label: option.label,
+                                    selected:
+                                        state.selectedOption(group.groupType) ==
+                                        option.id,
+                                    compact: true,
+                                    onSelect: () => _selectFilter(
+                                      group.groupType,
+                                      option.id,
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _summaryStrip(
+    BuildContext context,
+    DiscoverState state,
+    AppLocalizations l10n,
+  ) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20, 2, 20, 2),
+      child: Text(
+        '${state.summaryText(l10n.discoverAll)}  ·  ${state.items.length}',
+        key: const ValueKey<String>('discover-summary'),
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: TextStyle(
+          fontSize: 13,
+          color: RedfruitTokens.of(context).labelSecondary,
+        ),
       ),
     );
   }
@@ -210,12 +333,8 @@ class _DiscoverScreenState extends ConsumerState<DiscoverScreen> {
     DiscoverState state,
     AppLocalizations l10n,
   ) {
-    final cards = state.visibleItems;
-    // A local genre filter can leave zero visible cards while the feed still
-    // has pages: that is a pagination state, not an empty catalog, so only show
-    // the empty text when nothing more can arrive.
-    final exhausted = cards.isEmpty && !state.hasMore;
-    if (state.items.isEmpty || exhausted) {
+    final cards = state.items;
+    if (cards.isEmpty) {
       if (state.status == DiscoverStatus.loading) {
         return Center(
           child: Text(
@@ -236,7 +355,7 @@ class _DiscoverScreenState extends ConsumerState<DiscoverScreen> {
             icon: Icons.refresh_rounded,
             autofocus: true,
             selected: false,
-            onSelect: () => _controller.retry(),
+            onSelect: _controller.retry,
           ),
         );
       }
@@ -265,13 +384,8 @@ class _DiscoverScreenState extends ConsumerState<DiscoverScreen> {
         // AppleTvFocusCard reserves 10 px of breathing room on every side.
         final cardWidth = math.max(cellWidth - 20, 40.0);
         final cardHeight = math.max(cellHeight - 20, 40.0);
-        // A filtered page that matched nothing still needs a way to reach the
-        // next page, so the tile doubles as that affordance; while auto-fill
-        // is running it also doubles as the visible progress indicator.
         final showLoadMore =
-            state.loadMoreFailed ||
-            state.loadingMore ||
-            (cards.isEmpty && state.hasMore);
+            state.loadMoreFailed || state.loadingMore;
         final itemCount = cards.length + (showLoadMore ? 1 : 0);
 
         // A first page shorter than the viewport never scrolls, so the scroll
@@ -302,15 +416,13 @@ class _DiscoverScreenState extends ConsumerState<DiscoverScreen> {
                 height: cardHeight,
                 label: state.loadMoreFailed
                     ? l10n.errorRetry
-                    : state.loadingMore
-                    ? l10n.commonLoading
-                    : l10n.commonLoadMore,
+                    : l10n.commonLoading,
                 busy: state.loadingMore,
                 onSelect: state.loadingMore
                     ? null
                     : () => state.loadMoreFailed
-                          ? _controller.retry()
-                          : _controller.loadMore(),
+                        ? _controller.retry()
+                        : _controller.loadMore(),
               );
             }
             final card = cards[index];
@@ -341,6 +453,7 @@ class _TvChip extends StatefulWidget {
     this.icon,
     this.focusNode,
     this.autofocus = false,
+    this.compact = false,
     this.onMoveLeft,
     this.onMoveRight,
   });
@@ -351,6 +464,7 @@ class _TvChip extends StatefulWidget {
   final IconData? icon;
   final FocusNode? focusNode;
   final bool autofocus;
+  final bool compact;
   final VoidCallback? onMoveLeft;
   final VoidCallback? onMoveRight;
 
@@ -426,7 +540,9 @@ class _TvChipState extends State<_TvChip> {
             duration: disableAnimations
                 ? Duration.zero
                 : const Duration(milliseconds: 150),
-            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+            padding: widget.compact
+                ? const EdgeInsets.symmetric(horizontal: 12, vertical: 8)
+                : const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
             decoration: BoxDecoration(
               color: widget.selected
                   ? tokens.accent.withValues(alpha: 0.22)
@@ -451,7 +567,7 @@ class _TvChipState extends State<_TvChip> {
                 Text(
                   widget.label,
                   style: TextStyle(
-                    fontSize: 15,
+                    fontSize: widget.compact ? 13 : 15,
                     fontWeight: FontWeight.w600,
                     color: foreground,
                   ),
