@@ -153,7 +153,7 @@ pub fn ranking_feed(body: &str) -> Result<RankBoard, EngineError> {
         return board_from_html(body)
             .ok_or_else(|| EngineError::InvalidModel("页面没有剧集榜单数据".into()));
     }
-    json_envelope(body).map(|(board, _)| board)
+    json_envelope(body, 1).map(|(board, _)| board)
 }
 
 /// Parse a ranking body into cards, dispatching on the body itself.
@@ -168,7 +168,7 @@ pub fn ranking_page(body: &str, page: i32) -> Result<CatalogPage, EngineError> {
         let board = board_from_html(body).unwrap_or(RankBoard::Comic);
         return rank_page(body, page, board).map(|snapshot| snapshot.page);
     }
-    json_envelope(body).map(|(_, page)| page)
+    json_envelope(body, page).map(|(_, page)| page)
 }
 
 /// Parse the ranking cell selector out of a bookmall cell body.
@@ -407,7 +407,11 @@ pub fn rank_page(body: &str, page: i32, board: RankBoard) -> Result<RankSnapshot
 }
 
 /// JSON ranking envelope used by the app's drama-board endpoint.
-fn json_envelope(body: &str) -> Result<(RankBoard, CatalogPage), EngineError> {
+///
+/// `page` is the page the caller asked for; the envelope itself usually carries
+/// no `page` field (Bug 4: `data` only exposes `has_more` / `next_offset` /
+/// `session_id`), so the requested page threads through as the fallback.
+fn json_envelope(body: &str, page: i32) -> Result<(RankBoard, CatalogPage), EngineError> {
     let j: Value = serde_json::from_str(body.trim_start_matches('\u{feff}')).map_err(|_| {
         EngineError::InvalidModel("ranking response is not recognisable JSON".into())
     })?;
@@ -429,7 +433,7 @@ fn json_envelope(body: &str) -> Result<(RankBoard, CatalogPage), EngineError> {
         .and_then(|data| data.get("cell_view"))
         .filter(|view| view.is_object())
     {
-        return cell_view_page(&j, view, board);
+        return cell_view_page(&j, view, board, page);
     }
     let items = find_array(
         &j,
@@ -442,17 +446,16 @@ fn json_envelope(body: &str) -> Result<(RankBoard, CatalogPage), EngineError> {
         ],
     )
     .ok_or_else(|| EngineError::InvalidModel("ranking has no item array".into()))?;
-    let has_more = j
-        .get("data")
-        .and_then(|d| d.get("has_more"))
-        .or_else(|| j.get("has_more"))
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
+    let has_more = flag_of(
+        j.get("data")
+            .and_then(|d| d.get("has_more"))
+            .or_else(|| j.get("has_more")),
+    );
     Ok((
         board,
         CatalogPage {
             items: cards_from(items),
-            page: int_of(&j, &["page"]).unwrap_or(1) as i32,
+            page: int_of(&j, &["page"]).map(|p| p as i32).unwrap_or(page),
             next_cursor: None,
             has_more,
         },
@@ -465,11 +468,15 @@ fn json_envelope(body: &str) -> Result<(RankBoard, CatalogPage), EngineError> {
 /// list the same way [`home::cards_from`] extracts a `video_data` row. `has_more`
 /// is read from `data` first (the endpoint advertises it there) and falls back to
 /// the cell view's own flag; `next_offset` becomes the cursor so callers that
-/// honour it can page without recomputing the offset.
+/// honour it can page without recomputing the offset. `page` is the page the
+/// caller asked for — the live endpoint carries no root `page` field — and the
+/// continuation state (`next_offset` + `session_id`) is recovered with
+/// [`rank_session_from`].
 fn cell_view_page(
     root: &Value,
     view: &Value,
     board: RankBoard,
+    page: i32,
 ) -> Result<(RankBoard, CatalogPage), EngineError> {
     let mut items: Vec<Value> = Vec::new();
     if let Some(cells) = view.get("cell_data").and_then(Value::as_array) {
@@ -480,11 +487,10 @@ fn cell_view_page(
         }
     }
     let data = root.get("data");
-    let has_more = data
-        .and_then(|d| d.get("has_more"))
-        .or_else(|| view.get("has_more"))
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
+    let has_more = flag_of(
+        data.and_then(|d| d.get("has_more"))
+            .or_else(|| view.get("has_more")),
+    );
     let next_offset = data
         .and_then(|d| int_of(d, &["next_offset"]))
         .or_else(|| int_of(view, &["next_offset"]));
@@ -492,11 +498,38 @@ fn cell_view_page(
         board,
         CatalogPage {
             items: cards_from(&items),
-            page: int_of(root, &["page"]).unwrap_or(1) as i32,
+            page: int_of(root, &["page"]).map(|p| p as i32).unwrap_or(page),
             next_cursor: next_offset.map(|offset| offset.to_string()),
             has_more,
         },
     ))
+}
+
+/// Recover the ranking continuation `session_id` from a bookmall cell body.
+///
+/// The live endpoint answers `data.session_id` (`"202612040147580814C334A4C3F7C…"`)
+/// which page 2+ must echo back for upstream to continue the board instead of
+/// restarting it; `cell_view.session_id` is the fallback. `None` when the body is
+/// not JSON or carries no session id.
+pub fn rank_session_from(body: &str) -> Option<String> {
+    let j: Value = serde_json::from_str(body.trim_start_matches('\u{feff}')).ok()?;
+    j.get("data")
+        .and_then(|data| text_of(data, "session_id"))
+        .or_else(|| {
+            j.get("data")
+                .and_then(|data| data.get("cell_view"))
+                .and_then(|view| text_of(view, "session_id"))
+        })
+}
+
+/// `has_more` accepts boolean, number and `"1"/"true"` spellings.
+fn flag_of(value: Option<&Value>) -> bool {
+    match value {
+        Some(Value::Bool(flag)) => *flag,
+        Some(Value::Number(number)) => number.as_i64().unwrap_or(0) != 0,
+        Some(Value::String(raw)) => raw.trim() == "1" || raw.trim().eq_ignore_ascii_case("true"),
+        _ => false,
+    }
 }
 
 /// The board whose loader key is present in the router payload.

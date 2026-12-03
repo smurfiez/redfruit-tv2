@@ -223,10 +223,15 @@ class RankingController extends StateNotifier<RankingState> {
       final List<SeriesCardDto> appended = page.items
           .where((SeriesCardDto card) => known.add(card.id))
           .toList(growable: false);
+      // Upstream carries no usable `page` echo, so the requested page — not
+      // the echoed one — must advance the cursor, or page 2 is re-fetched
+      // forever. A duplicate-only page that upstream calls final is the end.
+      final bool endOfList =
+          appended.isEmpty && (!page.hasMore || page.items.isEmpty);
       state = state.copyWith(
         items: <SeriesCardDto>[...state.items, ...appended],
-        page: page.page,
-        hasMore: page.hasMore,
+        page: nextPage,
+        hasMore: endOfList ? false : page.hasMore,
         loadingMore: false,
       );
     } catch (error) {

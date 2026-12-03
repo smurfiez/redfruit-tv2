@@ -183,15 +183,50 @@ pub fn search_page(body: &str, kind: SearchKind) -> Result<SearchPage, EngineErr
 
     Ok(SearchPage {
         items,
-        has_more: flag_of(tab.get("has_more")),
-        search_id: first_text(tab, &["search_id"]).unwrap_or_default(),
-        passback: first_text(tab, &["passback"]).unwrap_or_default(),
-        next_offset: int_of(tab, &["next_offset"]).filter(|offset| *offset >= 0),
+        // Bug 6: `has_more` may live on the tab, under `data` or at the root;
+        // when no explicit flag exists, a non-empty `passback` or a positive
+        // `next_offset` still means more pages follow.
+        has_more: {
+            let explicit = tab
+                .get("has_more")
+                .or_else(|| tab.get("tab_has_more"))
+                .or_else(|| tab.get("is_more"))
+                .or_else(|| root.get("data").and_then(|d| d.get("has_more")))
+                .or_else(|| root.get("has_more"));
+            let next_offset = int_of(tab, &["next_offset"])
+                .or_else(|| root.get("data").and_then(|d| int_of(d, &["next_offset"])))
+                .filter(|offset| *offset >= 0);
+            let passback = first_text(tab, &["passback"])
+                .or_else(|| {
+                    root.get("data")
+                        .and_then(|d| first_text(d, &["passback"]))
+                })
+                .unwrap_or_default();
+            match explicit {
+                Some(value) => flag_of(Some(value)),
+                None => !passback.is_empty() || next_offset.is_some_and(|offset| offset > 0),
+            }
+        },
+        search_id: first_text(tab, &["search_id"])
+            .or_else(|| root.get("data").and_then(|d| first_text(d, &["search_id"])))
+            .unwrap_or_default(),
+        passback: first_text(tab, &["passback"])
+            .or_else(|| root.get("data").and_then(|d| first_text(d, &["passback"])))
+            .unwrap_or_default(),
+        next_offset: int_of(tab, &["next_offset"])
+            .or_else(|| root.get("data").and_then(|d| int_of(d, &["next_offset"])))
+            .filter(|offset| *offset >= 0),
     })
 }
 
-/// `SearchPayload.prioritize`: keep the requested title (and its other seasons)
-/// ahead of unrelated upstream recommendations, then rank exact → prefix → contains.
+/// `SearchPayload.prioritize`: keep every server hit, but rank title matches to
+/// the front (exact → prefix → contains → season-suffix match), leaving the
+/// remaining server-returned hits in their relevance order at the back.
+///
+/// Bug 6: dropping non-title server hits broke genre / actor / trope searches
+/// (e.g. `"霸总"`), where the server deliberately returns dramas the keyword
+/// does not literally contain. `sort_by_key` is a stable sort, so Tier 4 rows
+/// preserve the upstream order.
 pub fn prioritize(items: Vec<SeriesCard>, keyword: &str) -> Vec<SeriesCard> {
     let mut unique: Vec<SeriesCard> = Vec::new();
     for item in items {
@@ -205,35 +240,34 @@ pub fn prioritize(items: Vec<SeriesCard>, keyword: &str) -> Vec<SeriesCard> {
         return unique;
     }
     // The server resolves pinyin/initials; a Chinese title can never contain the
-    // Latin query, so filtering here would drop every legitimate hit.
+    // Latin query, so re-ranking here would scramble a perfectly ordered feed.
     if query.chars().any(|c| c.is_ascii_lowercase())
         && query.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
     {
         return unique;
     }
-    // Keep the requested title and its other seasons, not unrelated recommendations.
     let series_query = SEASON_MARKER.replace_all(&query, "").to_string();
-    let mut kept: Vec<SeriesCard> = unique
+    let series_usable = series_query.chars().count() >= 2;
+    let mut ranked: Vec<(u8, SeriesCard)> = unique
         .into_iter()
-        .filter(|item| {
+        .map(|item| {
             let title = normalized(&item.title);
-            title.contains(&query)
-                || (series_query.chars().count() >= 2 && title.contains(&series_query))
+            let tier = if title == query {
+                0
+            } else if title.starts_with(&query) {
+                1
+            } else if title.contains(&query) {
+                2
+            } else if series_usable && title.contains(&series_query) {
+                3
+            } else {
+                4
+            };
+            (tier, item)
         })
         .collect();
-    kept.sort_by_key(|item| {
-        let title = normalized(&item.title);
-        if title == query {
-            0
-        } else if title.starts_with(&query) {
-            1
-        } else if title.contains(&query) {
-            2
-        } else {
-            3
-        }
-    });
-    kept
+    ranked.sort_by_key(|(tier, _)| *tier);
+    ranked.into_iter().map(|(_, item)| item).collect()
 }
 
 /// `第X季` / `第X部` / `第X集` suffix inside a search keyword.
@@ -345,9 +379,11 @@ mod tests {
             card("3", "重返1993"),
         ];
         let ranked = prioritize(rows, "重返1993");
+        // Bug 6: non-title-matching server hits are kept (Tier 4, server order)
+        // instead of dropped, so the user still gets genre/trope results.
         assert_eq!(
             ranked.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(),
-            vec!["3", "2"]
+            vec!["3", "2", "1"]
         );
     }
 

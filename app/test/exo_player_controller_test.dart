@@ -392,4 +392,84 @@ void main() {
       }
     },
   );
+
+  testWidgets(
+    'build_video_surface_hides_texture_until_first_frame_renders',
+    (WidgetTester tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      installChannelMocks(returnedTextureId: 91);
+
+      final controller = ExoPlayerController();
+      addTearDown(() async {
+        debugDefaultTargetPlatformOverride = null;
+        await controller.dispose();
+      });
+
+      await tester.pumpWidget(
+        Directionality(
+          textDirection: TextDirection.ltr,
+          child: SizedBox(
+            width: 1280,
+            height: 720,
+            child: Builder(builder: controller.buildVideoSurface),
+          ),
+        ),
+      );
+
+      await controller.open('http://127.0.0.1:9000/ep1.mp4');
+      await tester.pump();
+      // Right after open() the reused SurfaceTexture still holds the previous
+      // video's last buffer: no Texture may be mounted yet.
+      expect(find.byType(Texture), findsNothing);
+
+      // Buffering with known dimensions but no first frame: still black.
+      await emitPlatformEvent(<String, Object?>{
+        'state': 'buffering',
+        'positionMs': 0,
+        'durationMs': 60000,
+        'bufferedMs': 0,
+        'width': 1920,
+        'height': 1080,
+        'pixelRatio': 1.0,
+        'textureId': 91,
+      });
+      await tester.pump();
+      expect(find.byType(Texture), findsNothing);
+
+      // The decoder renders the first frame: only now may the Texture mount.
+      await emitPlatformEvent(<String, Object?>{
+        'state': 'playing',
+        'positionMs': 500,
+        'durationMs': 60000,
+        'bufferedMs': 5000,
+        'width': 1920,
+        'height': 1080,
+        'pixelRatio': 1.0,
+        'textureId': 91,
+        'hasFirstFrame': true,
+      });
+      await tester.pump();
+      expect(find.byType(Texture), findsOneWidget);
+
+      // A second open() must hide the stale frame again until the next
+      // first frame arrives, even with textureId and size still known.
+      await controller.open('http://127.0.0.1:9000/ep2.mp4');
+      await tester.pump();
+      expect(find.byType(Texture), findsNothing);
+
+      await emitPlatformEvent(<String, Object?>{
+        'state': 'playing',
+        'positionMs': 0,
+        'durationMs': 60000,
+        'bufferedMs': 0,
+        'width': 1920,
+        'height': 1080,
+        'pixelRatio': 1.0,
+        'textureId': 91,
+        'hasFirstFrame': true,
+      });
+      await tester.pump();
+      expect(find.byType(Texture), findsOneWidget);
+    },
+  );
 }

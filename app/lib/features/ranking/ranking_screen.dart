@@ -44,7 +44,7 @@ class _RankingScreenState extends ConsumerState<RankingScreen> {
 
   void _onGridScroll() {
     if (!mounted || !_gridScrollController.hasClients) return;
-    if (_gridScrollController.position.extentAfter >= 600) return;
+    if (_gridScrollController.position.extentAfter >= 1000) return;
     final RankingState state = ref.read(rankingControllerProvider);
     if (state.loading ||
         state.loadingMore ||

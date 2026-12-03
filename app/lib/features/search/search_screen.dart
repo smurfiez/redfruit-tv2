@@ -41,6 +41,9 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
   late final FocusNode _imeFocusNode;
   bool _imeFocused = false;
 
+  /// Drives result-grid pagination: near the bottom, pull the next page.
+  final ScrollController _gridScrollController = ScrollController();
+
   /// Bumped on every keystroke so a late response never steals focus.
   int _typingEpoch = 0;
 
@@ -57,6 +60,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
       debugLabel: 'search-ime-field',
       onKeyEvent: _onImeKey,
     )..addListener(_onImeFocusChanged);
+    _gridScrollController.addListener(_onGridScroll);
     final String initialQuery = ref.read(searchControllerProvider).query;
     if (initialQuery.isNotEmpty) {
       _imeController.value = TextEditingValue(
@@ -72,6 +76,8 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
       ..removeListener(_onImeFocusChanged)
       ..dispose();
     _imeController.dispose();
+    _gridScrollController.removeListener(_onGridScroll);
+    _gridScrollController.dispose();
     _firstResult.dispose();
     super.dispose();
   }
@@ -141,13 +147,29 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
   void _onClear() {
     _typingEpoch++;
     _controller.clearQuery();
+    _resetGridScroll();
   }
 
   Future<void> _submit({String? query}) async {
     final int epoch = _typingEpoch;
     await _controller.submit(query: query);
     if (!mounted) return;
+    _resetGridScroll();
     _focusFirstResult(epoch);
+  }
+
+  /// Nears the end of the results: pull the next page (the controller
+  /// self-guards while a page is in flight or the end was reached).
+  void _onGridScroll() {
+    if (!mounted || !_gridScrollController.hasClients) return;
+    if (_gridScrollController.position.extentAfter >= 1000) return;
+    unawaited(_controller.loadMore());
+  }
+
+  void _resetGridScroll() {
+    if (_gridScrollController.hasClients) {
+      _gridScrollController.jumpTo(0);
+    }
   }
 
   void _onPhoneAnswer(String answer) {
@@ -457,6 +479,10 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
   }
 
   Widget _resultGrid(List<SeriesCardDto> items) {
+    // Rebuilt whenever the full search state changes, including loadingMore,
+    // so the trailing progress tile appears and disappears with the fetch.
+    final SearchState state = ref.watch(searchControllerProvider);
+    final int itemCount = items.length + (state.loadingMore ? 1 : 0);
     return LayoutBuilder(
       builder: (BuildContext context, BoxConstraints constraints) {
         const int columns = 4;
@@ -469,6 +495,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
 
         return GridView.builder(
           key: _resultsKey,
+          controller: _gridScrollController,
           padding: EdgeInsets.zero,
           gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
             crossAxisCount: columns,
@@ -476,8 +503,24 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
             mainAxisSpacing: gap,
             mainAxisExtent: cardHeight + 20,
           ),
-          itemCount: items.length,
+          itemCount: itemCount,
           itemBuilder: (BuildContext context, int index) {
+            if (index >= items.length) {
+              return SizedBox(
+                key: const ValueKey<String>('search-loading-more'),
+                width: cardWidth,
+                height: cardHeight,
+                child: Center(
+                  child: Text(
+                    AppLocalizations.of(context).commonLoading,
+                    style: TextStyle(
+                      fontSize: 14,
+                      color: RedfruitTokens.of(context).labelSecondary,
+                    ),
+                  ),
+                ),
+              );
+            }
             final SeriesCardDto card = items[index];
             return AppleTvFocusCard(
               key: ValueKey<String>('search-result-${card.id}'),
@@ -488,6 +531,10 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
               subtitle: card.score,
               badge: card.badge.isEmpty ? null : card.badge,
               focusNode: index == 0 ? _firstResult : null,
+              // Two rows before the bottom, pull the next page.
+              onFocused: index >= items.length - columns * 2
+                  ? () => unawaited(_controller.loadMore())
+                  : null,
               onSelect: () => context.push('/detail/${card.id}'),
             );
           },

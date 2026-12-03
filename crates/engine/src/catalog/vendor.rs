@@ -174,6 +174,26 @@ pub fn search_params(
     offset: i64,
     tab: &str,
 ) -> Vec<(String, String)> {
+    search_params_with_cursor(device, now_ms, query, count, offset, tab, "", "")
+}
+
+/// [`search_params`] with the continuation state page 2+ needs.
+///
+/// `search_id` and `passback` are the opaque tokens the previous tab page
+/// returned; appending them lets upstream continue the same search session
+/// instead of re-running the query from scratch. Blank tokens are omitted, so
+/// page 1 produces the exact legacy parameter set.
+#[allow(clippy::too_many_arguments)] // the plan's verbatim signature; not worth a struct yet
+pub fn search_params_with_cursor(
+    device: &BTreeMap<String, String>,
+    now_ms: i64,
+    query: &str,
+    count: i64,
+    offset: i64,
+    tab: &str,
+    search_id: &str,
+    passback: &str,
+) -> Vec<(String, String)> {
     let mut params = catalog_params(device, now_ms);
     params.push(("query".into(), query.to_string()));
     params.push(("tab_type".into(), tab.to_string()));
@@ -185,6 +205,12 @@ pub fn search_params(
     params.push(("tab_name".into(), "feed".into()));
     params.push(("bookstore_tab".into(), "16".into()));
     params.push(("user_is_login".into(), "0".into()));
+    if !search_id.is_empty() {
+        params.push(("search_id".into(), search_id.to_string()));
+    }
+    if !passback.is_empty() {
+        params.push(("passback".into(), passback.to_string()));
+    }
     params
 }
 
@@ -317,20 +343,40 @@ pub fn user_works_body(user_id: &str, cursor: &str, tab_type: i64, sub_tab_type:
 /// payload for `/reading/distribution/category/landpage/v1/` to paginate beyond
 /// the default first 15 items; `panel` and `content` are kept for compatibility.
 pub fn short_filter_body(offset: i64, limit: i64, session_id: &str) -> String {
+    short_filter_body_for(offset, limit, session_id, None)
+}
+
+/// [`short_filter_body`] with the optional discover gender `category_tab`.
+///
+/// `category_id` is the landpage gender filter id the server publishes in its
+/// selector (`8` 全部 / `1` 男生 / `0` 女生); it is threaded into the `content`
+/// request as `category_tab` so a category-selected discover page can page
+/// server-side instead of filtering 18 cards client-side. `None` or an empty
+/// string reproduces the legacy unfiltered payload byte for byte.
+pub fn short_filter_body_for(
+    offset: i64,
+    limit: i64,
+    session_id: &str,
+    category_id: Option<&str>,
+) -> String {
+    let mut content = serde_json::json!({
+        "req_scene": "",
+        "offset": offset,
+        "limit": limit,
+        "need_selector_panel": false,
+        "select_items": {},
+        "session_id": session_id,
+        "req_type": "only_content"
+    });
+    if let Some(category) = category_id.filter(|category| !category.is_empty()) {
+        content["category_tab"] = serde_json::Value::String(category.to_string());
+    }
     serde_json::json!({
         "offset": offset,
         "limit": limit,
         "session_id": session_id,
         "panel": { "req_scene": "", "need_selector_panel": false, "req_type": "only_panel" },
-        "content": {
-            "req_scene": "",
-            "offset": offset,
-            "limit": limit,
-            "need_selector_panel": false,
-            "select_items": {},
-            "session_id": session_id,
-            "req_type": "only_content"
-        }
+        "content": content
     })
     .to_string()
 }

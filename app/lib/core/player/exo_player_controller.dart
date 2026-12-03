@@ -20,6 +20,7 @@ class _ExoSurfaceState {
     this.pixelRatio = 1.0,
     this.rotationDegrees = 0,
     this.aspect = AspectMode.fit,
+    this.hasFirstFrame = false,
   });
 
   final int? textureId;
@@ -28,12 +29,17 @@ class _ExoSurfaceState {
   final int rotationDegrees;
   final AspectMode aspect;
 
+  /// The current media item has rendered at least one frame, so the reused
+  /// SurfaceTexture no longer shows the previous video's last buffer.
+  final bool hasFirstFrame;
+
   _ExoSurfaceState copyWith({
     int? textureId,
     Size? videoSize,
     double? pixelRatio,
     int? rotationDegrees,
     AspectMode? aspect,
+    bool? hasFirstFrame,
   }) {
     return _ExoSurfaceState(
       textureId: textureId ?? this.textureId,
@@ -41,6 +47,7 @@ class _ExoSurfaceState {
       pixelRatio: pixelRatio ?? this.pixelRatio,
       rotationDegrees: rotationDegrees ?? this.rotationDegrees,
       aspect: aspect ?? this.aspect,
+      hasFirstFrame: hasFirstFrame ?? this.hasFirstFrame,
     );
   }
 
@@ -51,12 +58,19 @@ class _ExoSurfaceState {
         other.videoSize == videoSize &&
         other.pixelRatio == pixelRatio &&
         other.rotationDegrees == rotationDegrees &&
-        other.aspect == aspect;
+        other.aspect == aspect &&
+        other.hasFirstFrame == hasFirstFrame;
   }
 
   @override
-  int get hashCode =>
-      Object.hash(textureId, videoSize, pixelRatio, rotationDegrees, aspect);
+  int get hashCode => Object.hash(
+    textureId,
+    videoSize,
+    pixelRatio,
+    rotationDegrees,
+    aspect,
+    hasFirstFrame,
+  );
 }
 
 /// [PlayerController] that drives `ExoPlayerPlugin.kt`.
@@ -105,6 +119,7 @@ class ExoPlayerController implements PlayerController {
     double? pixelRatio,
     int? rotationDegrees,
     AspectMode? aspect,
+    bool? hasFirstFrame,
   }) {
     if (_disposed) return;
     _surface.value = _surface.value.copyWith(
@@ -113,6 +128,7 @@ class ExoPlayerController implements PlayerController {
       pixelRatio: pixelRatio,
       rotationDegrees: rotationDegrees,
       aspect: aspect,
+      hasFirstFrame: hasFirstFrame,
     );
   }
 
@@ -140,12 +156,18 @@ class ExoPlayerController implements PlayerController {
     final bool hasValidSize = videoSize.width > 0 && videoSize.height > 0;
     final textureRaw = map['textureId'];
     final ratioRaw = map['pixelRatio'];
+    final hasFirstFrame = map['hasFirstFrame'] is bool
+        ? map['hasFirstFrame'] as bool
+        : null;
     _updateSurface(
       textureId: textureRaw is num ? textureRaw.toInt() : null,
       // Preserve the last known non-zero size across STATE_BUFFERING episode
       // transitions so the outgoing SurfaceTexture frame is never stretched.
       videoSize: hasValidSize ? videoSize : null,
       pixelRatio: (ratioRaw is num && ratioRaw > 0) ? ratioRaw.toDouble() : null,
+      // Backward compatibility with event streams that omit `hasFirstFrame`:
+      // a playing snapshot can only exist after a first frame was rendered.
+      hasFirstFrame: hasFirstFrame ?? (state == PlayerLifecycle.playing ? true : null),
     );
     _emit(
       PlayerSnapshot(
@@ -203,6 +225,10 @@ class ExoPlayerController implements PlayerController {
         clearError: true,
       ),
     );
+    // Drop the stale frame synchronously, before the platform call returns:
+    // the reused SurfaceTexture holds the previous video's last buffer until
+    // the new one decodes, so the Texture must not paint in that window.
+    _updateSurface(hasFirstFrame: false);
     final textureId = await _invoke<num>('open', <String, Object?>{
       'url': url,
       'startAtMs': startAt.inMilliseconds,
@@ -261,7 +287,9 @@ class ExoPlayerController implements PlayerController {
             final int? id = surface.textureId;
             final bool hasSize =
                 surface.videoSize.width > 0 && surface.videoSize.height > 0;
-            if (id == null || !hasSize) return const SizedBox.expand();
+            if (id == null || !hasSize || !surface.hasFirstFrame) {
+              return const SizedBox.expand();
+            }
             final double w = surface.videoSize.width * surface.pixelRatio;
             final double h = surface.videoSize.height;
             final BoxFit fit = switch (surface.aspect) {

@@ -54,10 +54,49 @@ class _PagedRankingBridge extends FakeBridge {
                 ),
             ],
             page: page,
-            hasMore: page < 3,
+            hasMore: page < 4,
           ),
         );
       }
+    }
+    return super.ranking(board: board, subBoard: subBoard, page: page);
+  }
+}
+
+/// Simulates the upstream bug where the ranking envelope carries no usable
+/// `page` field: every response echoes page 1 while still serving fresh pages.
+class _EchoPageOneRankingBridge extends FakeBridge {
+  int requests = 0;
+
+  @override
+  Future<CatalogPageDto> ranking({
+    required String board,
+    String? subBoard,
+    required int page,
+  }) {
+    if (!failures.containsKey('ranking')) {
+      requests += 1;
+      final int start = (requests - 1) * 20;
+      respond(
+        'ranking',
+        CatalogPageDto(
+          items: <SeriesCardDto>[
+            for (var i = 0; i < 20; i++)
+              SeriesCardDto(
+                id: 'echo-${start + i}',
+                title: 'Echo ${start + i}',
+                coverUrl: 'https://cdn.test/${start + i}.jpg',
+                badge: '10 ep',
+                tags: const <String>[],
+                episodeCount: 10,
+                score: '9.0',
+                upcoming: false,
+              ),
+          ],
+          page: 1,
+          hasMore: requests < 3,
+        ),
+      );
     }
     return super.ranking(board: board, subBoard: subBoard, page: page);
   }
@@ -187,7 +226,10 @@ void main() {
       expect(find.byKey(const ValueKey<String>('ranking-load-more')), findsNothing);
       expect(bridge.callsTo('ranking'), hasLength(1));
 
-      // Focus row 2 (index 5 of 20 >= 20 - 15) -> prefetches page 2 early.
+      // Focus row 2 (index 5 of 20): the widened 1000px scroll threshold
+      // requests page 2 at once, and the still-animating focus scroll rides
+      // the threshold to pull page 3 with it. Duplicate rank-0 from page 2
+      // is deduplicated (20 + 20 + 20 = 60 unique items).
       tester
           .widget<Focus>(
             find
@@ -204,22 +246,21 @@ void main() {
       final calls = bridge.callsTo('ranking').toList();
       expect(calls.length, greaterThanOrEqualTo(2));
       expect(calls[1].args['page'], 2);
-      // Duplicate rank-0 from page 2 was deduplicated (20 + 20 = 40 unique items).
-      expect(h.container.read(rankingControllerProvider).items, hasLength(40));
+      expect(h.container.read(rankingControllerProvider).items, hasLength(60));
       expect(find.byKey(const ValueKey<String>('ranking-load-more')), findsNothing);
 
-      // Page 3 failure surfaces the fallback Retry tile; tapping retries.
+      // Page 4 failure surfaces the fallback Retry tile; tapping retries.
       bridge.failNext = true;
       final gridScrollable = find.descendant(
         of: find.byKey(const ValueKey<String>('ranking-grid')),
         matching: find.byType(Scrollable),
       );
-      final item25 = find.byKey(const ValueKey<String>('ranking-item-rank-25'));
-      await tester.scrollUntilVisible(item25, 300, scrollable: gridScrollable);
+      final item45 = find.byKey(const ValueKey<String>('ranking-item-rank-45'));
+      await tester.scrollUntilVisible(item45, 300, scrollable: gridScrollable);
       tester
           .widget<Focus>(
             find
-                .descendant(of: item25, matching: find.byType(Focus))
+                .descendant(of: item45, matching: find.byType(Focus))
                 .first,
           )
           .focusNode!
@@ -237,6 +278,40 @@ void main() {
       await tester.tap(loadMore);
       await tester.pumpAndSettle();
       expect(loadMore, findsNothing);
+
+      await h.show(tester, const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
+    'ranking_requested_page_advances_even_when_upstream_echoes_page_1',
+    (tester) async {
+      final _EchoPageOneRankingBridge bridge = _EchoPageOneRankingBridge();
+      final TestHarness h = TestHarness(bridge: bridge);
+      await h.pump(tester, const RankingScreen());
+
+      final RankingController controller = h.container.read(
+        rankingControllerProvider.notifier,
+      );
+      // Page 1 is loaded by the screen; upstream echoed page 1 while serving
+      // fresh pages, so the requested page — not the echo — must advance.
+      await controller.loadMore();
+      await controller.loadMore();
+
+      final calls = bridge.callsTo('ranking').toList();
+      expect(calls.map((BridgeCall call) => call.args['page']), <Object>[
+        1,
+        2,
+        3,
+      ]);
+      final RankingState state = h.container.read(rankingControllerProvider);
+      expect(state.page, 3);
+      expect(state.items, hasLength(60));
+      expect(state.hasMore, isFalse);
+
+      // Past the last page, loadMore is a no-op.
+      await controller.loadMore();
+      expect(h.bridge.callCount('ranking'), 3);
 
       await h.show(tester, const SizedBox.shrink());
     },

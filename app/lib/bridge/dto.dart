@@ -116,6 +116,11 @@ class CloudProgressDto {
   final double progressRate;
   final int readTimestampMs;
 
+  /// Drama title the cloud list carries (blank upstream rows are enriched
+  /// best-effort on the Rust side).
+  final String title;
+  final String coverUrl;
+
   const CloudProgressDto({
     required this.seriesId,
     required this.episodeId,
@@ -124,6 +129,8 @@ class CloudProgressDto {
     required this.totalMs,
     required this.progressRate,
     required this.readTimestampMs,
+    required this.title,
+    required this.coverUrl,
   });
 
   @override
@@ -134,7 +141,9 @@ class CloudProgressDto {
       currentPlayMs.hashCode ^
       totalMs.hashCode ^
       progressRate.hashCode ^
-      readTimestampMs.hashCode;
+      readTimestampMs.hashCode ^
+      title.hashCode ^
+      coverUrl.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -147,7 +156,9 @@ class CloudProgressDto {
           currentPlayMs == other.currentPlayMs &&
           totalMs == other.totalMs &&
           progressRate == other.progressRate &&
-          readTimestampMs == other.readTimestampMs;
+          readTimestampMs == other.readTimestampMs &&
+          title == other.title &&
+          coverUrl == other.coverUrl;
 }
 
 class CommentDto {

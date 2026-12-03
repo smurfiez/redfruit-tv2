@@ -399,7 +399,14 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
           child: Stack(
             fit: StackFit.expand,
             children: <Widget>[
-              _VideoLayer(player: player, rotation: state.rotation),
+              _VideoLayer(
+                player: player,
+                rotation: state.rotation,
+                showSurface:
+                    !state.loading &&
+                    state.snapshot.state != PlayerLifecycle.loading &&
+                    state.snapshot.state != PlayerLifecycle.idle,
+              ),
               if (settings.danmakuEnabled && state.episodes.isNotEmpty)
                 DanmakuOverlay(
                   seriesId: state.seriesId,
@@ -564,17 +571,29 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
 
 /// The decoded picture; keeps the native platform view mounted across
 /// rotation changes while exposing `player-surface-<rotation>` for tests.
+///
+/// While the view model is still resolving the stream (or the player is
+/// loading/idle), the surface is masked with pure black so a stale frame from
+/// the previous episode — or from the Home preview — can never leak through.
 class _VideoLayer extends StatelessWidget {
-  const _VideoLayer({required this.player, required this.rotation});
+  const _VideoLayer({
+    required this.player,
+    required this.rotation,
+    required this.showSurface,
+  });
 
   final PlayerController player;
   final int rotation;
+  final bool showSurface;
 
   @override
   Widget build(BuildContext context) => Stack(
     fit: StackFit.expand,
     children: <Widget>[
-      player.buildVideoSurface(context),
+      if (showSurface)
+        player.buildVideoSurface(context)
+      else
+        const ColoredBox(color: Color(0xFF000000)),
       SizedBox.shrink(key: ValueKey<String>('player-surface-$rotation')),
     ],
   );

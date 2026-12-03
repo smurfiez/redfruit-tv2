@@ -250,11 +250,13 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     if (card == null) return const SizedBox.shrink();
     final previous = state.previousDrama;
     final next = state.nextDrama;
+    // Only show the live surface once the preview actually renders pictures:
+    // during loading/buffering the reused GL texture would still paint the
+    // previous video's last frame, so keep the poster mounted until then.
     final showVideo =
         state.previewOpened &&
-        state.playerState != PlayerLifecycle.idle &&
-        state.playerState != PlayerLifecycle.loading &&
-        state.playerState != PlayerLifecycle.error;
+        (state.playerState == PlayerLifecycle.playing ||
+            state.playerState == PlayerLifecycle.paused);
     final video = showVideo ? player.buildVideoSurface(context) : null;
 
     return ClipRect(
@@ -296,6 +298,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               focusNode: _heroNode,
               onLeft: _controller.previousDrama,
               onRight: _controller.nextDrama,
+              onDown: () => unawaited(_controller.refreshFeed()),
               onActivate: _onHeroActivate,
               onUp: () => AppShellFocus.maybeOf(context)?.focusNavBar(),
               onFocusChange: (focused) => _heroFocused = focused,

@@ -1564,6 +1564,8 @@ impl SseDecode for crate::dto::CloudProgressDto {
         let mut var_totalMs = <u64>::sse_decode(deserializer);
         let mut var_progressRate = <f64>::sse_decode(deserializer);
         let mut var_readTimestampMs = <i64>::sse_decode(deserializer);
+        let mut var_title = <String>::sse_decode(deserializer);
+        let mut var_coverUrl = <String>::sse_decode(deserializer);
         return crate::dto::CloudProgressDto {
             series_id: var_seriesId,
             episode_id: var_episodeId,
@@ -1572,6 +1574,8 @@ impl SseDecode for crate::dto::CloudProgressDto {
             total_ms: var_totalMs,
             progress_rate: var_progressRate,
             read_timestamp_ms: var_readTimestampMs,
+            title: var_title,
+            cover_url: var_coverUrl,
         };
     }
 }
@@ -2266,6 +2270,8 @@ impl flutter_rust_bridge::IntoDart for crate::dto::CloudProgressDto {
             self.total_ms.into_into_dart().into_dart(),
             self.progress_rate.into_into_dart().into_dart(),
             self.read_timestamp_ms.into_into_dart().into_dart(),
+            self.title.into_into_dart().into_dart(),
+            self.cover_url.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -2707,6 +2713,8 @@ impl SseEncode for crate::dto::CloudProgressDto {
         <u64>::sse_encode(self.total_ms, serializer);
         <f64>::sse_encode(self.progress_rate, serializer);
         <i64>::sse_encode(self.read_timestamp_ms, serializer);
+        <String>::sse_encode(self.title, serializer);
+        <String>::sse_encode(self.cover_url, serializer);
     }
 }
 

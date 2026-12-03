@@ -10,7 +10,7 @@ use redfruit_ffi::dto::{CloudProgressDto, DiagnosticsDto};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
-use wiremock::matchers::{header, method, path};
+use wiremock::matchers::{header, method, path, query_param};
 use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate};
 
 static SEAM: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
@@ -878,6 +878,8 @@ async fn cloud_favorites_profile_and_progress_carry_the_cookie() {
             total_ms: 4000,
             progress_rate: 0.25,
             read_timestamp_ms: 99,
+            title: String::new(),
+            cover_url: String::new(),
         },
         24,
     )
@@ -958,4 +960,295 @@ async fn reset_device_identity_registers_and_returns_the_new_id() {
     let diagnostics: DiagnosticsDto = api::diagnostics_snapshot().await.expect("diagnostics");
     assert_eq!("1905892595378491", diagnostics.device_id);
     std::env::remove_var("REDFRUIT_DEVICE_BASE");
+}
+
+// ------------------------------------------------------------- catalog cursors
+
+/// Every request a test's server saw, in arrival order.
+async fn recorded(server: &MockServer) -> Vec<Request> {
+    server.received_requests().await.expect("recorded requests")
+}
+
+/// One query parameter of a recorded request, empty when absent.
+fn query_of(request: &Request, key: &str) -> String {
+    request
+        .url
+        .query_pairs()
+        .find(|(name, _)| name == key)
+        .map(|(_, value)| value.to_string())
+        .unwrap_or_default()
+}
+
+/// The tab bootstrap screen the home page-1 chain reads first: two pinned
+/// cards plus the unlimited-column opt-in (`bottom_unlimited` +
+/// `client_template == 7`) that advertises a `cell/change/v1` flow.
+const HOME_TAB_BODY: &str = r#"{"code":0,"data":{"tab_item":[{"tab_type":16,"session_id":"sess-home","bottom_unlimited":true,"client_template":7,"bookstore_id":"90001","version_tag":"v-2026-12","cell_data":[{"cell_id_str":"55001","cell_data":[{"video_data":[{"series_id":"8001","series_title":"Bootstrap One"},{"series_id":"8002","series_title":"Bootstrap Two"}]}]}]}]}}"#;
+
+/// The dynamic recommendation page `cell/change/v1` answers.
+const HOME_CELL_BODY: &str = r#"{"code":0,"data":{"cell_view":{"cell_id_str":"55002","cell_data":[{"video_data":[{"series_id":"9001","series_title":"Dynamic One"},{"series_id":"9002","series_title":"Dynamic Two"},{"series_id":"9003","series_title":"Dynamic Three"}]}]}}}"#;
+
+async fn mount_home(server: &MockServer) {
+    Mock::given(method("GET"))
+        .and(path(redfruit_engine::catalog::home::TAB_PATH))
+        .respond_with(ResponseTemplate::new(200).set_body_string(HOME_TAB_BODY))
+        .mount(server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(redfruit_engine::catalog::home::CELL_CHANGE_PATH))
+        .respond_with(ResponseTemplate::new(200).set_body_string(HOME_CELL_BODY))
+        .mount(server)
+        .await;
+}
+
+/// Bug 1: page 1 chains the tab bootstrap into one `cell/change/v1` read and
+/// leads the returned batch with the dynamic cards.
+#[tokio::test]
+async fn home_feed_page_one_chains_cell_change_and_leads_with_dynamic_cards() {
+    let _guard = seam().await;
+    let server = MockServer::start().await;
+    mount_home(&server).await;
+    std::env::set_var("REDFRUIT_API_BASE", server.uri());
+
+    let page = api::home_feed(1, None).await.expect("home feed page 1");
+    let ids: Vec<&str> = page.items.iter().map(|card| card.id.as_str()).collect();
+    assert_eq!(
+        ids,
+        ["9001", "9002", "9003", "8001", "8002"],
+        "dynamic recommendations must lead, bootstrap cards trail"
+    );
+
+    let requests = recorded(&server).await;
+    let tab = requests
+        .iter()
+        .filter(|r| r.url.path() == redfruit_engine::catalog::home::TAB_PATH)
+        .count();
+    let cell = requests
+        .iter()
+        .filter(|r| r.url.path() == redfruit_engine::catalog::home::CELL_CHANGE_PATH)
+        .count();
+    assert_eq!(tab, 1, "page 1 reads the tab bootstrap once");
+    assert_eq!(cell, 1, "page 1 chains one cell/change read");
+
+    std::env::remove_var("REDFRUIT_API_BASE");
+}
+
+/// Bug 1: the second page-1 load (a D-pad refresh) must pass the ids the first
+/// load delivered as `filter_ids`, so upstream answers something new.
+#[tokio::test]
+async fn home_feed_refresh_passes_previous_ids_in_filter_ids() {
+    let _guard = seam().await;
+    let server = MockServer::start().await;
+    mount_home(&server).await;
+    std::env::set_var("REDFRUIT_API_BASE", server.uri());
+
+    api::home_feed(1, None).await.expect("first load");
+    api::home_feed(1, None).await.expect("refresh");
+
+    let requests = recorded(&server).await;
+    let cells: Vec<&Request> = requests
+        .iter()
+        .filter(|r| r.url.path() == redfruit_engine::catalog::home::CELL_CHANGE_PATH)
+        .collect();
+    assert_eq!(2, cells.len(), "one cell/change read per page-1 load");
+    let filter_ids = query_of(cells[1], "filter_ids");
+    assert!(
+        filter_ids.contains("9001") && filter_ids.contains("8001"),
+        "refresh must filter the ids the previous load delivered; filter_ids={filter_ids}"
+    );
+
+    std::env::remove_var("REDFRUIT_API_BASE");
+}
+
+/// Bug 1: a failing `cell/change/v1` degrades to the tab cards instead of
+/// erroring the Home feed.
+#[tokio::test]
+async fn home_feed_falls_back_to_tab_when_cell_change_fails() {
+    let _guard = seam().await;
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path(redfruit_engine::catalog::home::TAB_PATH))
+        .respond_with(ResponseTemplate::new(200).set_body_string(HOME_TAB_BODY))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(redfruit_engine::catalog::home::CELL_CHANGE_PATH))
+        .respond_with(ResponseTemplate::new(500))
+        .mount(&server)
+        .await;
+    std::env::set_var("REDFRUIT_API_BASE", server.uri());
+
+    let page = api::home_feed(1, None).await.expect("tab fallback");
+    let ids: Vec<&str> = page.items.iter().map(|card| card.id.as_str()).collect();
+    assert_eq!(ids, ["8001", "8002"]);
+
+    std::env::remove_var("REDFRUIT_API_BASE");
+}
+
+/// Bug 4: page 2 must resume the board — upstream's `next_offset`, its
+/// `session_id`, and the delivered ids as `filter_ids` — instead of re-reading
+/// the same page forever.
+#[tokio::test]
+async fn ranking_continues_offset_session_and_seen_across_pages() {
+    let _guard = seam().await;
+    let server = MockServer::start().await;
+    // `ensure_guest` registers once on the shared engine; mock it.
+    Mock::given(method("POST"))
+        .and(path("/service/2/device_register/"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(
+            r#"{"device_id":"1914665926949008","install_id":"1914665927461008","device_token":"t"}"#,
+        ))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/reading/bookapi/bookmall/cell/change/v1/"))
+        .and(query_param("offset", "0"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(
+            r#"{"code":0,"data":{"has_more":true,"next_offset":10,"session_id":"sess-rank","cell_view":{"cell_data":[{"video_data":[{"series_id":"8801","series_title":"Rank One"},{"series_id":"8802","series_title":"Rank Two"}]}]}}}"#,
+        ))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/reading/bookapi/bookmall/cell/change/v1/"))
+        .and(query_param("offset", "10"))
+        .and(query_param("session_id", "sess-rank"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(
+            r#"{"code":0,"data":{"has_more":false,"next_offset":20,"session_id":"sess-rank","cell_view":{"cell_data":[{"video_data":[{"series_id":"8803","series_title":"Rank Three"}]}]}}}"#,
+        ))
+        .mount(&server)
+        .await;
+    std::env::set_var("REDFRUIT_API_BASE", server.uri());
+    std::env::set_var(
+        "REDFRUIT_DEVICE_BASE",
+        format!("{}/service/2/device_register/", server.uri()),
+    );
+
+    let page1 = api::ranking("all".into(), None, 1).await.expect("rank page 1");
+    let ids1: Vec<&str> = page1.items.iter().map(|card| card.id.as_str()).collect();
+    assert_eq!(ids1, ["8801", "8802"]);
+    assert!(page1.has_more);
+
+    let page2 = api::ranking("all".into(), None, 2).await.expect("rank page 2");
+    let ids2: Vec<&str> = page2.items.iter().map(|card| card.id.as_str()).collect();
+    assert_eq!(ids2, ["8803"]);
+
+    let requests = recorded(&server).await;
+    let second = requests
+        .iter()
+        .rev()
+        .find(|r| r.url.path() == "/reading/bookapi/bookmall/cell/change/v1/")
+        .expect("page 2 request");
+    assert_eq!("10", query_of(second, "offset"));
+    assert_eq!("sess-rank", query_of(second, "session_id"));
+    let filter_ids = query_of(second, "filter_ids");
+    assert!(
+        filter_ids.contains("8801"),
+        "page 2 must filter the ids page 1 delivered; filter_ids={filter_ids}"
+    );
+
+    std::env::remove_var("REDFRUIT_API_BASE");
+    std::env::remove_var("REDFRUIT_DEVICE_BASE");
+}
+
+/// Bug 6: page 2 must resume the vendor search session — the `next_offset` the
+/// first page echoed plus its `search_id` / `passback` tokens.
+#[tokio::test]
+async fn search_paginates_with_next_offset_search_id_and_passback() {
+    let _guard = seam().await;
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/service/2/device_register/"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(
+            r#"{"device_id":"1914665926949008","install_id":"1914665927461008","device_token":"t"}"#,
+        ))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/reading/bookapi/search/tab/v"))
+        .and(query_param("offset", "0"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(
+            r#"{"code":0,"search_tabs":[{"tab_type":"11","has_more":true,"next_offset":6,"search_id":"sid-1","passback":"pb-1","data":[{"video_data":[{"series_id":"7001","series_title":"完美 上部"}]},{"video_data":[{"series_id":"7002","series_title":"完美 之下"}]}]}]}"#,
+        ))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/reading/bookapi/search/tab/v"))
+        .and(query_param("offset", "6"))
+        .and(query_param("search_id", "sid-1"))
+        .and(query_param("passback", "pb-1"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(
+            r#"{"code":0,"search_tabs":[{"tab_type":"11","has_more":false,"next_offset":12,"search_id":"sid-1","passback":"pb-2","data":[{"video_data":[{"series_id":"7003","series_title":"完美 第三部"}]}]}]}"#,
+        ))
+        .mount(&server)
+        .await;
+    std::env::set_var("REDFRUIT_API_BASE", server.uri());
+    std::env::set_var(
+        "REDFRUIT_DEVICE_BASE",
+        format!("{}/service/2/device_register/", server.uri()),
+    );
+
+    let page1 = api::search("完美".into(), 1).await.expect("search page 1");
+    let ids1: Vec<&str> = page1.items.iter().map(|card| card.id.as_str()).collect();
+    assert_eq!(ids1, ["7001", "7002"]);
+    assert!(page1.has_more);
+    assert_eq!(page1.next_cursor.as_deref(), Some("6"));
+
+    let page2 = api::search("完美".into(), 2).await.expect("search page 2");
+    let ids2: Vec<&str> = page2.items.iter().map(|card| card.id.as_str()).collect();
+    assert_eq!(ids2, ["7003"]);
+
+    let requests = recorded(&server).await;
+    let second = requests
+        .iter()
+        .rev()
+        .find(|r| r.url.path() == "/reading/bookapi/search/tab/v")
+        .expect("page 2 request");
+    assert_eq!("6", query_of(second, "offset"));
+    assert_eq!("sid-1", query_of(second, "search_id"));
+    assert_eq!("pb-1", query_of(second, "passback"));
+
+    std::env::remove_var("REDFRUIT_API_BASE");
+    std::env::remove_var("REDFRUIT_DEVICE_BASE");
+}
+
+/// Bug 5: cloud history maps the upstream `title` / `cover_url` / `vid_index`,
+/// and a blank row is enriched best-effort from the detail endpoint while the
+/// rest of the list survives.
+#[tokio::test]
+async fn cloud_history_maps_title_cover_and_enriches_missing_rows() {
+    let _guard = seam().await;
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/reading/bookapi/read_progress/list/v1/"))
+        .and(header("cookie", "sid=hist"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(
+            r#"{"code":0,"data":{"list":[
+                {"book_id":"900","item_id":"e1","vid_index":3,"current_play_time":1000,"current_total_time":4000,"read_timestamp_ms":1700000000000,"title":"Cloud Drama","cover_url":"https://cdn.test/900.jpg"},
+                {"book_id":"901","item_id":"e2","current_play_time":10,"current_total_time":20,"read_timestamp_ms":1700000000}
+            ]}}"#,
+        ))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/reading/bookapi/multi-detail/v1/"))
+        .and(query_param("book_id", "901"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(
+            r#"{"code":0,"id":"901","series_title":"Detail Title","series_cover":"https://cdn.test/901.jpg","total_episodes":1,"episodes":[{"id":"e9","number":1,"title":"One"}]}"#,
+        ))
+        .mount(&server)
+        .await;
+    std::env::set_var("REDFRUIT_API_BASE", server.uri());
+    let credentials = serde_json::json!({ "cookie": "sid=hist" }).to_string();
+
+    let rows = api::cloud_history(credentials).await.expect("history");
+    assert_eq!(2, rows.len());
+    assert_eq!("Cloud Drama", rows[0].title);
+    assert_eq!("https://cdn.test/900.jpg", rows[0].cover_url);
+    assert_eq!(3, rows[0].vid_index);
+    // The blank row is enriched from the detail read, including the
+    // second-precision timestamp upstream may hand back.
+    assert_eq!("Detail Title", rows[1].title);
+    assert_eq!("https://cdn.test/901.jpg", rows[1].cover_url);
+    assert_eq!(1_700_000_000_000, rows[1].read_timestamp_ms);
+
+    std::env::remove_var("REDFRUIT_API_BASE");
 }

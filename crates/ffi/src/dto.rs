@@ -200,6 +200,12 @@ pub struct CloudProgressDto {
     pub total_ms: u64,
     pub progress_rate: f64,
     pub read_timestamp_ms: i64,
+    /// Drama title the cloud list carries (blank upstream rows are enriched
+    /// best-effort on the Rust side).
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub cover_url: String,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Library tabs: local Drift rows never mix with cloud rows.
+// Library tabs: local Drift rows never mix with cloud rows. Signing in opens
+// on the Account shelf; cloud history rows carry real titles and covers.
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:redfruit_tv/bridge/dto.dart';
 import 'package:redfruit_tv/data/secure_store.dart';
 import 'package:redfruit_tv/features/library/library_screen.dart';
 
@@ -36,6 +38,17 @@ void main() {
 
       await h.pump(tester, const LibraryScreen());
 
+      // Signed-in default: the Library opens on the Account shelf, so cloud
+      // favourites load without a manual tab switch.
+      expect(find.text('Fake Drama One'), findsOneWidget);
+      expect(find.text('Local Fave One'), findsNothing);
+      expect(h.bridge.callCount('cloud_favorites'), greaterThanOrEqualTo(1));
+
+      // The Local tab keeps Drift rows only.
+      await tester.tap(
+        find.byKey(const ValueKey<String>('library-tab-local')),
+      );
+      await tester.pumpAndSettle();
       // Local / Favorites shows Drift rows only.
       expect(find.text('Local Fave One'), findsOneWidget);
       expect(find.text('Fake Drama One'), findsNothing);
@@ -119,6 +132,65 @@ void main() {
         ),
         '/player/local-2/local-2-e1?startMs=42000',
       );
+    },
+  );
+
+  testWidgets(
+    'library_cloud_history_shows_real_titles_and_covers',
+    (WidgetTester tester) async {
+      final h = TestHarness(
+        secureStore: InMemorySecureStore('cookie=fake-session'),
+      );
+      h.bridge.responses['cloud_history'] = <CloudProgressDto>[
+        CloudProgressDto(
+          seriesId: '900',
+          episodeId: 'e1',
+          vidIndex: 3,
+          currentPlayMs: 1000,
+          totalMs: 4000,
+          progressRate: 0.25,
+          readTimestampMs: 1700000000000,
+          title: 'Cloud Drama',
+          coverUrl: 'https://cdn.test/900.jpg',
+        ),
+        // A row upstream left blank falls back to the series id as its label.
+        CloudProgressDto(
+          seriesId: '901',
+          episodeId: 'e2',
+          vidIndex: 0,
+          currentPlayMs: 10,
+          totalMs: 20,
+          progressRate: 0.5,
+          readTimestampMs: 1700000000000,
+          title: '',
+          coverUrl: '',
+        ),
+      ];
+
+      await h.pump(tester, const LibraryScreen());
+
+      await tester.tap(
+        find.byKey(const ValueKey<String>('library-sub-cloud-history')),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Cloud Drama'), findsOneWidget);
+      expect(find.text('901'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'library_cloud_failure_surfaces_the_error_card',
+    (WidgetTester tester) async {
+      final h = TestHarness(
+        secureStore: InMemorySecureStore('cookie=fake-session'),
+      );
+      h.bridge.failWith('cloud_favorites');
+
+      await h.pump(tester, const LibraryScreen());
+
+      // The signed-in default (Account) is where the failure is visible.
+      expect(find.text('Something went wrong'), findsOneWidget);
+      expect(find.text('Fake Drama One'), findsNothing);
     },
   );
 }

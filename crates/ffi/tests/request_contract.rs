@@ -538,7 +538,7 @@ async fn discover_feed_paginates_with_top_level_offset_and_session() {
         .and(path(vendor::DISCOVER_LANDPAGE_PATH))
         .and(wiremock::matchers::body_partial_json(serde_json::json!({
             "offset": 0,
-            "limit": 18,
+            "limit": 36,
             "session_id": ""
         })))
         .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
@@ -560,7 +560,7 @@ async fn discover_feed_paginates_with_top_level_offset_and_session() {
         .and(path(vendor::DISCOVER_LANDPAGE_PATH))
         .and(wiremock::matchers::body_partial_json(serde_json::json!({
             "offset": 18,
-            "limit": 18,
+            "limit": 36,
             "session_id": "sess-p1"
         })))
         .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({

@@ -55,7 +55,7 @@ class _DiscoverScreenState extends ConsumerState<DiscoverScreen> {
 
   void _onGridScroll() {
     if (_disposing || !_gridScrollController.hasClients) return;
-    if (_gridScrollController.position.extentAfter >= 600) return;
+    if (_gridScrollController.position.extentAfter >= 1400) return;
     final state = ref.read(discoverControllerProvider);
     if (state.status != DiscoverStatus.ready ||
         !state.hasMore ||
@@ -266,10 +266,22 @@ class _DiscoverScreenState extends ConsumerState<DiscoverScreen> {
         final cardWidth = math.max(cellWidth - 20, 40.0);
         final cardHeight = math.max(cellHeight - 20, 40.0);
         // A filtered page that matched nothing still needs a way to reach the
-        // next page, so the tile doubles as that affordance.
+        // next page, so the tile doubles as that affordance; while auto-fill
+        // is running it also doubles as the visible progress indicator.
         final showLoadMore =
-            state.loadMoreFailed || (cards.isEmpty && state.hasMore);
+            state.loadMoreFailed ||
+            state.loadingMore ||
+            (cards.isEmpty && state.hasMore);
         final itemCount = cards.length + (showLoadMore ? 1 : 0);
+
+        // A first page shorter than the viewport never scrolls, so the scroll
+        // listener never fires; top the grid up from a post-frame check.
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (_disposing || !_gridScrollController.hasClients) return;
+          if (state.status != DiscoverStatus.ready) return;
+          if (_gridScrollController.position.maxScrollExtent > 200) return;
+          unawaited(_controller.ensureViewportFilled());
+        });
 
         return GridView.builder(
           key: const ValueKey<String>('discover-grid'),

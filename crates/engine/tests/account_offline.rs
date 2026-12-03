@@ -430,3 +430,173 @@ fn parse_passport_profile_parses_v2_and_rejects_errors() {
     let zero_id = r#"{"data":{"user_id":0,"user_id_str":"0","screen_name":"Guest"},"message":"success"}"#;
     assert!(parse_passport_profile(zero_id).is_err());
 }
+
+/// Bug 5: the signed cloud endpoints answer `data.video_shelf_info.video_list`
+/// (and friends) — not the legacy root `video_shelf_info` — and rows may nest
+/// the usable object under `video_data` / `book_info` with alternate field
+/// spellings (`book_name`, `thumb_url`, integer ids).
+#[test]
+fn favorites_parse_the_live_bookshelf_shapes() {
+    use redfruit_engine::social::account::favorites;
+
+    // Live shape: `data.video_shelf_info.video_list` with a nested `video_data`.
+    let live = r#"{"code":0,"data":{"video_shelf_info":{"video_list":[
+        {"book_id":7701,"video_data":{"book_name":"云上短剧","thumb_url":"https:\\/\\/cdn.test\\/7701.jpg","current_play_time":12345}},
+        {"series_id":"7702","book_info":{"series_title":"第二季","series_cover":"https://cdn.test/7702.jpg"}}
+    ]}}}"#;
+    let rows = favorites(live).expect("live shape parses");
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0].id, "7701");
+    assert_eq!(rows[0].title, "云上短剧");
+    assert_eq!(rows[0].cover_url, "https://cdn.test/7701.jpg");
+    assert_eq!(rows[0].progress_ms, 12345);
+    assert_eq!(rows[1].id, "7702");
+    assert_eq!(rows[1].title, "第二季");
+    assert_eq!(rows[1].cover_url, "https://cdn.test/7702.jpg");
+
+    // `data.bookshelf_list` with `bookshelf_thumb_url`.
+    let bookshelf = r#"{"code":0,"data":{"bookshelf_list":[
+        {"book_id":"8801","book_name":"书架剧","bookshelf_thumb_url":"https:\\u002F\\u002Fcdn.test\\u002F8801.jpg"}
+    ]}}"#;
+    let rows = favorites(bookshelf).expect("bookshelf parses");
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].id, "8801");
+    assert_eq!(rows[0].title, "书架剧");
+    assert_eq!(rows[0].cover_url, "https://cdn.test/8801.jpg");
+
+    // `data.list` fallback and rows without a usable id are skipped.
+    let list = r#"{"code":0,"data":{"list":[
+        {"id":9901,"title":"列表剧","cover":"https://cdn.test/9901.jpg"},
+        {"title":"没有id"}
+    ]}}"#;
+    let rows = favorites(list).expect("list parses");
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].id, "9901");
+}
+
+/// Bug 5: a non-zero `code` / `err_no` / `error_code` is an upstream rejection,
+/// never an empty success.
+#[test]
+fn cloud_parsers_reject_a_non_zero_code() {
+    use redfruit_engine::error::EngineError;
+    use redfruit_engine::social::account::{favorites, history, reservations};
+
+    for body in [
+        r#"{"code":1005,"message":"PARAM_INVALID"}"#,
+        r#"{"err_no":13,"data":{}}"#,
+        r#"{"error_code":"8","data":{}}"#,
+    ] {
+        assert!(matches!(
+            favorites(body),
+            Err(EngineError::UpstreamRejected { .. })
+        ));
+        assert!(matches!(
+            history(body),
+            Err(EngineError::UpstreamRejected { .. })
+        ));
+        assert!(matches!(
+            reservations(body, true),
+            Err(EngineError::UpstreamRejected { .. })
+        ));
+    }
+}
+
+/// Bug 5: history rows carry `vid_index`, `title`, `cover_url`, integer id
+/// spellings, `episode_index` / `vid` aliases and seconds-epoch timestamps.
+#[test]
+fn history_parses_the_live_progress_shapes() {
+    use redfruit_engine::social::account::history;
+
+    // Live shape: `data.list` with integer ids, `vid_index` and `update_time`
+    // in seconds (lifted to milliseconds).
+    let live = r#"{"code":0,"data":{"list":[
+        {
+            "book_id":7701,
+            "item_id":"e12",
+            "vid_index":12,
+            "current_play_time":3000,
+            "total_time":90000,
+            "update_time":1700000000,
+            "series_title":"云上短剧",
+            "series_cover":"https:\\/\\/cdn.test\\/7701.jpg"
+        },
+        {
+            "series_id":7702,
+            "video_id":"e03",
+            "episode_index":3,
+            "progress_ms":1500,
+            "duration_ms":60000,
+            "read_time":1700000000000,
+            "book_name":"别的剧",
+            "thumb_url":"https://cdn.test/7702.jpg"
+        },
+        {"current_play_time":100}
+    ]}}"#;
+    let rows = history(live).expect("live shape parses");
+    assert_eq!(rows.len(), 2, "rows without a book id are skipped");
+
+    let first = &rows[0];
+    assert_eq!(first.book_id, "7701");
+    assert_eq!(first.item_id, "e12");
+    assert_eq!(first.vid_index, 12);
+    assert_eq!(first.current_play_time, 3000);
+    assert_eq!(first.current_total_time, 90000);
+    assert_eq!(first.read_timestamp_ms, 1_700_000_000_000, "seconds → ms");
+    assert_eq!(first.title, "云上短剧");
+    assert_eq!(first.cover_url, "https://cdn.test/7701.jpg");
+
+    let second = &rows[1];
+    assert_eq!(second.book_id, "7702");
+    assert_eq!(second.item_id, "e03");
+    assert_eq!(second.vid_index, 3);
+    assert_eq!(second.current_play_time, 1500);
+    assert_eq!(second.current_total_time, 60000);
+    assert_eq!(second.read_timestamp_ms, 1_700_000_000_000, "ms stays ms");
+    assert_eq!(second.title, "别的剧");
+    assert_eq!(second.cover_url, "https://cdn.test/7702.jpg");
+}
+
+/// Bug 5: `CloudProgress` deserializes legacy payloads without the new
+/// `vid_index` / `title` / `cover_url` fields (`#[serde(default)]`).
+#[test]
+fn cloud_progress_defaults_new_fields() {
+    use redfruit_engine::social::account::CloudProgress;
+    let legacy: CloudProgress = serde_json::from_str(
+        r#"{"book_id":"b1","item_id":"i1","current_play_time":5,"current_total_time":10,"read_timestamp_ms":1700000000000}"#,
+    )
+    .expect("legacy payload deserializes");
+    assert_eq!(legacy.vid_index, 0);
+    assert!(legacy.title.is_empty());
+    assert!(legacy.cover_url.is_empty());
+}
+
+/// Bug 5: reservations read `data.subscribe_list`, keep rows without an
+/// online flag, and filter flagged rows against the `online` argument.
+#[test]
+fn reservations_filter_online_status() {
+    use redfruit_engine::social::account::reservations;
+
+    let body = r#"{"code":0,"data":{"subscribe_list":[
+        {"book_id":"8801","is_online":true,"title":"已上线","cover_url":"https://cdn.test/8801.jpg"},
+        {"book_id":"8802","is_online":0,"title":"未上线","thumb_url":"https://cdn.test/8802.jpg"},
+        {"book_id":"8803","title":"没有标志"},
+        {"book_id":"8804","upcoming":"1","title":"即将上线"}
+    ]}}"#;
+
+    // `online = true`: rows whose online flag is truthy, plus unflagged rows
+    // (the list itself decides for them).
+    let online = reservations(body, true).expect("online list parses");
+    assert_eq!(
+        online.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(),
+        vec!["8801", "8803", "8804"]
+    );
+
+    // `online = false`: the not-yet-online rows, plus unflagged rows.
+    let offline = reservations(body, false).expect("upcoming list parses");
+    assert_eq!(
+        offline.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(),
+        vec!["8802", "8803"]
+    );
+    assert_eq!(offline[1].title, "没有标志");
+    assert_eq!(offline[0].cover_url, "https://cdn.test/8802.jpg");
+}

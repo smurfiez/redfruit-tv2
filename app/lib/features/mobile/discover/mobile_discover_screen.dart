@@ -28,7 +28,7 @@ class MobileDiscoverScreen extends ConsumerStatefulWidget {
 
 class _MobileDiscoverScreenState extends ConsumerState<MobileDiscoverScreen> {
   /// Distance from the end of the grid that triggers the next page.
-  static const double _loadMoreThreshold = 400;
+  static const double _loadMoreThreshold = 900;
 
   final ScrollController _scroll = ScrollController();
 
@@ -67,7 +67,7 @@ class _MobileDiscoverScreenState extends ConsumerState<MobileDiscoverScreen> {
 
   /// Deferred check so a first page shorter than the viewport still paginates.
   void _scheduleLoadMoreIfNeeded(int index, int count) {
-    if (index < count - 3 || _loadMoreScheduled) return;
+    if (index < count - 6 || _loadMoreScheduled) return;
     _loadMoreScheduled = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _loadMoreScheduled = false;

@@ -403,8 +403,8 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
         final CloudProgressDto row = rows[index];
         return _HistoryRow(
           rowKey: ValueKey<String>('library-cloud-history-${row.seriesId}'),
-          title: row.seriesId,
-          coverUrl: '',
+          title: row.title.isNotEmpty ? row.title : row.seriesId,
+          coverUrl: row.coverUrl,
           resumeLabel: l10n.libraryResumeBadge,
           positionLabel: _mmss(row.currentPlayMs),
           onOpen: () => _openPlayer(

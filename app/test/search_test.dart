@@ -9,6 +9,7 @@ import 'package:redfruit_tv/bridge/dto.dart';
 import 'package:redfruit_tv/core/fake_bridge.dart';
 import 'package:redfruit_tv/core/lan_ip.dart';
 import 'package:redfruit_tv/data/settings_store.dart';
+import 'package:redfruit_tv/features/search/search_controller.dart';
 import 'package:redfruit_tv/features/search/search_screen.dart';
 import 'package:redfruit_tv/features/search/tv_keyboard.dart';
 
@@ -20,6 +21,66 @@ Future<void> _tapKey(WidgetTester tester, String key) async {
   expect(finder, findsOneWidget, reason: 'missing key $key');
   await tester.tap(finder);
   await tester.pump();
+}
+
+SeriesCardDto _resultCard(String id) => SeriesCardDto(
+  id: id,
+  title: 'Result $id',
+  coverUrl: 'https://cdn.test/$id.jpg',
+  badge: '10 ep',
+  tags: const <String>[],
+  episodeCount: 10,
+  upcoming: false,
+);
+
+/// Page 1 holds only 6 hits but claims more pages: the first screen must fill
+/// itself by prefetching page 2 right after submit.
+class _ShortFirstPageSearchBridge extends FakeBridge {
+  @override
+  Future<CatalogPageDto> search({required String query, required int page}) {
+    if (!failures.containsKey('search')) {
+      respond(
+        'search',
+        CatalogPageDto(
+          items: page == 1
+              ? <SeriesCardDto>[
+                  for (var i = 0; i < 6; i++) _resultCard('short-$i'),
+                ]
+              : <SeriesCardDto>[
+                  for (var i = 6; i < 14; i++) _resultCard('short-$i'),
+                ],
+          page: page,
+          hasMore: page == 1,
+        ),
+      );
+    }
+    return super.search(query: query, page: page);
+  }
+}
+
+/// Simulates the upstream bug where the search envelope echoes page 1 while
+/// still serving fresh (unique) pages: the requested page must advance.
+class _EchoPageOneSearchBridge extends FakeBridge {
+  int requests = 0;
+
+  @override
+  Future<CatalogPageDto> search({required String query, required int page}) {
+    if (!failures.containsKey('search')) {
+      requests += 1;
+      final int start = (requests - 1) * 12;
+      respond(
+        'search',
+        CatalogPageDto(
+          items: <SeriesCardDto>[
+            for (var i = 0; i < 12; i++) _resultCard('echo-${start + i}'),
+          ],
+          page: 1,
+          hasMore: requests < 3,
+        ),
+      );
+    }
+    return super.search(query: query, page: page);
+  }
 }
 
 /// Whether the remote's primary focus lives inside the widget keyed [key].
@@ -271,6 +332,128 @@ void main() {
       isTrue,
       reason: 'D-pad DOWN from the TextField must reach search-ime-submit',
     );
+
+    await h.show(tester, const SizedBox.shrink());
+  });
+
+  testWidgets('search_short_first_page_auto_prefetches_page_2', (tester) async {
+    final _ShortFirstPageSearchBridge bridge = _ShortFirstPageSearchBridge();
+    final TestHarness h = TestHarness(
+      bridge: bridge,
+      extraOverrides: <Override>[
+        lanIpv4Provider.overrideWith((Ref ref) async => null),
+      ],
+    );
+    await h.pump(tester, const SearchScreen());
+
+    for (final String letter in <String>['F', 'A', 'K', 'E']) {
+      await _tapKey(tester, 'search-key-$letter');
+    }
+    await _tapKey(tester, 'search-key-submit');
+    await tester.pumpAndSettle();
+
+    // Only 6 hits came back with hasMore: page 2 was pulled automatically.
+    expect(h.bridge.callCount('search'), 2);
+    expect(h.bridge.callsTo('search').toList()[1].args['page'], 2);
+
+    final SearchState state = h.container.read(searchControllerProvider);
+    expect(state.results, hasLength(14));
+    expect(state.page, 2);
+    expect(state.hasMore, isFalse);
+    expect(
+      find.byKey(const ValueKey<String>('search-loading-more')),
+      findsNothing,
+      reason: 'the progress tile must disappear once the prefetch settles',
+    );
+
+    await h.show(tester, const SizedBox.shrink());
+  });
+
+  testWidgets('search_loadMore_advances_past_stuck_upstream_page', (
+    tester,
+  ) async {
+    final _EchoPageOneSearchBridge bridge = _EchoPageOneSearchBridge();
+    final TestHarness h = TestHarness(
+      bridge: bridge,
+      extraOverrides: <Override>[
+        lanIpv4Provider.overrideWith((Ref ref) async => null),
+      ],
+    );
+    await h.pump(tester, const SearchScreen());
+
+    final SearchQueryController controller = h.container.read(
+      searchControllerProvider.notifier,
+    );
+    await controller.submit(query: 'fake');
+    // 12 hits: not a short page, so no auto-prefetch fires.
+    expect(h.bridge.callCount('search'), 1);
+
+    // Upstream keeps echoing page 1; the requested page must still advance.
+    await controller.loadMore();
+    await controller.loadMore();
+    expect(
+      h.bridge.callsTo('search').map((call) => call.args['page']),
+      <Object>[1, 2, 3],
+    );
+
+    final SearchState state = h.container.read(searchControllerProvider);
+    expect(state.page, 3);
+    expect(state.results, hasLength(36));
+    expect(state.hasMore, isFalse);
+
+    // Past the last page, loadMore is a no-op.
+    await controller.loadMore();
+    expect(h.bridge.callCount('search'), 3);
+
+    await h.show(tester, const SizedBox.shrink());
+  });
+
+  testWidgets('search_duplicate_only_page_stops_pagination', (tester) async {
+    final FakeBridge bridge = FakeBridge();
+    bridge.respond(
+      'search',
+      CatalogPageDto(
+        items: <SeriesCardDto>[
+          for (var i = 0; i < 12; i++) _resultCard('dup-$i'),
+        ],
+        page: 1,
+        hasMore: true,
+      ),
+    );
+    final TestHarness h = TestHarness(
+      bridge: bridge,
+      extraOverrides: <Override>[
+        lanIpv4Provider.overrideWith((Ref ref) async => null),
+      ],
+    );
+    await h.pump(tester, const SearchScreen());
+
+    final SearchQueryController controller = h.container.read(
+      searchControllerProvider.notifier,
+    );
+    await controller.submit(query: 'fake');
+
+    // Page 2 repeats page 1's ids: a duplicate-only batch is the end, even
+    // though upstream still claims has_more.
+    bridge.respond(
+      'search',
+      CatalogPageDto(
+        items: <SeriesCardDto>[
+          for (var i = 0; i < 12; i++) _resultCard('dup-$i'),
+        ],
+        page: 2,
+        hasMore: true,
+      ),
+    );
+    await controller.loadMore();
+
+    final SearchState state = h.container.read(searchControllerProvider);
+    expect(state.results, hasLength(12), reason: 'duplicates are deduplicated');
+    expect(state.hasMore, isFalse);
+    expect(h.bridge.callCount('search'), 2);
+
+    await controller.loadMore();
+    expect(h.bridge.callCount('search'), 2, reason: 'no refetch past the end');
 
     await h.show(tester, const SizedBox.shrink());
   });

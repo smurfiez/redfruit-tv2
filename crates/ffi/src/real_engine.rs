@@ -15,10 +15,11 @@ use redfruit_engine::catalog::home::{
     categories_from, cell_flow_from, discover_page, home_cell_feed, CellFlow, CELL_CHANGE_PATH,
     TAB_PATH,
 };
-use redfruit_engine::catalog::ranking::{rank_selector_from, ranking_page};
+use redfruit_engine::catalog::ranking::{rank_selector_from, rank_session_from, ranking_page};
+use redfruit_engine::catalog::search::{prioritize, search_page, SearchKind};
 use redfruit_engine::catalog::suggest::suggest_from;
 use redfruit_engine::catalog::vendor;
-use redfruit_engine::catalog::{detail_merge, home_feed, search_feed, CatalogHosts};
+use redfruit_engine::catalog::{detail_merge, home_feed, CatalogHosts};
 use redfruit_engine::crypto::media_crypto::{decrypt, prepare, Prepared};
 use redfruit_engine::crypto::VIDEO_UA;
 use redfruit_engine::error::EngineError;
@@ -206,6 +207,12 @@ pub struct RealEngine {
     catalog_cookie: RwLock<String>,
     /// Anonymous guest identity the search endpoints validate, registered lazily.
     guest: tokio::sync::Mutex<Option<BTreeMap<String, String>>>,
+    /// Ranking continuation state: offset, session id and delivered ids so
+    /// page 2+ resumes the same board instead of restarting it.
+    rank_cursor: tokio::sync::Mutex<RankCursor>,
+    /// Search continuation state for the current query (`next_offset`,
+    /// `search_id`, `passback`).
+    search_cursor: tokio::sync::Mutex<SearchCursor>,
 }
 
 /// Paging state for the single-column feed.
@@ -213,6 +220,31 @@ pub struct RealEngine {
 struct FeedCursor {
     offset: i64,
     seen: Vec<String>,
+    /// Ids delivered since launch, bounded, that survive a page-1 refresh so
+    /// the chained `cell/change/v1` can filter them out (`filter_ids`).
+    recent_seen: VecDeque<String>,
+}
+
+/// Home refreshes keep this many recent ids for the `filter_ids` ask.
+const RECENT_SEEN_LIMIT: usize = 60;
+
+/// Ranking continuation state (`RankPageState`).
+#[derive(Default)]
+struct RankCursor {
+    board: String,
+    sub_board: String,
+    next_offset: i64,
+    session_id: String,
+    seen: Vec<String>,
+}
+
+/// Search continuation state (`SearchSession`).
+#[derive(Default)]
+struct SearchCursor {
+    query: String,
+    next_offset: i64,
+    search_id: String,
+    passback: String,
 }
 
 impl std::fmt::Debug for RealEngine {
@@ -271,6 +303,8 @@ impl RealEngine {
             feed_cursor: tokio::sync::Mutex::new(FeedCursor::default()),
             catalog_cookie: RwLock::new(String::new()),
             guest: tokio::sync::Mutex::new(None),
+            rank_cursor: tokio::sync::Mutex::new(RankCursor::default()),
+            search_cursor: tokio::sync::Mutex::new(SearchCursor::default()),
         })
     }
 
@@ -304,10 +338,6 @@ impl RealEngine {
 
     fn device_url(&self) -> String {
         std::env::var("REDFRUIT_DEVICE_BASE").unwrap_or_else(|_| self.device_base.clone())
-    }
-
-    fn url(&self, path: &str) -> String {
-        format!("{}{}", self.api_base().trim_end_matches('/'), path)
     }
 
     /// Catalog host rotation, or the single override host when
@@ -449,6 +479,33 @@ impl RealEngine {
 
     fn device_snapshot(&self) -> BTreeMap<String, String> {
         self.device.read().expect("device lock").clone()
+    }
+
+    /// The registered identity the home feed may attach (`ContentRepository`
+    /// carries the registered device on its catalog calls).
+    ///
+    /// Offline tests point `REDFRUIT_API_BASE` at a local mock, so they stay
+    /// anonymous instead of touching the live device-registration server. On a
+    /// live run a persisted registration wins; otherwise the guest flow
+    /// registers once, and a transient registration failure degrades to an
+    /// anonymous request — never to the vendor placeholder pair, which upstream
+    /// answers with `110 ILLEGAL_ACCESS`.
+    async fn registered_catalog_identity(&self) -> BTreeMap<String, String> {
+        if std::env::var("REDFRUIT_API_BASE")
+            .map(|base| !base.trim().is_empty())
+            .unwrap_or(false)
+        {
+            return BTreeMap::new();
+        }
+        if let Some(identity) = self.device_identity() {
+            let mut map = BTreeMap::new();
+            map.insert("device_id".to_string(), identity.device_id);
+            map.insert("iid".to_string(), identity.install_id);
+            map.insert("cdid".to_string(), identity.cdid);
+            map.insert("openudid".to_string(), identity.openudid);
+            return map;
+        }
+        self.ensure_guest().await.unwrap_or_default()
     }
 
     /// Headers layered on top of the catalog defaults: the registered cookie.
@@ -606,6 +663,44 @@ fn to_page(dto: redfruit_engine::CatalogPage) -> CatalogPageDto {
         page: dto.page,
         next_cursor: dto.next_cursor,
         has_more: dto.has_more,
+    }
+}
+
+/// Merge the chained `cell/change/v1` cards ahead of the tab bootstrap, keeping
+/// the first occurrence of every id so index 0 is always a fresh recommendation.
+fn merge_leading(
+    dynamic: Vec<redfruit_engine::catalog::SeriesCard>,
+    bootstrap: Vec<redfruit_engine::catalog::SeriesCard>,
+) -> Vec<redfruit_engine::catalog::SeriesCard> {
+    let mut merged: Vec<redfruit_engine::catalog::SeriesCard> = Vec::new();
+    for card in dynamic.into_iter().chain(bootstrap) {
+        if !card.id.is_empty() && merged.iter().any(|seen| seen.id == card.id) {
+            continue;
+        }
+        merged.push(card);
+    }
+    merged
+}
+
+/// Record the cards this page delivered: they join the per-board `seen` filter
+/// and the bounded refresh ring (`RecommendationFeed` keeps its own history).
+fn remember_delivered(
+    slot: &mut FeedCursor,
+    cards: &[redfruit_engine::catalog::SeriesCard],
+) {
+    for card in cards {
+        if card.id.is_empty() {
+            continue;
+        }
+        if !slot.seen.contains(&card.id) {
+            slot.seen.push(card.id.clone());
+        }
+        if !slot.recent_seen.iter().any(|seen| seen == &card.id) {
+            slot.recent_seen.push_back(card.id.clone());
+            while slot.recent_seen.len() > RECENT_SEEN_LIMIT {
+                slot.recent_seen.pop_front();
+            }
+        }
     }
 }
 
@@ -1433,9 +1528,33 @@ impl RealEngine {
         bail!("account credentials carry no cookie — sign in again")
     }
 
-    async fn cloud_get(&self, path: &str, cookie: &str) -> anyhow::Result<String> {
-        let url = self.url(path);
-        let headers = [("Cookie".to_string(), cookie.to_string())];
+    /// Signed catalog GET carrying the account cookie (`CloudAccount` reads).
+    ///
+    /// The account endpoints validate the same signed device fingerprint the
+    /// content endpoints do, so an unsigned request answers a blank `200`. The
+    /// cookie rides on top of the signer headers. Offline tests point
+    /// `REDFRUIT_API_BASE` at a mock and reuse the device snapshot; a live run
+    /// registers the guest identity once.
+    async fn signed_cloud_get(
+        &self,
+        path: &str,
+        extra: &[(&str, String)],
+        cookie: &str,
+    ) -> anyhow::Result<String> {
+        let device = self.cloud_device().await;
+        let mut pairs = vendor::catalog_params(&device, now_ms());
+        pairs.push(("user_is_login".to_string(), "1".to_string()));
+        for (key, value) in extra {
+            pairs.push(((*key).to_string(), value.clone()));
+        }
+        let device: Vec<(String, String)> =
+            device.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+        let base = format!("{}{}", self.api_base().trim_end_matches('/'), path);
+        let (url, mut headers) = {
+            let signer = vendor::signer(&device);
+            vendor::signed_get_pairs(&signer, &base, &pairs, &device)
+        };
+        headers.push(("Cookie".to_string(), cookie.to_string()));
         let fetch = RequestScope::foreground()
             .sign_and_fetch_with(&self.client, &url, None, &headers)
             .await
@@ -1446,14 +1565,46 @@ impl RealEngine {
         Ok(fetch.text)
     }
 
-    async fn cloud_post(&self, path: &str, cookie: &str, payload: &str) -> anyhow::Result<String> {
-        let url = self.url(path);
-        let headers = [("Cookie".to_string(), cookie.to_string())];
+    /// [`signed_cloud_get`] for the progress/subscribe POSTs.
+    async fn signed_cloud_post(
+        &self,
+        path: &str,
+        extra: &[(&str, String)],
+        cookie: &str,
+        payload: &str,
+    ) -> anyhow::Result<String> {
+        let device = self.cloud_device().await;
+        let mut pairs = vendor::catalog_params(&device, now_ms());
+        pairs.push(("user_is_login".to_string(), "1".to_string()));
+        for (key, value) in extra {
+            pairs.push(((*key).to_string(), value.clone()));
+        }
+        let device: Vec<(String, String)> =
+            device.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+        let base = format!("{}{}", self.api_base().trim_end_matches('/'), path);
+        let (url, mut headers) = {
+            let signer = vendor::signer(&device);
+            vendor::signed_post(&signer, &base, &pairs, payload, &device)
+        };
+        headers.push(("Cookie".to_string(), cookie.to_string()));
         let fetch = RequestScope::foreground()
             .sign_and_fetch_with(&self.client, &url, Some(payload), &headers)
             .await
             .map_err(engine_error_to_anyhow)?;
         Ok(fetch.text)
+    }
+
+    /// The identity account calls sign with: the persisted registration on a
+    /// live run, the raw device snapshot in offline tests (which point
+    /// `REDFRUIT_API_BASE` at a mock and must not hit the registration server).
+    async fn cloud_device(&self) -> BTreeMap<String, String> {
+        if std::env::var("REDFRUIT_API_BASE")
+            .map(|base| !base.trim().is_empty())
+            .unwrap_or(false)
+        {
+            return self.device_snapshot();
+        }
+        self.ensure_guest().await.unwrap_or_else(|_| self.device_snapshot())
     }
 }
 
@@ -1503,24 +1654,98 @@ impl EngineApi for RealEngine {
             // The vendor rejects a bare path with `100103 PARAM_INVALID`; the
             // parameter set, paging pair and hosts all come from `catalog::vendor`.
             let page = page.max(1);
+            // The recommendation feed must stay anonymous when no registered
+            // identity exists: sending the vendor's static `device_id`/`iid`
+            // makes it answer `110 ILLEGAL_ACCESS` (`RecommendationFeed.kt:213`).
+            let identity = self.registered_catalog_identity().await;
+            let headers = vendor::catalog_headers(&self.catalog_extra_headers());
             if page == 1 {
-                // A fresh first screen restarts the continuation context.
+                // Bug 1: a fresh first screen restarts the continuation context,
+                // but the recent-ids ring survives so the chained
+                // `cell/change/v1` can filter the cards just delivered.
                 *self.feed_flow.lock().await = None;
-                let mut slot = self.feed_cursor.lock().await;
-                slot.offset = 0;
-                slot.seen.clear();
+                {
+                    let mut slot = self.feed_cursor.lock().await;
+                    slot.offset = 0;
+                    slot.seen = slot.recent_seen.iter().cloned().collect();
+                }
+
+                // 1. The `tab/v1` bootstrap screen.
+                let tab_params = vendor::tab_params(&identity, now_ms(), 0, "");
+                let tab_path =
+                    format!("{TAB_PATH}?{}", vendor::encode_query(&tab_params));
+                let tab_body = self
+                    .catalog_hosts()
+                    .fetch_text_with(&self.client, &tab_path, &headers)
+                    .await
+                    .map_err(engine_error_to_anyhow)?;
+                let bootstrap = home_feed(&tab_body).map_err(engine_error_to_anyhow)?;
+
+                // 2. The continuation flow the tab advertises decides whether
+                // one `cell/change/v1` read can lead the screen with dynamic
+                // recommendations instead of the same two pinned cards.
+                let flow = cell_flow_from(&tab_body);
+                *self.feed_flow.lock().await = flow.clone();
+                let mut items = bootstrap.items;
+                if let Some(flow) = flow.as_ref() {
+                    let (offset, filter_ids) = {
+                        let slot = self.feed_cursor.lock().await;
+                        let mut ids: Vec<String> =
+                            slot.recent_seen.iter().cloned().collect();
+                        for card in &items {
+                            if !card.id.is_empty() && !ids.contains(&card.id) {
+                                ids.push(card.id.clone());
+                            }
+                        }
+                        (items.len() as i64, ids)
+                    };
+                    let cell_params = vendor::cell_change_params(
+                        &identity,
+                        now_ms(),
+                        offset,
+                        flow,
+                        &filter_ids,
+                    );
+                    let cell_path =
+                        format!("{CELL_CHANGE_PATH}?{}", vendor::encode_query(&cell_params));
+                    // A transient `cell/change/v1` failure degrades to the
+                    // bootstrap screen; Home must never error on it.
+                    if let Ok(cell_body) = self
+                        .catalog_hosts()
+                        .fetch_text_with(&self.client, &cell_path, &headers)
+                        .await
+                    {
+                        if let Ok(dynamic) = home_cell_feed(&cell_body, 1) {
+                            if !dynamic.items.is_empty() {
+                                items = merge_leading(dynamic.items, items);
+                            }
+                        }
+                    }
+                }
+
+                // 3. Record the continuation state: the offset advances by the
+                // cards actually delivered and every delivered id joins `seen`
+                // and the refresh ring.
+                let delivered = items.len();
+                {
+                    let mut slot = self.feed_cursor.lock().await;
+                    remember_delivered(&mut slot, &items);
+                    slot.offset = slot.offset.saturating_add(delivered as i64);
+                }
+                return Ok(to_page(redfruit_engine::catalog::CatalogPage {
+                    items,
+                    page,
+                    next_cursor: bootstrap.next_cursor,
+                    has_more: bootstrap.has_more,
+                }));
             }
+
             let flow = self.feed_flow.lock().await.clone();
             let (offset, seen) = {
                 let slot = self.feed_cursor.lock().await;
                 (slot.offset, slot.seen.clone())
             };
             let session = cursor.unwrap_or_default();
-            // The recommendation feed must stay anonymous: sending the vendor's
-            // static `device_id`/`iid` makes it answer `110 ILLEGAL_ACCESS`
-            // (`RecommendationFeed.kt:213`). Only a *registered* identity may be
-            // attached here, which is the empty map until registration is wired.
-            let identity = BTreeMap::new();
             let params = match flow.as_ref() {
                 Some(flow) => vendor::cell_change_params(&identity, now_ms(), offset, flow, &seen),
                 None => vendor::tab_params(&identity, now_ms(), offset, &session),
@@ -1530,7 +1755,6 @@ impl EngineApi for RealEngine {
                 None => TAB_PATH,
             };
             let path = format!("{base}?{}", vendor::encode_query(&params));
-            let headers = vendor::catalog_headers(&self.catalog_extra_headers());
             let body = self
                 .catalog_hosts()
                 .fetch_text_with(&self.client, &path, &headers)
@@ -1549,12 +1773,8 @@ impl EngineApi for RealEngine {
             *self.feed_flow.lock().await = cell_flow_from(&body);
             {
                 let mut slot = self.feed_cursor.lock().await;
+                remember_delivered(&mut slot, &parsed.items);
                 slot.offset = slot.offset.saturating_add(parsed.items.len() as i64);
-                for card in &parsed.items {
-                    if !card.id.is_empty() && !slot.seen.contains(&card.id) {
-                        slot.seen.push(card.id.clone());
-                    }
-                }
             }
             Ok(to_page(parsed))
         })
@@ -1564,21 +1784,49 @@ impl EngineApi for RealEngine {
         Box::pin(async move {
             // `/search/tab/v` validates the guest identity and the full device
             // fingerprint; without them it answers `100103 PARAM_INVALID`.
+            let page = page.max(1);
+            // Bug 6: page 2+ must resume the vendor's search session — the
+            // `next_offset` the previous page echoed plus its `search_id` /
+            // `passback` tokens — instead of re-running the query from scratch.
+            let (offset, search_id, passback) = {
+                let mut slot = self.search_cursor.lock().await;
+                if page <= 1 || slot.query != query {
+                    *slot = SearchCursor {
+                        query: query.clone(),
+                        ..SearchCursor::default()
+                    };
+                }
+                (slot.next_offset, slot.search_id.clone(), slot.passback.clone())
+            };
             let guest = self.ensure_guest().await?;
-            let pairs = vendor::search_params(
+            let pairs = vendor::search_params_with_cursor(
                 &guest,
                 now_ms(),
                 &query,
                 20,
-                i64::from(page.max(1) - 1) * 20,
+                offset,
                 "11",
+                &search_id,
+                &passback,
             );
             let body = self
                 .signed_get_pairs("/reading/bookapi/search/tab/v", &pairs, &guest)
                 .await?;
-            search_feed(&body)
-                .map(to_page)
-                .map_err(engine_error_to_anyhow)
+            let mut found = search_page(&body, SearchKind::Short).map_err(engine_error_to_anyhow)?;
+            {
+                let mut slot = self.search_cursor.lock().await;
+                if slot.query == query {
+                    slot.next_offset = found
+                        .next_offset
+                        .unwrap_or(offset + found.items.len() as i64)
+                        .max(offset + found.items.len() as i64);
+                    slot.search_id = std::mem::take(&mut found.search_id);
+                    slot.passback = std::mem::take(&mut found.passback);
+                }
+            }
+            let mut catalog = found.into_catalog_page(page);
+            catalog.items = prioritize(catalog.items, &query);
+            Ok(to_page(catalog))
         })
     }
 
@@ -1945,7 +2193,10 @@ impl EngineApi for RealEngine {
                 }
                 None => (0, String::new()),
             };
-            let body = vendor::short_filter_body(offset, 18, &session_id);
+            // Bug 3: a 36-card page halves the round trips per scroll; upstream
+            // echoes `next_offset = offset + delivered`, so whatever size it
+            // actually serves still advances safely through the cursor.
+            let body = vendor::short_filter_body(offset, 36, &session_id);
             let pairs = vendor::catalog_params(&device, now_ms());
             let raw = self
                 .signed_post_text(vendor::DISCOVER_LANDPAGE_PATH, &pairs, &body, &device)
@@ -2047,22 +2298,58 @@ impl EngineApi for RealEngine {
             // The ranking page is a bookmall cell read; `board` selects the
             // outer content (`all` is the server default) and `sub_board`
             // selects the inner board (empty for the server default).
+            let page = page.max(1);
+            let sub = sub_board.as_deref().unwrap_or("");
+            // Bug 4: page 2+ must resume the board — the `next_offset` the
+            // previous page echoed plus its `session_id` and the ids already
+            // delivered (`filter_ids`) — instead of re-reading page 2 forever.
+            let (offset, session_id, seen) = {
+                let mut slot = self.rank_cursor.lock().await;
+                if page == 1 || slot.board != board || slot.sub_board != sub {
+                    *slot = RankCursor {
+                        board: board.clone(),
+                        sub_board: sub.to_string(),
+                        ..RankCursor::default()
+                    };
+                }
+                (slot.next_offset, slot.session_id.clone(), slot.seen.clone())
+            };
             let guest = self.ensure_guest().await?;
             let pairs = vendor::short_rank_params(
                 &guest,
                 now_ms(),
                 &board,
-                sub_board.as_deref().unwrap_or(""),
-                i64::from(page.max(1) - 1) * 20,
-                &[],
-                "",
+                sub,
+                offset,
+                &seen,
+                &session_id,
             );
             let body = self
                 .signed_get_pairs("/reading/bookapi/bookmall/cell/change/v1/", &pairs, &guest)
                 .await?;
-            ranking_page(&body, page)
-                .map(to_page)
-                .map_err(engine_error_to_anyhow)
+            let parsed = ranking_page(&body, page).map_err(engine_error_to_anyhow)?;
+            let next_session = rank_session_from(&body);
+            {
+                let mut slot = self.rank_cursor.lock().await;
+                // Only the cursor this page belongs to advances; an interleaved
+                // board switch restarts its own sequence on its next page 1.
+                if slot.board == board && slot.sub_board == sub {
+                    slot.next_offset = parsed
+                        .next_cursor
+                        .as_deref()
+                        .and_then(|raw| raw.parse::<i64>().ok())
+                        .unwrap_or(offset + parsed.items.len() as i64);
+                    if let Some(session) = next_session.filter(|session| !session.is_empty()) {
+                        slot.session_id = session;
+                    }
+                    for card in &parsed.items {
+                        if !card.id.is_empty() && !slot.seen.contains(&card.id) {
+                            slot.seen.push(card.id.clone());
+                        }
+                    }
+                }
+            }
+            Ok(to_page(parsed))
         })
     }
 
@@ -2589,7 +2876,7 @@ impl EngineApi for RealEngine {
         Box::pin(async move {
             let cookie = Self::cookie(&credentials_json)?;
             if let Ok(body) = self
-                .cloud_get("/reading/user/info/v1/?aid=8662", &cookie)
+                .signed_cloud_get("/reading/user/info/v1/", &[], &cookie)
                 .await
             {
                 if let Ok(profile) = parse_profile(&body) {
@@ -2627,10 +2914,7 @@ impl EngineApi for RealEngine {
         Box::pin(async move {
             let cookie = Self::cookie(&credentials_json)?;
             let body = self
-                .cloud_get(
-                    "/reading/bookapi/bookshelf/video/info/v1/?aid=8662",
-                    &cookie,
-                )
+                .signed_cloud_get("/reading/bookapi/bookshelf/video/info/v1/", &[], &cookie)
                 .await?;
             let items = parse_favorites(&body).map_err(engine_error_to_anyhow)?;
             Ok(items.into_iter().map(cloud_series_to_card).collect())
@@ -2644,15 +2928,33 @@ impl EngineApi for RealEngine {
         Box::pin(async move {
             let cookie = Self::cookie(&credentials_json)?;
             let body = self
-                .cloud_get("/reading/bookapi/read_progress/list/v1/?aid=8662", &cookie)
+                .signed_cloud_get("/reading/bookapi/read_progress/list/v1/", &[], &cookie)
                 .await?;
             let rows = parse_history(&body).map_err(engine_error_to_anyhow)?;
-            Ok(rows
-                .into_iter()
-                .map(|row| CloudProgressDto {
+            let mut out: Vec<CloudProgressDto> = Vec::with_capacity(rows.len());
+            // Rows upstream leaves blank still deserve a real title and poster:
+            // enrich the first ones best-effort from the detail endpoint (which
+            // reads `detail_cache` first). A deleted drama fails its own
+            // enrichment only — one bad row never blanks the whole list.
+            let mut enriched = 0usize;
+            for row in rows {
+                let mut title = row.title.clone();
+                let mut cover_url = row.cover_url.clone();
+                if (title.is_empty() || cover_url.is_empty()) && enriched < 20 {
+                    enriched += 1;
+                    if let Ok(detail) = self.series_detail(row.book_id.clone()).await {
+                        if title.is_empty() {
+                            title = detail.title;
+                        }
+                        if cover_url.is_empty() {
+                            cover_url = detail.cover_url;
+                        }
+                    }
+                }
+                out.push(CloudProgressDto {
                     series_id: row.book_id,
                     episode_id: row.item_id,
-                    vid_index: 0,
+                    vid_index: row.vid_index,
                     current_play_ms: row.current_play_time,
                     total_ms: row.current_total_time,
                     progress_rate: if row.current_total_time == 0 {
@@ -2661,8 +2963,11 @@ impl EngineApi for RealEngine {
                         row.current_play_time as f64 / row.current_total_time as f64
                     },
                     read_timestamp_ms: row.read_timestamp_ms as i64,
-                })
-                .collect())
+                    title,
+                    cover_url,
+                });
+            }
+            Ok(out)
         })
     }
 
@@ -2674,7 +2979,7 @@ impl EngineApi for RealEngine {
         Box::pin(async move {
             let cookie = Self::cookie(&credentials_json)?;
             let body = self
-                .cloud_get("/reading/user/subscribe/list/v0/?aid=8662", &cookie)
+                .signed_cloud_get("/reading/user/subscribe/list/v0/", &[], &cookie)
                 .await?;
             let items = parse_reservations(&body, online).map_err(engine_error_to_anyhow)?;
             Ok(items.into_iter().map(cloud_series_to_card).collect())
@@ -2696,8 +3001,9 @@ impl EngineApi for RealEngine {
                 "subscribe_source": 0,
             })
             .to_string();
-            self.cloud_post(
-                "/reading/bookapi/bookshelf/video/update/v1/?aid=8662",
+            self.signed_cloud_post(
+                "/reading/bookapi/bookshelf/video/update/v1/",
+                &[],
                 &cookie,
                 &payload,
             )
@@ -2720,8 +3026,9 @@ impl EngineApi for RealEngine {
                 "subscribe_source": 0,
             })
             .to_string();
-            self.cloud_post(
-                "/reading/bookapi/search/uncover_subscribe/v1/?aid=8662",
+            self.signed_cloud_post(
+                "/reading/bookapi/search/uncover_subscribe/v1/",
+                &[],
                 &cookie,
                 &payload,
             )
@@ -2753,8 +3060,9 @@ impl EngineApi for RealEngine {
                 "write_mode": 1,
             })
             .to_string();
-            self.cloud_post(
-                "/reading/bookapi/read_progress/upload/v1/?aid=8662",
+            self.signed_cloud_post(
+                "/reading/bookapi/read_progress/upload/v1/",
+                &[],
                 &cookie,
                 &payload,
             )

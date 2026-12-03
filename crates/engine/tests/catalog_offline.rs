@@ -417,10 +417,13 @@ fn search_returns_cards_and_legitimate_empty_json_returns_empty_ok() {
     assert!(page.has_more);
     assert_eq!(page.next_cursor.as_deref(), Some("20"));
 
-    // Prioritised: the requested title first, its other season second, unrelated hits gone.
+    // Prioritised: the requested title first, its other season second.
+    // Bug 6: the non-title server hit ("别的剧", 2002) is now KEPT and tier-
+    // ranked last (Tier 4, server order) instead of dropped, so genre/actor/
+    // trope queries like 霸总 still surface results.
     assert_eq!(
         page.items.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(),
-        vec!["2003", "2001"]
+        vec!["2003", "2001", "2002"]
     );
     let season_two = page
         .items
@@ -989,4 +992,289 @@ fn card_from_parses_category_schema_array_form_with_dedupe_and_cap() {
         "category_schema": "{\"name\":\"成长\"}",
     }));
     assert!(malformed.tags.is_empty());
+}
+
+/// Bug 4: the bookmall ranking cell carries its continuation state in
+/// `data.session_id` / `data.next_offset`; a parser must expose the session so
+/// page 2+ requests can echo it back.
+#[test]
+fn rank_session_from_extracts_the_cell_session_id() {
+    let path = format!(
+        "{}/tests/fixtures/ranking_cell_change.json",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let body = std::fs::read_to_string(&path).expect("ranking cell fixture exists");
+    let session = redfruit_engine::catalog::ranking::rank_session_from(&body)
+        .expect("session id is present");
+    assert!(!session.is_empty());
+    // Timestamp prefix + hex suffix, all uppercase (e.g. 202612040147580814C334A4C3F7C63506).
+    assert!(
+        (20..=64).contains(&session.len()),
+        "unexpected session shape: {session}"
+    );
+    assert!(session.chars().all(|c| c.is_ascii_alphanumeric()));
+
+    // `cell_view.session_id` is the fallback when `data` carries none.
+    let nested = r#"{"code":0,"data":{"cell_view":{"session_id":"sess-nested"}}}"#;
+    assert_eq!(
+        redfruit_engine::catalog::ranking::rank_session_from(nested).as_deref(),
+        Some("sess-nested")
+    );
+
+    // No session is `None`, never an empty string or an error.
+    assert_eq!(
+        redfruit_engine::catalog::ranking::rank_session_from(r#"{"code":0,"data":{}}"#),
+        None
+    );
+    assert_eq!(redfruit_engine::catalog::ranking::rank_session_from("not json"), None);
+    // A BOM-prefixed body still parses.
+    assert_eq!(
+        redfruit_engine::catalog::ranking::rank_session_from("\u{feff}{\"data\":{\"session_id\":\"sess-bom\"}}").as_deref(),
+        Some("sess-bom")
+    );
+}
+
+/// Bug 4: the envelope carries no `page` field, so the requested page must be
+/// threaded through instead of hardcoding `1`; `has_more` may be a number or a
+/// `"1"` string, not just a boolean.
+#[test]
+fn ranking_threads_the_requested_page_and_flexibly_parses_has_more() {
+    // DRAMA_RANK_JSON has no root `page`, so page 3 stays page 3.
+    let page = ranking_page(DRAMA_RANK_JSON, 3).expect("drama board parses");
+    assert_eq!(page.page, 3);
+
+    // `has_more` spellings: boolean, integer and "1"/"true" strings all count.
+    let spelling = |has_more: &str| {
+        ranking_page(
+            &format!(
+                r#"{{"code":0,"has_more":{has_more},"data":{{"kind":"hot-drama","list":[{{"video_data":{{"series_id":"6001","series_name":"剧"}}}}]}}}}"#
+            ),
+            1,
+        )
+        .expect("envelope parses")
+        .has_more
+    };
+    assert!(spelling("true"));
+    assert!(spelling("1"));
+    assert!(spelling("\"1\""));
+    assert!(spelling("\"true\""));
+    assert!(!spelling("false"));
+    assert!(!spelling("0"));
+
+    // A missing flag is `false`, not a parse failure.
+    let absent = ranking_page(
+        r#"{"code":0,"data":{"kind":"hot-drama","list":[{"video_data":{"series_id":"6001","series_name":"剧"}}]}}"#,
+        1,
+    )
+    .expect("envelope parses");
+    assert!(!absent.has_more);
+}
+
+/// Bug 4: the cell envelope `page` threads through `cell_view_page`, and its
+/// `has_more` falls back to the cell view flag (`data` first).
+#[test]
+fn ranking_cell_page_threads_page_and_cell_view_has_more_fallback() {
+    // `data.has_more` wins when present.
+    let with_data = ranking_page(
+        r#"{"code":0,"data":{"cell_view":{"cell_data":[{"video_data":[{"series_id":"6001","series_name":"剧"}]}]},"has_more":1}}"#,
+        7,
+    )
+    .expect("cell page parses");
+    assert_eq!(with_data.page, 7);
+    assert!(with_data.has_more);
+    assert!(with_data.next_cursor.is_none(), "no next_offset, no cursor");
+
+    // The cell view flag is the fallback.
+    let view_only = ranking_page(
+        r#"{"code":0,"data":{"cell_view":{"cell_data":[{"video_data":[{"series_id":"6001","series_name":"剧"}]}],"has_more":true}}}"#,
+        7,
+    )
+    .expect("cell page parses");
+    assert!(view_only.has_more);
+
+    // And `next_offset` still becomes the cursor.
+    let cursor = ranking_page(
+        r#"{"code":0,"data":{"next_offset":10,"cell_view":{"cell_data":[{"video_data":[{"series_id":"6001","series_name":"剧"}]}],"has_more":"1"}}}"#,
+        7,
+    )
+    .expect("cell page parses");
+    assert_eq!(cursor.next_cursor.as_deref(), Some("10"));
+    assert!(cursor.has_more, "string \"1\" is truthy");
+}
+
+/// Bug 6: search pagination must not hinge on the tab's own `has_more`; the
+/// `data` / root envelopes and a `passback` / `next_offset` continuation also
+/// prove more pages exist.
+#[test]
+fn search_has_more_falls_back_across_tab_data_root_and_tokens() {
+    // Root `data` envelope (no tab-level flag), with `next_offset` under `data`.
+    let data_envelope = search_page(
+        r#"{
+          "code": 0,
+          "has_more": true,
+          "data": {
+            "search_tabs": [
+              {"tab_type": 11, "data": [{"video_data": {"series_id": "1", "series_name": "剧"}}]}
+            ],
+            "has_more": 1,
+            "next_offset": "20",
+            "passback": "pb-token",
+            "search_id": "search-9"
+          }
+        }"#,
+        SearchKind::Short,
+    )
+    .expect("data envelope parses");
+    assert!(data_envelope.has_more);
+    assert_eq!(data_envelope.next_offset, Some(20));
+    assert_eq!(data_envelope.passback, "pb-token");
+    assert_eq!(data_envelope.search_id, "search-9");
+    let catalog = data_envelope.into_catalog_page(1);
+    assert_eq!(catalog.next_cursor.as_deref(), Some("20"));
+
+    // No explicit flag: a non-empty `passback` alone means more pages.
+    let passback_only = search_page(
+        r#"{
+          "code": 0,
+          "data": {
+            "search_tabs": [
+              {"tab_type": 11, "passback": "opaque-cursor", "data": []}
+            ],
+            "passback": "root-token"
+          }
+        }"#,
+        SearchKind::Short,
+    )
+    .expect("passback page parses");
+    assert!(passback_only.has_more, "passback implies has_more");
+    // The tab's own token wins over the root's.
+    assert_eq!(passback_only.passback, "opaque-cursor");
+
+    // No explicit flag, no tokens: not more.
+    let exhausted = search_page(
+        r#"{"code":0,"search_tabs":[{"tab_type":11,"data":[]}]}"#,
+        SearchKind::Short,
+    )
+    .expect("exhausted page parses");
+    assert!(!exhausted.has_more);
+
+    // Alternative tab spellings `tab_has_more` / `is_more` also count.
+    for flag in ["tab_has_more", "is_more"] {
+        let alternate = search_page(
+            &format!(
+                r#"{{"code":0,"search_tabs":[{{"tab_type":11,"{flag}":1,"data":[]}}]}}"#
+            ),
+            SearchKind::Short,
+        )
+        .expect("alternate flag parses");
+        assert!(alternate.has_more, "`{flag}` implies has_more");
+    }
+
+    // A `search_id` under `data` is recovered too (page 2+ continuity).
+    let id_under_data = search_page(
+        r#"{"code":0,"data":{"search_id":"root-search-id","search_tabs":[{"tab_type":11,"data":[]}]}}"#,
+        SearchKind::Short,
+    )
+    .expect("search id under data parses");
+    assert_eq!(id_under_data.search_id, "root-search-id");
+}
+
+/// Bug 6: `prioritize` keeps the tier order exact → season → other server hits
+/// without discarding anything.
+#[test]
+fn prioritize_keeps_other_server_hits_after_title_matches() {
+    let card = |id: &str, title: &str| {
+        use redfruit_engine::catalog::home::SeriesCard;
+        SeriesCard {
+            id: id.into(),
+            title: title.into(),
+            cover_url: String::new(),
+            badge: String::new(),
+            tags: vec![],
+            episode_count: 0,
+            score: String::new(),
+            first_episode_id: String::new(),
+            synopsis: None,
+            upcoming: false,
+        }
+    };
+    // A genre query the server deliberately answers with titles it does not
+    // contain (e.g. 霸总): everything must survive, matches first.
+    let ranked = redfruit_engine::catalog::search::prioritize(
+        vec![
+            card("1", "甜宠总裁的一天"),
+            card("2", "霸总"),
+            card("3", "霸总爱上我"),
+            card("4", "和我毫无关系的剧"),
+        ],
+        "霸总",
+    );
+    assert_eq!(
+        ranked.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(),
+        // exact → prefix → contains → season → other (server order kept).
+        vec!["2", "3", "1", "4"]
+    );
+
+    // An empty query leaves the server order alone.
+    let neutral = redfruit_engine::catalog::search::prioritize(
+        vec![card("1", "甲"), card("2", "乙")],
+        "   ",
+    );
+    assert_eq!(neutral.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(), vec!["1", "2"]);
+}
+
+/// Bug 6 (Subagent D seam): `search_params_with_cursor` appends the continuation
+/// tokens page 2+ needs, and blank tokens keep the legacy parameter set.
+#[test]
+fn search_params_with_cursor_appends_tokens_and_stays_backward_compatible() {
+    use redfruit_engine::catalog::vendor;
+    let device = redfruit_engine::identity::device::default_device();
+    let base = vendor::search_params(&device, 1_000, "霸总", 20, 0, "11");
+
+    let blank = vendor::search_params_with_cursor(&device, 1_000, "霸总", 20, 0, "11", "", "");
+    assert_eq!(blank, base, "blank cursor is the legacy parameter set");
+
+    let continued = vendor::search_params_with_cursor(
+        &device, 1_000, "霸总", 20, 20, "11", "search-1", "passback-1",
+    );
+    assert!(continued.iter().any(|(k, v)| k == "search_id" && v == "search-1"));
+    assert!(continued.iter().any(|(k, v)| k == "passback" && v == "passback-1"));
+    assert!(continued.iter().any(|(k, v)| k == "offset" && v == "20"));
+    // Everything else is unchanged.
+    assert_eq!(continued.len(), base.len() + 2);
+}
+
+/// Bug 3 (Subagent D seam): the discover landpage body accepts an optional
+/// gender `category_tab`, and the legacy `short_filter_body` payload is
+/// byte-identical to `short_filter_body_for(..., None)`.
+#[test]
+fn short_filter_body_supports_an_optional_category() {
+    use redfruit_engine::catalog::vendor;
+    let legacy = vendor::short_filter_body(20, 36, "session-1");
+    assert_eq!(
+        legacy,
+        vendor::short_filter_body_for(20, 36, "session-1", None),
+        "None reproduces the legacy payload"
+    );
+    assert_eq!(
+        legacy,
+        vendor::short_filter_body_for(20, 36, "session-1", Some("")),
+        "an empty category also reproduces the legacy payload"
+    );
+
+    let body: serde_json::Value =
+        serde_json::from_str(&vendor::short_filter_body_for(20, 36, "session-1", Some("1")))
+            .expect("body is JSON");
+    // Top-level pagination fields stay intact…
+    assert_eq!(body["offset"], 20);
+    assert_eq!(body["limit"], 36);
+    assert_eq!(body["session_id"], "session-1");
+    // …and the category lands in the content request.
+    assert_eq!(body["content"]["category_tab"], "1");
+    assert_eq!(body["content"]["offset"], 20);
+    assert_eq!(body["content"]["limit"], 36);
+
+    let unfiltered: serde_json::Value =
+        serde_json::from_str(&legacy).expect("legacy body is JSON");
+    assert!(unfiltered["content"].get("category_tab").is_none());
 }

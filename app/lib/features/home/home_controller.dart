@@ -366,14 +366,87 @@ class HomeController extends StateNotifier<HomeState> {
     unawaited(_enterIndex(target, debouncePreview: true));
   }
 
-  /// Re-fetches page 1 and returns to the first drama (pull-to-refresh).
+  /// Re-fetches page 1 and returns to the first drama (D-pad Down refresh).
+  ///
+  /// Duplicate presses while a refresh is in flight are ignored. The outgoing
+  /// preview is paused, checkpointed and torn down, and a compact loading
+  /// state keeps [items] mounted over the hero so `_heroNode` never loses
+  /// focus while the new batch fetches.
   Future<void> refreshFeed() async {
-    // A previous load that never settled must not block the new one.
+    if (state.status == HomeFeedStatus.loading) return;
     _feedInFlight = false;
-    if (state.items.isNotEmpty && state.index != 0) {
-      _publish(state.copyWith(index: 0));
+    final generation = ++_feedGeneration;
+    // Any in-flight preview for the old batch is now stale.
+    _previewGeneration++;
+    // Stop every scheduled callback of the outgoing batch.
+    _dwellTimer?.cancel();
+    _dwellTimer = null;
+    _previewDebounceTimer?.cancel();
+    _previewDebounceTimer = null;
+    _stopProgressTimer();
+    final outgoing = state.current;
+    if (outgoing != null) {
+      unawaited(
+        _writeHistory(
+          outgoing,
+          _snapshot,
+          _previewEpisodeId ?? outgoing.firstEpisodeId,
+          _previewEpisodeNumber,
+        ),
+      );
     }
-    await _loadFirstPage();
+    if (state.previewOpened || _player.current.isActive) {
+      // Pause the outgoing decoder immediately so it does not contend with
+      // the incoming batch's preview.
+      unawaited(_player.pause());
+    }
+    final stream = _activeStream;
+    _activeStream = null;
+    if (stream != null) unawaited(_stopStream(stream.token));
+    _setPreviewTransitioning(false);
+    _previewEpisodeId = null;
+    _previewEpisodeNumber = 1;
+    _publish(
+      state.copyWith(
+        status: HomeFeedStatus.loading,
+        index: 0,
+        clearResume: true,
+        clearError: true,
+        playerState: PlayerLifecycle.idle,
+        hasPreview: false,
+        previewOpened: false,
+      ),
+    );
+
+    CatalogPageDto? page;
+    Object? failure;
+    try {
+      page = await _bridge.homeFeed(page: 1);
+    } catch (error) {
+      failure = error;
+    }
+    _feedInFlight = false;
+    if (_disposed || generation != _feedGeneration) return;
+    if (page == null) {
+      _publish(
+        state.copyWith(
+          status: HomeFeedStatus.error,
+          errorMessage: failure?.toString() ?? '',
+        ),
+      );
+      return;
+    }
+    _publish(
+      state.copyWith(
+        items: page.items,
+        page: 1,
+        hasMore: page.hasMore,
+        status: HomeFeedStatus.ready,
+        clearError: true,
+      ),
+    );
+    if (page.items.isEmpty) return;
+    await _enterIndex(0);
   }
 
   /// Phone reels: the shared surface tap toggles the preview play state.

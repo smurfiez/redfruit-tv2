@@ -3,9 +3,12 @@
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:redfruit_tv/core/bridge.dart';
 import 'package:redfruit_tv/core/fake_bridge.dart';
+import 'package:redfruit_tv/di.dart';
+import 'package:redfruit_tv/features/discover/discover_controller.dart';
 import 'package:redfruit_tv/features/discover/discover_screen.dart';
 
 import 'support/harness.dart';
@@ -43,7 +46,7 @@ class _PagedDiscoverBridge extends FakeBridge {
             ],
             page: page,
             nextCursor: '${page * 20}:sess',
-            hasMore: page < 3,
+            hasMore: page < 4,
           ),
         );
       }
@@ -57,8 +60,10 @@ class _PagedDiscoverBridge extends FakeBridge {
   }
 }
 
-/// A small feed with more pages: one 都市-tagged card on page 1 makes the
-/// client-side genre filter sparse enough to auto-paginate.
+/// A full first page with a single 都市-tagged card: selecting that genre
+/// leaves the client-side filter sparse enough to auto-paginate once more.
+/// The 19 untagged filler cards keep page 1 taller than the viewport, so the
+/// post-frame top-up does not pre-fetch page 2 before the topic is picked.
 class _SparseGenreBridge extends FakeBridge {
   @override
   Future<CatalogPageDto> discoverFeed({
@@ -72,8 +77,8 @@ class _SparseGenreBridge extends FakeBridge {
         'discover_feed',
         CatalogPageDto(
           items: page == 1
-              ? const <SeriesCardDto>[
-                  SeriesCardDto(
+              ? <SeriesCardDto>[
+                  const SeriesCardDto(
                     id: 'sparse-p1',
                     title: '都市初页',
                     coverUrl: 'https://cdn.test/p1.jpg',
@@ -82,6 +87,16 @@ class _SparseGenreBridge extends FakeBridge {
                     episodeCount: 10,
                     upcoming: false,
                   ),
+                  for (var i = 0; i < 19; i++)
+                    SeriesCardDto(
+                      id: 'sparse-filler-$i',
+                      title: '其他 $i',
+                      coverUrl: 'https://cdn.test/filler-$i.jpg',
+                      badge: '10 ep',
+                      tags: const <String>[],
+                      episodeCount: 10,
+                      upcoming: false,
+                    ),
                 ]
               : const <SeriesCardDto>[
                   SeriesCardDto(
@@ -106,6 +121,156 @@ class _SparseGenreBridge extends FakeBridge {
           page: page,
           nextCursor: page == 1 ? '1:sess' : null,
           hasMore: page == 1,
+        ),
+      );
+    }
+    return super.discoverFeed(
+      categoryId: categoryId,
+      topicId: topicId,
+      page: page,
+      cursor: cursor,
+    );
+  }
+}
+
+/// Every page carries exactly 5 都市-tagged cards: selecting the genre keeps
+/// auto-filling until the filtered grid spans 3 full 5-column rows (15 cards).
+class _FiveMatchPagesBridge extends FakeBridge {
+  @override
+  Future<CatalogPageDto> discoverFeed({
+    required String categoryId,
+    String? topicId,
+    required int page,
+    String? cursor,
+  }) {
+    if (!failures.containsKey('discover_feed')) {
+      final int start = (page - 1) * 20;
+      respond(
+        'discover_feed',
+        CatalogPageDto(
+          items: <SeriesCardDto>[
+            for (var i = 0; i < 5; i++)
+              SeriesCardDto(
+                id: 'five-urban-${start + i}',
+                title: '都市 five ${start + i}',
+                coverUrl: 'https://cdn.test/five-${start + i}.jpg',
+                badge: '10 ep',
+                tags: const <String>['都市'],
+                episodeCount: 10,
+                upcoming: false,
+              ),
+            for (var i = 5; i < 20; i++)
+              SeriesCardDto(
+                id: 'five-other-${start + i}',
+                title: '其他 ${start + i}',
+                coverUrl: 'https://cdn.test/other-${start + i}.jpg',
+                badge: '10 ep',
+                tags: const <String>[],
+                episodeCount: 10,
+                upcoming: false,
+              ),
+          ],
+          page: page,
+          nextCursor: '$page:sess',
+          hasMore: true,
+        ),
+      );
+    }
+    return super.discoverFeed(
+      categoryId: categoryId,
+      topicId: topicId,
+      page: page,
+      cursor: cursor,
+    );
+  }
+}
+
+/// One 都市-tagged card per page, endlessly: the auto-fill chain must be
+/// bounded by its page cap rather than running forever.
+class _ThinMatchPagesBridge extends FakeBridge {
+  @override
+  Future<CatalogPageDto> discoverFeed({
+    required String categoryId,
+    String? topicId,
+    required int page,
+    String? cursor,
+  }) {
+    if (!failures.containsKey('discover_feed')) {
+      respond(
+        'discover_feed',
+        CatalogPageDto(
+          items: <SeriesCardDto>[
+            SeriesCardDto(
+              id: 'thin-urban-$page',
+              title: '都市 thin $page',
+              coverUrl: 'https://cdn.test/thin-$page.jpg',
+              badge: '10 ep',
+              tags: const <String>['都市'],
+              episodeCount: 10,
+              upcoming: false,
+            ),
+          ],
+          page: page,
+          nextCursor: '$page:sess',
+          hasMore: true,
+        ),
+      );
+    }
+    return super.discoverFeed(
+      categoryId: categoryId,
+      topicId: topicId,
+      page: page,
+      cursor: cursor,
+    );
+  }
+}
+
+/// The same 3 cards on every page with an unchanged cursor: the duplicate
+/// guard must flip `hasMore` off before the top-up loops forever.
+class _StuckCursorBridge extends FakeBridge {
+  @override
+  Future<CatalogPageDto> discoverFeed({
+    required String categoryId,
+    String? topicId,
+    required int page,
+    String? cursor,
+  }) {
+    if (!failures.containsKey('discover_feed')) {
+      respond(
+        'discover_feed',
+        CatalogPageDto(
+          items: const <SeriesCardDto>[
+            SeriesCardDto(
+              id: 'stuck-1',
+              title: 'Stuck 1',
+              coverUrl: 'https://cdn.test/stuck-1.jpg',
+              badge: '10 ep',
+              tags: <String>[],
+              episodeCount: 10,
+              upcoming: false,
+            ),
+            SeriesCardDto(
+              id: 'stuck-2',
+              title: 'Stuck 2',
+              coverUrl: 'https://cdn.test/stuck-2.jpg',
+              badge: '10 ep',
+              tags: <String>[],
+              episodeCount: 10,
+              upcoming: false,
+            ),
+            SeriesCardDto(
+              id: 'stuck-3',
+              title: 'Stuck 3',
+              coverUrl: 'https://cdn.test/stuck-3.jpg',
+              badge: '10 ep',
+              tags: <String>[],
+              episodeCount: 10,
+              upcoming: false,
+            ),
+          ],
+          page: page,
+          nextCursor: 'same:cursor',
+          hasMore: true,
         ),
       );
     }
@@ -172,7 +337,7 @@ void main() {
   });
 
   testWidgets(
-    'discover_prefetches_three_rows_before_bottom_and_hides_load_more_until_error',
+    'discover_prefetches_rows_before_bottom_and_hides_load_more_until_error',
     (tester) async {
       final bridge = _PagedDiscoverBridge();
       final harness = TestHarness(bridge: bridge);
@@ -182,7 +347,9 @@ void main() {
       expect(find.byKey(const ValueKey<String>('discover-load-more')), findsNothing);
       expect(bridge.callsTo('discover_feed'), hasLength(1));
 
-      // Focus row 2 (index 5 of 20 in a 5-col grid >= 20 - 15) -> prefetches page 2.
+      // Focus row 2 (index 5 of 20 in a 5-col grid): the widened 1400px
+      // scroll threshold requests page 2 at once, and the focus scroll that
+      // is still animating rides the threshold to pull page 3 with it.
       final card5Focus = tester
           .widget<Focus>(
             find
@@ -202,19 +369,18 @@ void main() {
       expect(calls[1].args['cursor'], '20:sess');
       expect(find.byKey(const ValueKey<String>('discover-load-more')), findsNothing);
 
-      // Simulate page 3 failure -> fallback Retry tile appears.
-      bridge.page2Failures = 0;
+      // Simulate page 4 failure -> fallback Retry tile appears.
       bridge.failWith('discover_feed');
       final gridScrollable = find.descendant(
         of: find.byKey(const ValueKey<String>('discover-grid')),
         matching: find.byType(Scrollable),
       );
-      final card25 = find.byKey(const ValueKey<String>('discover-card-disc-25'));
-      await tester.scrollUntilVisible(card25, 300, scrollable: gridScrollable);
+      final card45 = find.byKey(const ValueKey<String>('discover-card-disc-45'));
+      await tester.scrollUntilVisible(card45, 300, scrollable: gridScrollable);
       tester
           .widget<Focus>(
             find
-                .descendant(of: card25, matching: find.byType(Focus))
+                .descendant(of: card45, matching: find.byType(Focus))
                 .first,
           )
           .focusNode!
@@ -419,5 +585,100 @@ void main() {
       findsNothing,
     );
     expect(bridge.callsTo('discover_feed'), hasLength(2));
+  });
+
+  testWidgets('discover_sparse_filter_auto_fills_to_three_full_rows', (
+    tester,
+  ) async {
+    final bridge = _FiveMatchPagesBridge();
+    bridge.respond('discover_categories', const <CategoryTabDto>[
+      CategoryTabDto(id: 'cat-genre', label: 'Genre', topics: <TopicChipDto>[]),
+    ]);
+    final harness = TestHarness(bridge: bridge);
+    await harness.pump(tester, const DiscoverScreen());
+
+    await tester.tap(
+      find.byKey(const ValueKey<String>('discover-filters-toggle')),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey<String>('discover-topic-都市')));
+    await tester.pumpAndSettle();
+
+    // 5 matches per page: the auto-fill keeps going until the filtered grid
+    // spans 3 full 5-column rows (15 cards), then stops on its own.
+    final calls = bridge.callsTo('discover_feed').toList();
+    expect(calls, hasLength(3), reason: 'page 1 + auto-fill of pages 2 and 3');
+    expect(calls[1].args['page'], 2);
+    expect(calls[1].args['cursor'], '1:sess');
+    expect(calls[2].args['page'], 3);
+    expect(calls[2].args['cursor'], '2:sess');
+
+    final state = harness.container.read(discoverControllerProvider);
+    expect(state.visibleItems, hasLength(15));
+    expect(state.hasMore, isTrue);
+    expect(
+      state.visibleItems.map((SeriesCardDto card) => card.id),
+      containsAll(<String>['five-urban-0', 'five-urban-20', 'five-urban-44']),
+    );
+    expect(
+      state.visibleItems.map((SeriesCardDto card) => card.id),
+      isNot(contains('five-other-45')),
+    );
+  });
+
+  testWidgets('discover_short_first_page_tops_up_then_stuck_cursor_stops', (
+    tester,
+  ) async {
+    final bridge = _StuckCursorBridge();
+    final harness = TestHarness(bridge: bridge);
+    await harness.pump(tester, const DiscoverScreen());
+    await tester.pumpAndSettle();
+
+    // The 3-card page never fills the viewport, so the post-frame check tops
+    // the grid up; two duplicate-only pages flip hasMore off and end the loop.
+    final calls = bridge.callsTo('discover_feed').toList();
+    expect(calls, hasLength(3));
+    expect(calls[1].args['page'], 2);
+    expect(calls[2].args['page'], 3);
+
+    final state = harness.container.read(discoverControllerProvider);
+    expect(state.hasMore, isFalse, reason: 'duplicate-only pages must stop');
+    expect(state.items, hasLength(3), reason: 'duplicates are deduplicated');
+    expect(state.page, 3);
+    expect(
+      find.byKey(const ValueKey<String>('discover-load-more')),
+      findsNothing,
+    );
+  });
+
+  test('discover_auto_fill_chain_is_capped_at_five_pages', () async {
+    final bridge = _ThinMatchPagesBridge();
+    final container = ProviderContainer(
+      overrides: <Override>[bridgeProvider.overrideWithValue(bridge)],
+    );
+    addTearDown(container.dispose);
+    final DiscoverController controller = container.read(
+      discoverControllerProvider.notifier,
+    );
+
+    await controller.selectCategory('cat-genre');
+    expect(bridge.callsTo('discover_feed'), hasLength(1));
+
+    await controller.selectTopic('都市');
+    // The chain is unawaited; every hop is microtask-based, so one timer
+    // drain lets the whole bounded cascade finish.
+    await Future<void>.delayed(Duration.zero);
+    for (var i = 0; i < 10 && controller.state.loadingMore; i++) {
+      await Future<void>.delayed(Duration.zero);
+    }
+
+    // Page 1 + the triggering call + 5 chained pages: the cap, not the feed,
+    // stopped the chain (the feed keeps claiming hasMore forever).
+    final calls = bridge.callsTo('discover_feed').toList();
+    expect(calls, hasLength(7));
+    expect(controller.state.page, 7);
+    expect(controller.state.visibleItems, hasLength(7));
+    expect(controller.state.hasMore, isTrue);
+    expect(controller.state.loadMoreFailed, isFalse);
   });
 }

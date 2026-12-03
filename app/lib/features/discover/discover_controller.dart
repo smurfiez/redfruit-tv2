@@ -196,6 +196,18 @@ class DiscoverState {
 /// Switching category or topic always resets items, page and cursor before the
 /// next page-1 request, and stale answers are dropped by generation id.
 class DiscoverController extends StateNotifier<DiscoverState> {
+  /// A client-side topic filter must leave at least this many visible cards
+  /// (3 full 5-column TV rows) or the grid looks starved and focus stalls.
+  static const int _minFilteredVisible = 15;
+
+  /// Bounded auto-fill: at most this many chained pages are pulled for one
+  /// sparse filter before the user must scroll (or refocus) to ask for more.
+  static const int _maxAutoFillPages = 5;
+
+  /// Consecutive pages that appended zero new cards before `hasMore` is
+  /// flipped off, guarding against a server cursor that never advances.
+  static const int _maxEmptyAppends = 2;
+
   DiscoverController(this._ref) : super(const DiscoverState());
 
   final Ref _ref;
@@ -203,6 +215,7 @@ class DiscoverController extends StateNotifier<DiscoverState> {
   Bridge get _bridge => _ref.read(bridgeProvider);
 
   int _generation = 0;
+  int _emptyAppendStreak = 0;
   bool _disposed = false;
   bool _attached = false;
 
@@ -270,6 +283,7 @@ class DiscoverController extends StateNotifier<DiscoverState> {
     final categoryId = state.categoryId;
     if (categoryId == null) return;
     final generation = ++_generation;
+    _emptyAppendStreak = 0;
     _publish(
       state.copyWith(
         items: const <SeriesCardDto>[],
@@ -335,11 +349,12 @@ class DiscoverController extends StateNotifier<DiscoverState> {
       await _reload();
       return;
     }
-    if (topicId != null &&
-        state.visibleItems.length < 10 &&
+    if (!state.usesServerTopics &&
+        topicId != null &&
+        state.visibleItems.length < _minFilteredVisible &&
         state.hasMore &&
         !state.loadingMore) {
-      unawaited(loadMore());
+      unawaited(loadMore(autoFillDepth: 0));
     }
   }
 
@@ -347,7 +362,12 @@ class DiscoverController extends StateNotifier<DiscoverState> {
       _publish(state.copyWith(filtersExpanded: !state.filtersExpanded));
 
   /// Fetches the next page, keeping the cursor returned by the previous one.
-  Future<void> loadMore() async {
+  ///
+  /// While a client-side topic filter leaves the grid sparse
+  /// ([_minFilteredVisible] visible cards), further pages are chained
+  /// automatically — but never more than [_maxAutoFillPages] beyond the
+  /// triggering call, so the loop is always bounded.
+  Future<void> loadMore({int autoFillDepth = 0}) async {
     final categoryId = state.categoryId;
     if (categoryId == null) return;
     if (state.status != DiscoverStatus.ready) return;
@@ -367,7 +387,8 @@ class DiscoverController extends StateNotifier<DiscoverState> {
       final appended = page.items
           .where((SeriesCardDto card) => known.add(card.id))
           .toList(growable: false);
-      final stuckCursor = appended.isEmpty && page.nextCursor == state.cursor;
+      _emptyAppendStreak = appended.isEmpty ? _emptyAppendStreak + 1 : 0;
+      final stuckCursor = _emptyAppendStreak >= _maxEmptyAppends;
       _publish(
         state.copyWith(
           items: <SeriesCardDto>[...state.items, ...appended],
@@ -378,17 +399,38 @@ class DiscoverController extends StateNotifier<DiscoverState> {
           loadingMore: false,
         ),
       );
+      // Sparse local genre filter: keep pulling until the filtered grid is
+      // no longer starved (bounded by _maxAutoFillPages per triggering call).
+      if (state.topicId != null &&
+          !state.usesServerTopics &&
+          state.hasMore &&
+          state.visibleItems.length < _minFilteredVisible &&
+          autoFillDepth < _maxAutoFillPages) {
+        unawaited(loadMore(autoFillDepth: autoFillDepth + 1));
+      }
     } catch (_) {
       if (_disposed || generation != _generation) return;
       _publish(state.copyWith(loadingMore: false, loadMoreFailed: true));
     }
   }
 
-  /// Paginates automatically once focus reaches within 3 rows of the bottom.
+  /// Tops the grid up when it does not yet fill the viewport, so a short
+  /// first page or a sparse filter never dead-ends focus at the bottom.
+  Future<void> ensureViewportFilled() {
+    if (state.status != DiscoverStatus.ready) return Future<void>.value();
+    if (!state.hasMore || state.loadingMore || state.loadMoreFailed) {
+      return Future<void>.value();
+    }
+    return loadMore();
+  }
+
+  /// Paginates automatically once focus reaches within 5 rows of the bottom,
+  /// or as soon as the grid is small enough that focus could stall.
   void onCardFocused(int index, int columns) {
     if (state.status != DiscoverStatus.ready) return;
     if (!state.hasMore || state.loadingMore || state.loadMoreFailed) return;
-    if (index < state.visibleItems.length - columns * 3) return;
+    final int count = state.visibleItems.length;
+    if (index < count - columns * 5 && count > columns * 4) return;
     unawaited(loadMore());
   }
 

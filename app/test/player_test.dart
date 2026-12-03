@@ -42,6 +42,29 @@ const ValueKey<String> _hud = ValueKey<String>('player-hud');
 const ValueKey<String> _tray = ValueKey<String>('player-episode-tray');
 const ValueKey<String> _strip = ValueKey<String>('player-progress-strip');
 
+/// A fake player whose open() leaves the lifecycle in `loading`, modelling the
+/// window between `player.open()` and the decoder's first rendered frame.
+class _NeverRenderingPlayerController extends FakePlayerController {
+  @override
+  Future<void> open(
+    String url, {
+    Duration startAt = Duration.zero,
+    bool autoPlay = true,
+  }) async {
+    opens.add((url: url, startAt: startAt, autoPlay: autoPlay));
+    emit(
+      current.copyWith(
+        state: PlayerLifecycle.loading,
+        position: startAt,
+        clearError: true,
+      ),
+    );
+  }
+
+  @override
+  Future<void> play() async {}
+}
+
 void main() {
   testWidgets('ok_pauses_and_opens_hud_second_ok_resumes_and_hides', (
     WidgetTester tester,
@@ -76,6 +99,38 @@ void main() {
     expect(h.player.current.state, PlayerLifecycle.playing);
     await h.advance(tester, const Duration(milliseconds: 400));
     expect(find.byKey(_hud), findsNothing);
+  });
+
+  testWidgets('video_layer_masks_surface_while_player_is_loading_or_idle', (
+    tester,
+  ) async {
+    // A player that stays in `loading` after open: the startup window before
+    // the decoder renders anything must not paint the surface.
+    final h = TestHarness(
+      player: _NeverRenderingPlayerController(),
+    );
+    await h.pump(
+      tester,
+      const PlayerScreen(seriesId: 's1', episodeId: 's1-e1'),
+    );
+    const surfaceKey = ValueKey<String>('fake-video-surface');
+
+    // Startup: proxy resolved and player opened, still loading — masked.
+    expect(find.byKey(surfaceKey), findsNothing);
+
+    h.player.emit(
+      const PlayerSnapshot(
+        state: PlayerLifecycle.playing,
+        position: Duration.zero,
+        duration: Duration(seconds: 60),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byKey(surfaceKey), findsOneWidget);
+
+    h.player.emit(const PlayerSnapshot(state: PlayerLifecycle.idle));
+    await tester.pumpAndSettle();
+    expect(find.byKey(surfaceKey), findsNothing);
   });
 
   testWidgets('menu_opens_hud_without_pausing', (WidgetTester tester) async {

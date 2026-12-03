@@ -29,8 +29,8 @@ pub use producers::{
     producer_works, search_credits_for, verified, Credits, Producer, ProducerCredit, ProducerWorks,
 };
 pub use ranking::{
-    rank_page, rank_selector_from, ranking_feed, RankBoard, RankBoardDescriptor, RankPosition,
-    RankSelector, RankSnapshot,
+    rank_page, rank_selector_from, rank_session_from, ranking_feed, RankBoard, RankBoardDescriptor,
+    RankPosition, RankSelector, RankSnapshot,
 };
 pub use related::{next_season, order_by_season, parse_related, related_works, RelatedWork};
 pub use search::{search_feed, search_feed_for, search_page, SearchKind, SearchPage};

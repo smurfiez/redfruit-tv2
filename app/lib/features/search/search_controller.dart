@@ -201,6 +201,15 @@ class SearchQueryController extends StateNotifier<SearchState> {
         hasMore: page.hasMore,
         clearError: true,
       );
+      // Upstream caps short queries at a handful of cards; when page 1 came
+      // back with more pages available, pull page 2 immediately so the first
+      // screen fills beyond the sparse initial batch.
+      if (page.hasMore &&
+          page.items.isNotEmpty &&
+          page.items.length < 12 &&
+          state.submittedQuery == text) {
+        unawaited(loadMore());
+      }
       await _loadRecent();
     } catch (error) {
       if (!mounted || state.submittedQuery != text) return;
@@ -216,11 +225,14 @@ class SearchQueryController extends StateNotifier<SearchState> {
     final String? text = state.submittedQuery;
     if (text == null) return;
     if (state.loading || state.loadingMore || !state.hasMore) return;
+    // Upstream echoes no trustworthy `page`, so the requested page — not the
+    // echoed one — must advance, or the same page is re-fetched forever.
+    final int nextPage = state.page + 1;
     state = state.copyWith(loadingMore: true, clearError: true);
     try {
       final CatalogPageDto page = await _bridge.search(
         query: text,
-        page: state.page + 1,
+        page: nextPage,
       );
       if (!mounted || state.submittedQuery != text) return;
       final Set<String> known = state.results
@@ -229,11 +241,12 @@ class SearchQueryController extends StateNotifier<SearchState> {
       final List<SeriesCardDto> appended = page.items
           .where((SeriesCardDto card) => known.add(card.id))
           .toList(growable: false);
+      // A duplicate-only page means the well is dry regardless of `has_more`.
       state = state.copyWith(
         results: <SeriesCardDto>[...state.results, ...appended],
-        page: page.page,
+        page: nextPage,
         loadingMore: false,
-        hasMore: page.hasMore,
+        hasMore: appended.isEmpty ? false : page.hasMore,
       );
     } catch (error) {
       if (!mounted || state.submittedQuery != text) return;

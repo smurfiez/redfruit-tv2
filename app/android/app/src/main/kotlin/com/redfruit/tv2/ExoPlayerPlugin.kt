@@ -69,6 +69,9 @@ class ExoPlayerPlugin : FlutterPlugin, MethodChannel.MethodCallHandler,
     private var aspectMode = "fit"
     private var droppedFrames = 0L
 
+    /** True only after the current media item rendered its first video frame. */
+    private var hasFirstFrame = false
+
     private val handler = Handler(Looper.getMainLooper())
 
     private val tick = object : Runnable {
@@ -81,6 +84,16 @@ class ExoPlayerPlugin : FlutterPlugin, MethodChannel.MethodCallHandler,
     }
 
     private val analyticsListener = object : AnalyticsListener {
+        override fun onRenderedFirstFrame(
+            eventTime: AnalyticsListener.EventTime,
+            mediaFormat: Any,
+            mediaStartTimeMs: Long,
+        ) {
+            hasFirstFrame = true
+            logcat("firstFrame pos=" + player?.currentPosition)
+            emit()
+        }
+
         override fun onDroppedVideoFrames(
             eventTime: AnalyticsListener.EventTime,
             droppedFrames: Int,
@@ -222,6 +235,16 @@ class ExoPlayerPlugin : FlutterPlugin, MethodChannel.MethodCallHandler,
                 emit()
                 result.success(null)
             }
+            "stop" -> {
+                hasFirstFrame = false
+                handler.removeCallbacks(tick)
+                player?.let { exo ->
+                    exo.stop()
+                    exo.clearMediaItems()
+                }
+                emit()
+                result.success(null)
+            }
             "release" -> {
                 release()
                 result.success(null)
@@ -241,6 +264,9 @@ class ExoPlayerPlugin : FlutterPlugin, MethodChannel.MethodCallHandler,
         rotationDegrees = call.argument<Int>("rotation") ?: rotationDegrees
         aspectMode = call.argument<String>("aspect") ?: aspectMode
         droppedFrames = 0L
+        // The reused SurfaceTexture still holds the previous video's last frame
+        // until the new media renders: report "no frame" before anything emits.
+        hasFirstFrame = false
         logcat("open path=" + Uri.parse(url).path + " startAtMs=" + startAtMs + " autoPlay=" + autoPlay)
 
         val exo = ensurePlayer()
@@ -313,6 +339,7 @@ class ExoPlayerPlugin : FlutterPlugin, MethodChannel.MethodCallHandler,
 
     private fun release() {
         handler.removeCallbacks(tick)
+        hasFirstFrame = false
         player?.let { exo ->
             exo.clearVideoSurface()
             exo.removeListener(playerListener)
@@ -354,6 +381,7 @@ class ExoPlayerPlugin : FlutterPlugin, MethodChannel.MethodCallHandler,
         map["height"] = size.height
         map["pixelRatio"] = pixelRatio.toDouble()
         map["textureId"] = surfaceTextureEntry?.id()
+        map["hasFirstFrame"] = hasFirstFrame
         map["droppedFrames"] = droppedFrames
         map["decoder"] = exo.videoFormat?.codecs ?: exo.videoFormat?.sampleMimeType
         return map

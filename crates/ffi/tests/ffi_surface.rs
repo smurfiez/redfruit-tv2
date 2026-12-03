@@ -432,6 +432,8 @@ impl EngineApi for FakeEngine {
                 total_ms: 2_000,
                 progress_rate: 0.5,
                 read_timestamp_ms: 1_700_000_000_000,
+                title: "History One".into(),
+                cover_url: "https://cdn.test/h1.jpg".into(),
             }
         ])
     }
@@ -669,6 +671,8 @@ async fn every_typed_ffi_function_dispatches_through_the_seam() {
             total_ms: 2_000,
             progress_rate: 0.5,
             read_timestamp_ms: 1_700_000_000_000,
+            title: "History One".into(),
+            cover_url: "https://cdn.test/h1.jpg".into(),
         },
         12,
     )

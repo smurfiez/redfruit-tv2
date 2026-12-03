@@ -1541,8 +1541,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   CloudProgressDto dco_decode_cloud_progress_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 7)
-      throw Exception('unexpected arr length: expect 7 but see ${arr.length}');
+    if (arr.length != 9)
+      throw Exception('unexpected arr length: expect 9 but see ${arr.length}');
     return CloudProgressDto(
       seriesId: dco_decode_String(arr[0]),
       episodeId: dco_decode_String(arr[1]),
@@ -1551,6 +1551,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       totalMs: dco_decode_CastedPrimitive_u_64(arr[4]),
       progressRate: dco_decode_f_64(arr[5]),
       readTimestampMs: dco_decode_CastedPrimitive_i_64(arr[6]),
+      title: dco_decode_String(arr[7]),
+      coverUrl: dco_decode_String(arr[8]),
     );
   }
 
@@ -2087,6 +2089,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_totalMs = sse_decode_CastedPrimitive_u_64(deserializer);
     var var_progressRate = sse_decode_f_64(deserializer);
     var var_readTimestampMs = sse_decode_CastedPrimitive_i_64(deserializer);
+    var var_title = sse_decode_String(deserializer);
+    var var_coverUrl = sse_decode_String(deserializer);
     return CloudProgressDto(
       seriesId: var_seriesId,
       episodeId: var_episodeId,
@@ -2095,6 +2099,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       totalMs: var_totalMs,
       progressRate: var_progressRate,
       readTimestampMs: var_readTimestampMs,
+      title: var_title,
+      coverUrl: var_coverUrl,
     );
   }
 
@@ -2738,6 +2744,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_CastedPrimitive_u_64(self.totalMs, serializer);
     sse_encode_f_64(self.progressRate, serializer);
     sse_encode_CastedPrimitive_i_64(self.readTimestampMs, serializer);
+    sse_encode_String(self.title, serializer);
+    sse_encode_String(self.coverUrl, serializer);
   }
 
   @protected

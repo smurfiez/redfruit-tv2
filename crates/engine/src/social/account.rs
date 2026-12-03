@@ -2,6 +2,7 @@
 //! QR login + cloud sync account operations.
 //! Ported from hongguoTV commit 101dc55. GPL-3.0-only.
 
+use crate::catalog::clean_url;
 use crate::error::EngineError;
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -33,9 +34,15 @@ pub struct CloudSeries {
 pub struct CloudProgress {
     pub book_id: String,
     pub item_id: String,
+    #[serde(default)]
+    pub vid_index: u32,
     pub current_play_time: u64,
     pub current_total_time: u64,
     pub read_timestamp_ms: u64,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub cover_url: String,
 }
 
 #[derive(Clone, PartialEq)]
@@ -532,45 +539,285 @@ pub fn parse_passport_profile(body: &str) -> Result<AccountProfile, EngineError>
 
 /// Parse a favorites JSON body. Returns list of cloud series stubs.
 pub fn favorites(body: &str) -> Result<Vec<CloudSeries>, EngineError> {
-    let j: serde_json::Value = serde_json::from_str(body).map_err(|_| EngineError::InvalidModel("bad json".into()))?;
-    let empty: Vec<serde_json::Value> = vec![];
-    let arr = j.get("video_shelf_info")
-        .and_then(|v| v.as_object())
-        .and_then(|o| o.get("video_list"))
-        .and_then(|v| v.as_array())
-        .unwrap_or(&empty);
-    Ok(arr.iter().map(|v| {
-        CloudSeries {
-            id: v.get("item_id").and_then(|x| x.as_str()).unwrap_or("").to_string(),
-            title: v.get("title").and_then(|x| x.as_str()).unwrap_or("").to_string(),
-            cover_url: v.get("cover_url").and_then(|x| x.as_str()).unwrap_or("").to_string(),
-            progress_ms: v.get("progress_ms").and_then(|x| x.as_u64()).unwrap_or(0),
-        }
-    }).collect())
+    let j: serde_json::Value =
+        serde_json::from_str(body).map_err(|_| EngineError::InvalidModel("bad json".into()))?;
+    check_cloud_code(&j)?;
+    let rows = find_rows(
+        &j,
+        &[
+            &["data", "video_shelf_info", "video_list"],
+            &["data", "bookshelf_list"],
+            &["data", "video_list"],
+            &["data", "list"],
+            // The legacy flat spelling stays last so older fixtures keep parsing.
+            &["video_shelf_info", "video_list"],
+        ],
+    );
+    Ok(rows
+        .iter()
+        .filter_map(|row| favorite_series(row))
+        .collect())
+}
+
+/// One favorites/bookshelf row → cloud series; rows without a usable id are skipped.
+///
+/// Ids live on the row itself, display fields often live on the nested
+/// `video_data` / `book_info` object; every field falls back across both levels.
+fn favorite_series(row: &serde_json::Value) -> Option<CloudSeries> {
+    let obj = unwrap_row(row);
+    let id = string_of(row, &["book_id", "series_id", "item_id", "id"]);
+    let id = if id.is_empty() {
+        string_of(obj, &["book_id", "series_id", "item_id", "id"])
+    } else {
+        id
+    };
+    if id.is_empty() {
+        return None;
+    }
+    Some(CloudSeries {
+        id,
+        title: pick_string(&[obj, row], &["book_name", "series_name", "series_title", "title"]),
+        cover_url: clean_url(&pick_string(
+            &[obj, row],
+            &[
+                "thumb_url",
+                "bookshelf_thumb_url",
+                "series_cover",
+                "cover_url",
+                "cover",
+            ],
+        )),
+        progress_ms: pick_u64(&[obj, row], &["progress_ms", "current_play_time"]),
+    })
 }
 
 /// Parse a history JSON body. Returns list of cloud progress stubs.
 pub fn history(body: &str) -> Result<Vec<CloudProgress>, EngineError> {
-    let j: serde_json::Value = serde_json::from_str(body).map_err(|_| EngineError::InvalidModel("bad json".into()))?;
-    let empty: Vec<serde_json::Value> = vec![];
-    let arr = j.get("data").and_then(|v| v.as_array()).unwrap_or(&empty);
-    Ok(arr.iter().map(|v| {
-        CloudProgress {
-            book_id: v.get("book_id").and_then(|x| x.as_str()).unwrap_or("").to_string(),
-            item_id: v.get("item_id").and_then(|x| x.as_str()).unwrap_or("").to_string(),
-            current_play_time: v.get("current_play_time").and_then(|x| x.as_u64()).unwrap_or(0),
-            current_total_time: v.get("current_total_time").and_then(|x| x.as_u64()).unwrap_or(0),
-            read_timestamp_ms: v.get("read_timestamp_ms").and_then(|x| x.as_u64()).unwrap_or(0),
-        }
-    }).collect())
+    let j: serde_json::Value =
+        serde_json::from_str(body).map_err(|_| EngineError::InvalidModel("bad json".into()))?;
+    check_cloud_code(&j)?;
+    let rows = find_rows(
+        &j,
+        &[
+            &["data", "list"],
+            &["data", "progress_list"],
+            &["data", "read_progress_list"],
+            &["data", "video_list"],
+            // The legacy `data`-is-the-array spelling stays last so older
+            // fixtures keep parsing.
+            &["data"],
+        ],
+    );
+    Ok(rows
+        .iter()
+        .filter_map(|row| history_progress(row))
+        .collect())
+}
+
+/// One history/progress row → cloud progress; rows without a book id are skipped.
+///
+/// Like [`favorite_series`], ids live on the row and the rest may live on the
+/// nested `video_data` / `book_info` object; fields fall back across both.
+fn history_progress(row: &serde_json::Value) -> Option<CloudProgress> {
+    let obj = unwrap_row(row);
+    let book_id = string_of(row, &["book_id", "series_id"]);
+    let book_id = if book_id.is_empty() {
+        string_of(obj, &["book_id", "series_id"])
+    } else {
+        book_id
+    };
+    if book_id.is_empty() {
+        return None;
+    }
+    Some(CloudProgress {
+        book_id,
+        item_id: pick_string(&[obj, row], &["item_id", "video_id", "vid"]),
+        vid_index: pick_u64(&[obj, row], &["vid_index", "episode_index"]).min(u32::MAX as u64)
+            as u32,
+        current_play_time: pick_u64(&[obj, row], &["current_play_time", "progress_ms"]),
+        current_total_time: pick_u64(
+            &[obj, row],
+            &["current_total_time", "total_time", "duration_ms"],
+        ),
+        read_timestamp_ms: normalize_timestamp(pick_u64(
+            &[obj, row],
+            &["read_timestamp_ms", "read_time", "update_time"],
+        )),
+        title: pick_string(&[obj, row], &["book_name", "series_name", "series_title", "title"]),
+        cover_url: clean_url(&pick_string(
+            &[obj, row],
+            &["thumb_url", "series_cover", "cover_url", "cover"],
+        )),
+    })
 }
 
 /// Parse a reservations JSON body. Returns list of cloud series stubs.
-pub fn reservations(body: &str, _online: bool) -> Result<Vec<CloudSeries>, EngineError> {
-    favorites(body)
+///
+/// When a row carries an online/upcoming status field (`is_online`,
+/// `online_status`, `upcoming`), only rows whose flag matches `online` are kept;
+/// rows without the field are always kept (the list itself decides).
+pub fn reservations(body: &str, online: bool) -> Result<Vec<CloudSeries>, EngineError> {
+    let j: serde_json::Value =
+        serde_json::from_str(body).map_err(|_| EngineError::InvalidModel("bad json".into()))?;
+    check_cloud_code(&j)?;
+    let rows = find_rows(
+        &j,
+        &[
+            &["data", "subscribe_list"],
+            &["data", "list"],
+            &["data", "video_shelf_info", "video_list"],
+            // The legacy flat spelling stays last so older fixtures keep parsing.
+            &["video_shelf_info", "video_list"],
+        ],
+    );
+    Ok(rows
+        .iter()
+        .filter(|row| match online_flag(row) {
+            Some(flag) => flag == online,
+            None => true,
+        })
+        .filter_map(|row| favorite_series(row))
+        .collect())
 }
 
-/// Parse upload progress response body. Returns Ok(()) on success stub.
-pub fn upload_progress(_body: &str) -> Result<(), EngineError> {
+/// Parse an upload-progress response; a non-zero `code` is a failure.
+pub fn upload_progress(body: &str) -> Result<(), EngineError> {
+    let j: serde_json::Value = serde_json::from_str(body)
+        .map_err(|_| EngineError::InvalidModel("bad json".into()))?;
+    check_cloud_code(&j)
+}
+
+/// `code` / `err_no` / `error_code` present and non-zero is an upstream rejection.
+fn check_cloud_code(j: &serde_json::Value) -> Result<(), EngineError> {
+    for key in ["code", "err_no", "error_code"] {
+        let Some(value) = j.get(key) else {
+            continue;
+        };
+        let code = match value {
+            serde_json::Value::Number(number) => number.as_i64(),
+            serde_json::Value::String(raw) => raw.trim().parse::<i64>().ok(),
+            _ => None,
+        };
+        if let Some(code) = code {
+            if code != 0 {
+                return Err(EngineError::UpstreamRejected { code: code as i32 });
+            }
+        }
+    }
     Ok(())
+}
+
+/// First array found under the candidate paths (fallback chains only, so a
+/// changed upstream shape degrades to an empty list rather than an error).
+fn find_rows<'a>(
+    value: &'a serde_json::Value,
+    paths: &[&[&str]],
+) -> Vec<&'a serde_json::Value> {
+    for path in paths {
+        let mut cursor = value;
+        let mut ok = true;
+        for key in *path {
+            match cursor.get(*key) {
+                Some(next) => cursor = next,
+                None => {
+                    ok = false;
+                    break;
+                }
+            }
+        }
+        if ok {
+            if let Some(rows) = cursor.as_array() {
+                return rows.iter().collect();
+            }
+        }
+    }
+    Vec::new()
+}
+
+/// A row may nest the usable object under `video_data` or `book_info`.
+fn unwrap_row(row: &serde_json::Value) -> &serde_json::Value {
+    row.get("video_data")
+        .or_else(|| row.get("book_info"))
+        .filter(|value| value.is_object())
+        .unwrap_or(row)
+}
+
+/// Online/upcoming status of a row: `true` for `1` / `"1"` / `"true"` spellings.
+fn online_flag(row: &serde_json::Value) -> Option<bool> {
+    let obj = unwrap_row(row);
+    ["is_online", "online_status", "upcoming"]
+        .iter()
+        .find_map(|key| {
+            let value = obj.get(*key)?;
+            match value {
+                serde_json::Value::Bool(flag) => Some(*flag),
+                serde_json::Value::Number(number) => Some(number.as_i64().unwrap_or(0) != 0),
+                serde_json::Value::String(raw) => {
+                    Some(raw.trim() == "1" || raw.trim().eq_ignore_ascii_case("true"))
+                }
+                _ => None,
+            }
+        })
+}
+
+/// Epoch value below `10^11` is in seconds — lift it to milliseconds.
+fn normalize_timestamp(value: u64) -> u64 {
+    if value > 0 && value < 100_000_000_000 {
+        value * 1000
+    } else {
+        value
+    }
+}
+
+/// First non-blank string among `keys` (string or integer spellings).
+fn string_of(value: &serde_json::Value, keys: &[&str]) -> String {
+    for key in keys {
+        match value.get(*key) {
+            Some(serde_json::Value::String(raw)) => {
+                let trimmed = raw.trim();
+                if !trimmed.is_empty() {
+                    return trimmed.to_string();
+                }
+            }
+            Some(serde_json::Value::Number(number)) => return number.to_string(),
+            _ => {}
+        }
+    }
+    String::new()
+}
+
+/// [`string_of`] across several candidate objects, first hit wins.
+fn pick_string(values: &[&serde_json::Value], keys: &[&str]) -> String {
+    values
+        .iter()
+        .map(|value| string_of(value, keys))
+        .find(|found| !found.is_empty())
+        .unwrap_or_default()
+}
+
+/// [`u64_of`] across several candidate objects, first hit wins.
+fn pick_u64(values: &[&serde_json::Value], keys: &[&str]) -> u64 {
+    values
+        .iter()
+        .map(|value| u64_of(value, keys))
+        .find(|found| *found != 0)
+        .unwrap_or(0)
+}
+
+/// First non-negative integer among `keys`, default `0`.
+fn u64_of(value: &serde_json::Value, keys: &[&str]) -> u64 {
+    for key in keys {
+        let Some(number) = value.get(*key) else {
+            continue;
+        };
+        let parsed = match number {
+            serde_json::Value::Number(number) => number.as_u64().or_else(|| number.as_i64().map(|n| n.max(0) as u64)),
+            serde_json::Value::String(raw) => raw.trim().parse::<u64>().ok(),
+            _ => None,
+        };
+        if let Some(parsed) = parsed {
+            return parsed;
+        }
+    }
+    0
 }

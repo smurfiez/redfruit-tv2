@@ -557,8 +557,8 @@ class _MobileLibraryScreenState extends ConsumerState<MobileLibraryScreen> {
           rowKey: ValueKey<String>(
             'mobile-library-cloud-history-${row.seriesId}',
           ),
-          title: row.seriesId,
-          coverUrl: '',
+          title: row.title.isNotEmpty ? row.title : row.seriesId,
+          coverUrl: row.coverUrl,
           episodeLabel: l10n.mobileEpisodeShort(row.vidIndex + 1),
           progress: progress,
           tokens: tokens,

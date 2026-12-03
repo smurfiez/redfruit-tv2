@@ -79,6 +79,104 @@ void main() {
     expect(tester.binding.focusManager.primaryFocus?.debugLabel, 'home-hero');
   });
 
+  testWidgets('home_dpad_down_refreshes_batch_and_keeps_hero_focus', (
+    tester,
+  ) async {
+    final harness = TestHarness();
+    await harness.pump(tester, const HomeScreen());
+
+    expect(find.text('Fake Drama One'), findsOneWidget);
+
+    // An active preview is playing when Down is pressed.
+    harness.player.emit(
+      const PlayerSnapshot(
+        state: PlayerLifecycle.playing,
+        position: Duration(seconds: 3),
+        duration: Duration(seconds: 60),
+      ),
+    );
+    await tester.pump();
+    final pausesBefore = harness.player.pauseCount;
+
+    // The engine answers the refresh with a brand-new page-1 batch.
+    const freshBatch = <SeriesCardDto>[
+      SeriesCardDto(
+        id: 'fresh-1',
+        title: 'Fresh Drama A',
+        coverUrl: 'https://cdn.test/fresh-a.jpg',
+        badge: '8 ep',
+        tags: <String>[],
+        episodeCount: 8,
+        firstEpisodeId: 'fresh-1-e1',
+        upcoming: false,
+      ),
+      SeriesCardDto(
+        id: 'fresh-2',
+        title: 'Fresh Drama B',
+        coverUrl: 'https://cdn.test/fresh-b.jpg',
+        badge: '12 ep',
+        tags: <String>[],
+        episodeCount: 12,
+        firstEpisodeId: 'fresh-2-e1',
+        upcoming: false,
+      ),
+    ];
+    harness.bridge.respond(
+      'home_feed',
+      CatalogPageDto(items: List<SeriesCardDto>.of(freshBatch), page: 1, hasMore: false),
+    );
+
+    await harness.press(tester, LogicalKeyboardKey.arrowDown);
+    await harness.advance(tester, const Duration(milliseconds: 50));
+
+    // The outgoing preview was paused and a fresh page 1 was fetched.
+    expect(harness.player.pauseCount, greaterThan(pausesBefore));
+    expect(harness.bridge.callCount('home_feed'), 2);
+    final refreshCall = harness.bridge.callsTo('home_feed').last;
+    expect(refreshCall.args['page'], 1);
+
+    // The carousel now starts at the new batch's first drama…
+    expect(find.text('Fresh Drama A'), findsOneWidget);
+    expect(find.text('Fake Drama One'), findsNothing);
+    // …and focus stayed on the hero card throughout.
+    expect(find.byKey(const ValueKey<String>('home-hero')), findsOneWidget);
+    expect(tester.binding.focusManager.primaryFocus?.debugLabel, 'home-hero');
+  });
+
+  testWidgets('home_keeps_poster_during_buffering_and_shows_video_when_playing', (
+    tester,
+  ) async {
+    final harness = TestHarness();
+    await harness.pump(tester, const HomeScreen());
+    const surfaceKey = ValueKey<String>('fake-video-surface');
+
+    // The cold-start preview was opened; the fake player reports loading, so
+    // the poster is still mounted and no live surface is shown.
+    expect(find.byKey(surfaceKey), findsNothing);
+
+    // Buffering: poster stays visible, no video surface.
+    harness.player.emit(
+      const PlayerSnapshot(
+        state: PlayerLifecycle.buffering,
+        position: Duration.zero,
+        duration: Duration(seconds: 60),
+      ),
+    );
+    await tester.pump();
+    expect(find.byKey(surfaceKey), findsNothing);
+
+    // Playing: the live preview surface replaces the poster.
+    harness.player.emit(
+      const PlayerSnapshot(
+        state: PlayerLifecycle.playing,
+        position: Duration(seconds: 1),
+        duration: Duration(seconds: 60),
+      ),
+    );
+    await tester.pump();
+    expect(find.byKey(surfaceKey), findsOneWidget);
+  });
+
   testWidgets(
     'home_switch_pauses_outgoing_and_suppresses_blur_during_loading',
     (tester) async {

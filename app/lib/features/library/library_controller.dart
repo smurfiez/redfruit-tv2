@@ -6,6 +6,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 
 import '../../core/bridge.dart';
+import '../../core/rf_log.dart';
 import '../../data/database.dart';
 
 /// Top-level segmented toggle.
@@ -43,6 +44,11 @@ class LibraryController extends ChangeNotifier {
   List<SeriesCardDto> _cloudReservations = const <SeriesCardDto>[];
   bool _cloudLoading = false;
   bool _cloudFailed = false;
+  /// Last cloud failure message, surfaced through RFLog for diagnostics.
+  String? _cloudError;
+  /// Set once the user picks a scope by hand; until then signing in defaults
+  /// the Library to the Account shelf.
+  bool _userSelectedScope = false;
 
   bool _disposed = false;
 
@@ -65,6 +71,8 @@ class LibraryController extends ChangeNotifier {
   List<SeriesCardDto> get cloudReservations => _cloudReservations;
   bool get cloudLoading => _cloudLoading;
   bool get cloudFailed => _cloudFailed;
+  /// The last cloud load failure, or `null` when everything succeeded.
+  String? get cloudError => _cloudError;
 
   /// Loads every local row once; safe to call repeatedly.
   Future<void> loadLocal() async {
@@ -88,7 +96,9 @@ class LibraryController extends ChangeNotifier {
   /// Attaches or drops the account credentials.
   ///
   /// Cloud rows are cleared when signing out and reloaded when the Account tab
-  /// is showing; local rows are never touched.
+  /// is showing; local rows are never touched. Signing in defaults the scope
+  /// to Account unless the user already picked one by hand; signing out always
+  /// returns to Local and forgets the manual choice.
   void setCredentials(String? credentials) {
     if (_credentials == credentials) return;
     _credentials = credentials;
@@ -97,13 +107,21 @@ class LibraryController extends ChangeNotifier {
     _cloudReservations = const <SeriesCardDto>[];
     _cloudFailed = false;
     _cloudLoading = false;
-    _notify();
+    _cloudError = null;
+    if (credentials == null) {
+      _userSelectedScope = false;
+      _scope = LibraryScope.local;
+    } else if (!_userSelectedScope) {
+      _scope = LibraryScope.account;
+    }
     if (credentials != null && _scope == LibraryScope.account) {
       unawaited(_loadCloud());
     }
+    _notify();
   }
 
   Future<void> selectScope(LibraryScope scope) async {
+    _userSelectedScope = true;
     if (_scope == scope) return;
     _scope = scope;
     _notify();
@@ -182,9 +200,13 @@ class LibraryController extends ChangeNotifier {
         if (_disposed) return;
         _cloudReservations = rows;
       }
-    } catch (_) {
+    } catch (error) {
       if (_disposed) return;
       _cloudFailed = true;
+      _cloudError = error.toString();
+      RfLog.log(
+        'library cloud load failed (section=$_accountSection): $error',
+      );
     }
     _cloudLoading = false;
     _notify();
