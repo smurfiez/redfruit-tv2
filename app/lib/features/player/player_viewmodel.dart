@@ -7,6 +7,7 @@
 // (stream ladder retry, dropped-frame downgrade, sleep timer, auto-next).
 
 import 'dart:async';
+import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
@@ -549,16 +550,20 @@ class PlayerViewModel extends ChangeNotifier {
     final list = _state.episodes;
     final next = _state.episodeIndex + 1;
     if (next >= list.length) return;
-    RfLog.log('preload fire ep=${list[next].id} q=${_state.quality}');
+    // One batch wave covers the next episodes, so the vendor model endpoint
+    // is asked once instead of once per episode.
+    final end = min(next + 3, list.length);
+    final ids = <String>[for (var i = next; i < end; i++) list[i].id];
+    RfLog.log('preload fire eps=$ids q=${_state.quality}');
     try {
-      await bridge.preloadStreamProxy(
-        videoId: list[next].id,
+      await bridge.preloadStreamsProxy(
+        videoIds: ids,
         maxQuality: _state.quality,
         supportsHevc: _supportsHevc,
         maxHeight: 1080,
       );
     } catch (error) {
-      debugPrint('redfruit: preload_stream_proxy failed — $error');
+      debugPrint('redfruit: preload_streams_proxy failed — $error');
     }
   }
 

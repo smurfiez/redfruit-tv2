@@ -293,16 +293,17 @@ void main() {
     await tester.pump(const Duration(milliseconds: 50));
     expect(harness.bridge.callCount('start_stream_proxy'), initialStarts);
 
-    // Settling past 250ms starts only ep-3; 400ms dwell prewarms ep-4 and ep-2.
+    // Settling past 250ms starts only ep-3; the 400ms dwell batch-preloads
+    // ep-4 and ep-2.
     await harness.advance(tester, const Duration(milliseconds: 450));
     final starts = harness.bridge.callsTo('start_stream_proxy').toList();
     expect(starts.map((c) => c.args['videoId']), <Object?>['ep-1', 'ep-3']);
 
-    final prewarms = harness.bridge
-        .callsTo('prewarm_stream_proxy')
-        .map((c) => c.args['videoId'])
-        .toList();
-    expect(prewarms, containsAll(<String>['ep-4', 'ep-2']));
+    // Each settled dwell fires one batch wave; the final one covers both
+    // adjacent dramas' first episodes (next first, then previous).
+    final preloads = harness.bridge.callsTo('preload_streams_proxy').toList();
+    expect(preloads, isNotEmpty);
+    expect(preloads.last.args['videoIds'], <String>['ep-4', 'ep-2']);
   });
 
   testWidgets('home_detaches_when_player_pushed_and_reattaches_when_popped', (

@@ -109,6 +109,23 @@ Future<void> preloadStreamProxy({
   maxHeight: maxHeight,
 );
 
+/// Batch-prewarm a wave of episodes into the on-disk cache with ONE model
+/// request: ids already complete on disk are skipped, the rest resolve through
+/// one batch-preload POST and download through the same path the single
+/// preload uses. Runs at most one concurrent batch; `cancelStreamPreload`
+/// stops it.
+Future<void> preloadStreamsProxy({
+  required List<String> videoIds,
+  required int maxQuality,
+  required bool supportsHevc,
+  required int maxHeight,
+}) => RustLib.instance.api.crateApiPreloadStreamsProxy(
+  videoIds: videoIds,
+  maxQuality: maxQuality,
+  supportsHevc: supportsHevc,
+  maxHeight: maxHeight,
+);
+
 /// Abort the running background preload (if any). Safe to call any time.
 Future<void> cancelStreamPreload() =>
     RustLib.instance.api.crateApiCancelStreamPreload();

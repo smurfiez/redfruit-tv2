@@ -97,6 +97,18 @@ abstract class Bridge {
     required int maxHeight,
   });
 
+  /// Batch-prewarm a wave of episodes into the on-disk LRU cache with ONE
+  /// model request: ids already complete on disk are skipped, the rest resolve
+  /// through one batch POST and download through the same path the single
+  /// preload uses. Runs at most one concurrent batch; `cancelStreamPreload`
+  /// stops it.
+  Future<void> preloadStreamsProxy({
+    required List<String> videoIds,
+    required int maxQuality,
+    required bool supportsHevc,
+    required int maxHeight,
+  });
+
   /// Aborts the in-flight disk preload (if any). Completed files stay on disk.
   Future<void> cancelStreamPreload();
 
@@ -297,6 +309,19 @@ class FfiBridge implements Bridge {
     required int maxHeight,
   }) => ffi.preloadStreamProxy(
     videoId: videoId,
+    maxQuality: maxQuality,
+    supportsHevc: supportsHevc,
+    maxHeight: maxHeight,
+  );
+
+  @override
+  Future<void> preloadStreamsProxy({
+    required List<String> videoIds,
+    required int maxQuality,
+    required bool supportsHevc,
+    required int maxHeight,
+  }) => ffi.preloadStreamsProxy(
+    videoIds: videoIds,
     maxQuality: maxQuality,
     supportsHevc: supportsHevc,
     maxHeight: maxHeight,

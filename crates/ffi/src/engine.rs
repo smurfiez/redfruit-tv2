@@ -53,6 +53,7 @@ engine_api_methods! {
     resolve_stream(video_id: String, supports_hevc: bool, max_height: u32, speculative: bool) -> StreamLadderDto;
     start_stream_proxy(video_id: String, max_quality: i32, supports_hevc: bool, max_height: u32) -> ActiveStreamDto;
     preload_stream_proxy(video_id: String, max_quality: i32, supports_hevc: bool, max_height: u32) -> ();
+    preload_streams_proxy(video_ids: Vec<String>, max_quality: i32, supports_hevc: bool, max_height: u32) -> ();
     cancel_stream_preload() -> ();
     prewarm_stream_proxy(video_id: String, max_quality: i32, supports_hevc: bool, max_height: u32) -> ();
     stop_stream_proxy(token: String) -> ();

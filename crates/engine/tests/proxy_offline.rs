@@ -727,6 +727,46 @@ async fn video_cache_writes_finalizes_opens_and_trims_lru() {
     assert!(lru.open_complete("keeper").await.is_none());
 }
 
+/// A replayed (opened) episode must become recently used again: `open_complete`
+/// bumps the file's mtime, so eviction orders by last ACCESS, not last write —
+/// a replayed old episode survives while the idle never-read one is evicted.
+#[tokio::test]
+async fn video_cache_open_bumps_mtime_so_replayed_episodes_survive_lru() {
+    let dir = tempfile::tempdir().unwrap();
+    let lru = VideoCache::with_capacity(dir.path(), 2048);
+    let older = VideoCache::key("older", 1, false, 1);
+    let idle = VideoCache::key("idle", 1, false, 1);
+
+    write_video(&lru, &older, 1, 1024).await;
+    set_mtime(&dir.path().join(format!("{older}.mp4")), epoch_at(1000));
+    write_video(&lru, &idle, 2, 1024).await;
+    set_mtime(&dir.path().join(format!("{idle}.mp4")), epoch_at(2000));
+
+    // Replay the older episode: the successful open must touch its mtime.
+    let (disk, meta) = lru.open_complete(&older).await.expect("complete episode");
+    assert_eq!(1024, meta.total);
+    assert_eq!(256, disk.read_at(0, 256).await.unwrap().len());
+    let opened_at = std::fs::metadata(dir.path().join(format!("{older}.mp4")))
+        .unwrap()
+        .modified()
+        .unwrap();
+    assert!(
+        opened_at > epoch_at(2000),
+        "open_complete must bump the cached file's mtime past the idle one"
+    );
+
+    // A third finalized episode exceeds the 2048-byte budget: the never-read
+    // `idle` (mtime 2000) is the LRU victim while the replayed `older` survives.
+    write_video(&lru, VideoCache::key("new", 1, false, 1).as_str(), 3, 1024).await;
+    let fresh = VideoCache::key("new", 1, false, 1);
+    assert!(dir.path().join(format!("{older}.mp4")).exists());
+    assert!(dir.path().join(format!("{fresh}.mp4")).exists());
+    assert!(
+        !dir.path().join(format!("{idle}.mp4")).exists(),
+        "the never-read episode is evicted before the replayed one"
+    );
+}
+
 #[tokio::test]
 async fn video_cache_recovers_from_corrupt_meta_and_cleans_orphaned_parts() {
     let dir = tempfile::tempdir().unwrap();

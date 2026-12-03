@@ -937,14 +937,14 @@ void main() {
 
       // Steady but not yet past the delay: nothing preloaded, and the
       // fullscreen player must never touch Home's header-only prewarm.
-      expect(h.bridge.callCount('preload_stream_proxy'), 0);
+      expect(h.bridge.callCount('preload_streams_proxy'), 0);
       expect(h.bridge.callCount('prewarm_stream_proxy'), 0);
 
       await h.advance(tester, PlayerViewModel.prewarmDelay);
 
-      expect(h.bridge.preloadedVideoIds, <String>['s3-e2']);
-      final preload = h.bridge.callsTo('preload_stream_proxy').single;
-      expect(preload.args['videoId'], 's3-e2');
+      expect(h.bridge.preloadedVideoIds, <String>['s3-e2', 's3-e3']);
+      final preload = h.bridge.callsTo('preload_streams_proxy').single;
+      expect(preload.args['videoIds'], <String>['s3-e2', 's3-e3']);
       expect(preload.args['maxQuality'], 1080);
       expect(preload.args['maxHeight'], 1080);
 
@@ -977,7 +977,7 @@ void main() {
       PlayerViewModel.prewarmDelay + const Duration(seconds: 1),
     );
 
-    expect(h.bridge.callCount('preload_stream_proxy'), 0);
+    expect(h.bridge.callCount('preload_streams_proxy'), 0);
   });
 
   testWidgets(
@@ -998,8 +998,10 @@ void main() {
       );
       await tester.pumpAndSettle();
       await h.advance(tester, PlayerViewModel.prewarmDelay);
-      expect(h.bridge.callsTo('preload_stream_proxy').single.args['maxQuality'],
-          1080);
+      expect(
+        h.bridge.callsTo('preload_streams_proxy').single.args['maxQuality'],
+        1080,
+      );
 
       // Switch to 720 through the HUD drawer.
       await h.press(tester, LogicalKeyboardKey.contextMenu);
@@ -1015,9 +1017,9 @@ void main() {
       // episode is preloaded at 720.
       await h.advance(tester, PlayerViewModel.prewarmDelay);
 
-      final preloads = h.bridge.callsTo('preload_stream_proxy').toList();
+      final preloads = h.bridge.callsTo('preload_streams_proxy').toList();
       expect(preloads, hasLength(2));
-      expect(preloads.last.args['videoId'], 's3-e2');
+      expect(preloads.last.args['videoIds'], <String>['s3-e2', 's3-e3']);
       expect(preloads.last.args['maxQuality'], 720);
     },
   );

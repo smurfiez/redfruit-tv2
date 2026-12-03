@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Disk-backed video cache: `<cache_dir>/video_cache/<sha256-key>.{mp4,meta}`,
-// crash-safe `.part` → `.mp4` finalization and a 128 MiB LRU budget. Readers
+// crash-safe `.part` → `.mp4` finalization and a 512 MiB LRU budget. Readers
 // hold an open file descriptor so playback survives renames and unlinks.
 
 use crate::error::EngineError;
@@ -12,8 +12,11 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::SystemTime;
 
-/// Total disk budget for cached decrypted episodes under `<cache_dir>/video_cache/`.
-pub const VIDEO_CACHE_LIMIT_BYTES: u64 = 128 * 1024 * 1024;
+/// Total disk budget for cached decrypted episodes under
+/// `<cache_dir>/video_cache/`. Sized for batch-prewarm waves (3–4 episodes)
+/// plus the active one; per-episode downloads stay capped at
+/// [`MAX_CACHED_VIDEO_BYTES`].
+pub const VIDEO_CACHE_LIMIT_BYTES: u64 = 512 * 1024 * 1024;
 /// Per-episode cap so an unusually long video never dominates or exhausts storage.
 pub const MAX_CACHED_VIDEO_BYTES: u64 = 64 * 1024 * 1024;
 

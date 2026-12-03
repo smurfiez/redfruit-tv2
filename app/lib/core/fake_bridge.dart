@@ -153,6 +153,9 @@ class FakeBridge implements Bridge {
   /// Video ids downloaded through [preloadStreamProxy].
   final List<String> preloadedVideoIds = <String>[];
 
+  /// Video id waves downloaded through [preloadStreamsProxy].
+  final List<List<String>> batchPreloadedVideoIds = <List<String>>[];
+
   /// How many times [cancelStreamPreload] ran.
   int cancelPreloadCount = 0;
 
@@ -449,6 +452,26 @@ class FakeBridge implements Bridge {
     },
     () {
       preloadedVideoIds.add(videoId);
+    },
+  );
+
+  @override
+  Future<void> preloadStreamsProxy({
+    required List<String> videoIds,
+    required int maxQuality,
+    required bool supportsHevc,
+    required int maxHeight,
+  }) => _record(
+    'preload_streams_proxy',
+    <String, Object?>{
+      'videoIds': videoIds,
+      'maxQuality': maxQuality,
+      'supportsHevc': supportsHevc,
+      'maxHeight': maxHeight,
+    },
+    () {
+      batchPreloadedVideoIds.add(List<String>.of(videoIds));
+      preloadedVideoIds.addAll(videoIds);
     },
   );
 

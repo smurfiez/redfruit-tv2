@@ -212,6 +212,62 @@ impl<'a> PlaybackResolver<'a> {
         }
     }
 
+    /// Resolve one batch-preload wave: ONE signed multi-id model POST covering
+    /// every requested episode (the official client's primary route accepts a
+    /// tier → list of ids, so a wave costs one model request instead of one
+    /// per episode).
+    ///
+    /// Dedupes ids preserving order; an empty slice returns an empty map
+    /// without touching the network. Ids the vendor answered nothing usable
+    /// for map to `None`. The session backoff / empty-primary bookkeeping is
+    /// deliberately not touched — batch is opportunistic prewarm; terminal
+    /// vendor errors (10001 / 429 / UpstreamRejected) surface as `Err` and the
+    /// caller decides what to do.
+    pub async fn resolve_batch(
+        &self,
+        scope: &RequestScope,
+        video_ids: &[String],
+        identity: &DeviceIdentity,
+        profile: DeviceCodecProfile,
+        max_quality: i32,
+    ) -> Result<BTreeMap<String, Option<StreamLadder>>, EngineError> {
+        scope.ensure_active()?;
+        let mut unique: Vec<&str> = Vec::new();
+        for id in video_ids {
+            if !is_video_id(id) {
+                return Err(EngineError::InvalidModel(
+                    "playback id must be 1-30 digits".into(),
+                ));
+            }
+            if !unique.contains(&id.as_str()) {
+                unique.push(id.as_str());
+            }
+        }
+        let mut ladders: BTreeMap<String, Option<StreamLadder>> = BTreeMap::new();
+        if unique.is_empty() {
+            return Ok(ladders);
+        }
+        let Some(root) = self
+            .preload_post(&self.endpoints.ladder_base, scope, &unique, identity)
+            .await?
+        else {
+            // An empty 200 is not a failure for a prewarm wave: no id has a
+            // model, and no bookkeeping is updated.
+            for id in unique {
+                ladders.insert(id.to_string(), None);
+            }
+            return Ok(ladders);
+        };
+        let data = root.get("data");
+        for id in unique {
+            let ladder = data
+                .and_then(|data| parse::model(data, id))
+                .and_then(|model| build_ladder(id, &model, profile, max_quality, ROUTE_PRELOAD));
+            ladders.insert(id.to_string(), ladder);
+        }
+        Ok(ladders)
+    }
+
     /// Run the batch preload route (the official client's primary) once and
     /// try to build a ladder.
     ///
@@ -531,10 +587,35 @@ impl<'a> PlaybackResolver<'a> {
         video_id: &str,
         identity: &DeviceIdentity,
     ) -> Result<ModelAnswer, EngineError> {
+        match self.preload_post(base, scope, &[video_id], identity).await? {
+            None => Ok(ModelAnswer {
+                body: false,
+                model: None,
+                route: Some(ROUTE_PRELOAD),
+            }),
+            Some(root) => Ok(ModelAnswer {
+                body: true,
+                model: root.get("data").and_then(|data| parse::model(data, video_id)),
+                route: Some(ROUTE_PRELOAD),
+            }),
+        }
+    }
+
+    /// V5-signed batch-preload POST to `base`: the current-App ladder contract
+    /// (7.4.7.32, same headers/query/signing as the single-episode primary) with
+    /// the `mixed_video_id_map` body carrying one tier → list of episode ids.
+    /// Returns the decoded root, or `None` when the vendor answered no body.
+    async fn preload_post(
+        &self,
+        base: &str,
+        scope: &RequestScope,
+        ids: &[&str],
+        identity: &DeviceIdentity,
+    ) -> Result<Option<Value>, EngineError> {
         let values = device_values(identity);
         let query = endpoint::query_current_app(&values);
         let target = endpoint::ladder_endpoint(base);
-        let payload = preload_payload(video_id);
+        let payload = preload_payload_multi(ids);
         let body = gzip_json(&payload);
         let signed = sign_playback(&values, &target, &query, Some(&body));
 
@@ -551,21 +632,7 @@ impl<'a> PlaybackResolver<'a> {
         for (name, value) in &signed.headers {
             request = request.header(name.as_str(), value.as_str());
         }
-        let Some(root) = self.fetch_root(scope, request).await? else {
-            return Ok(ModelAnswer {
-                body: false,
-                model: None,
-                route: Some(ROUTE_PRELOAD),
-            });
-        };
-        let model = root
-            .get("data")
-            .and_then(|data| parse::model(data, video_id));
-        Ok(ModelAnswer {
-            body: true,
-            model,
-            route: Some(ROUTE_PRELOAD),
-        })
+        self.fetch_root(scope, request).await
     }
 
     /// `video_tab` GET fallback (`MobilePlayback.videoTabRequest`, Issue #83).
@@ -911,10 +978,6 @@ fn preload_payload_multi(ids: &[&str]) -> String {
         "dr_scene": "preload"
     })
     .to_string()
-}
-
-fn preload_payload(video_id: &str) -> String {
-    preload_payload_multi(&[video_id])
 }
 
 /// V5 single-episode model body: a flat JSON object — no `biz_param` wrapper,

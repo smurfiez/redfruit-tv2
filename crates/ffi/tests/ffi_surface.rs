@@ -287,6 +287,20 @@ impl EngineApi for FakeEngine {
         )
     }
 
+    fn preload_streams_proxy(
+        &self,
+        video_ids: Vec<String>,
+        max_quality: i32,
+        supports_hevc: bool,
+        max_height: u32,
+    ) -> BoxFuture<'_, anyhow::Result<()>> {
+        method!(
+            self,
+            "preload_streams_proxy",
+            |video_ids, max_quality, supports_hevc, max_height| ()
+        )
+    }
+
     fn cancel_stream_preload(&self) -> BoxFuture<'_, anyhow::Result<()>> {
         method!(self, "cancel_stream_preload", || ())
     }
@@ -577,6 +591,9 @@ async fn every_typed_ffi_function_dispatches_through_the_seam() {
     api::preload_stream_proxy("v3".into(), 720, true, 1080)
         .await
         .expect("preload_stream_proxy");
+    api::preload_streams_proxy(vec!["v4".into(), "v5".into()], 720, true, 1080)
+        .await
+        .expect("preload_streams_proxy");
     api::cancel_stream_preload()
         .await
         .expect("cancel_stream_preload");
@@ -689,6 +706,7 @@ async fn every_typed_ffi_function_dispatches_through_the_seam() {
             "start_stream_proxy",
             "prewarm_stream_proxy",
             "preload_stream_proxy",
+            "preload_streams_proxy",
             "cancel_stream_preload",
             "stop_stream_proxy",
             "image_proxy_url",

@@ -68,6 +68,26 @@ fn preload_model(id: &str) -> String {
     )
 }
 
+/// A successful batch preload body carrying a model for every `ids`
+/// (`data["1004"]` keyed per requested episode — the live-verified layout).
+fn preload_batch_model(ids: &[&str]) -> String {
+    let mut models = serde_json::Map::new();
+    for id in ids {
+        models.insert(
+            (*id).to_string(),
+            serde_json::json!({
+                "video_model": {"video_list": [
+                    {"codec_type":"h264","quality_desc":"1080P","vwidth":1080,"vheight":1920,
+                     "main_url": format!("https://cdn.test/{id}-1080.mp4")},
+                    {"codec_type":"h264","quality_desc":"480P","vwidth":480,"vheight":854,
+                     "main_url": format!("https://cdn.test/{id}-480.mp4")}
+                ]}
+            }),
+        );
+    }
+    serde_json::json!({"code": 0, "data": {"1004": models}}).to_string()
+}
+
 /// A successful `video_tab` body for `id`.
 fn tab_model(id: &str) -> String {
     format!(
@@ -341,6 +361,115 @@ async fn preload_batch_is_primary_with_official_payload() {
     // The signed query names the registered identity, never the static default.
     assert_eq!(Some("2222".to_string()), query_param(request, "iid"));
     assert_eq!(Some("1111".to_string()), query_param(request, "device_id"));
+}
+
+// ------------------------------------------ batch preload (opportunistic prewarm)
+
+/// One signed batch-preload POST must resolve every requested episode: the
+/// wire accepts a tier → list-of-ids map, so a prewarm wave costs one model
+/// request instead of one per episode.
+#[tokio::test]
+async fn batch_preload_resolves_every_requested_episode_from_one_request() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path(PRELOAD_PATH))
+        .respond_with(ResponseTemplate::new(200).set_body_string(preload_batch_model(&[
+            "1001", "1002", "1003",
+        ])))
+        .mount(&server)
+        .await;
+
+    let playback = session(Some(identity("1111", "2222")), &server);
+    let http = reqwest::Client::new();
+    let resolver =
+        PlaybackResolver::with_endpoints(&playback, &http, Endpoints::pinned(&server.uri()));
+    let identity = playback.existing().expect("registered identity");
+    // One id is duplicated to prove the dedupe keeps the wire payload unique.
+    let ids = [
+        "1001".to_string(),
+        "1002".to_string(),
+        "1003".to_string(),
+        "1002".to_string(),
+    ];
+    let map = resolver
+        .resolve_batch(
+            &RequestScope::foreground(),
+            &ids,
+            &identity,
+            hevc_device(),
+            1080,
+        )
+        .await
+        .expect("batch ladders");
+
+    assert_eq!(map.len(), 3, "one entry per unique id");
+    for id in ["1001", "1002", "1003"] {
+        let ladder = map
+            .get(id)
+            .expect("every requested id is keyed")
+            .as_ref()
+            .expect("the batch answered this episode");
+        assert_eq!(id, ladder.video_id);
+        assert_eq!("v5_preload", ladder.route_used);
+        assert_eq!(2, ladder.renditions.len());
+        assert_eq!(1080, ladder.renditions[0].quality);
+        assert_eq!(
+            format!("https://cdn.test/{id}-1080.mp4"),
+            ladder.renditions[0].url
+        );
+    }
+
+    let recorded = requests(&server).await;
+    assert_eq!(
+        1,
+        recorded.len(),
+        "one batch POST covers every requested episode"
+    );
+    let request = &recorded[0];
+    assert_eq!(PRELOAD_PATH, request.url.path());
+    let body: Value = serde_json::from_slice(&gunzip(&request.body)).expect("gzip JSON body");
+    let tier = body["mixed_video_id_map"]["1004"].as_array().expect("tier");
+    assert_eq!(3, tier.len(), "duplicates are deduped on the wire");
+    for id in ["1001", "1002", "1003"] {
+        assert!(
+            tier.contains(&serde_json::json!(id)),
+            "tier missing {id}: {tier:?}"
+        );
+    }
+    assert_eq!("preload", body["dr_scene"]);
+}
+
+/// An empty 200 for a prewarm wave is not an error: every id simply maps to
+/// `None` and the caller decides whether to warm another way.
+#[tokio::test]
+async fn batch_preload_empty_vendor_body_maps_every_id_to_none() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path(PRELOAD_PATH))
+        .respond_with(ResponseTemplate::new(200).set_body_string(""))
+        .mount(&server)
+        .await;
+
+    let playback = session(Some(identity("1111", "2222")), &server);
+    let http = reqwest::Client::new();
+    let resolver =
+        PlaybackResolver::with_endpoints(&playback, &http, Endpoints::pinned(&server.uri()));
+    let identity = playback.existing().expect("registered identity");
+    let ids = ["1001".to_string(), "1002".to_string()];
+    let map = resolver
+        .resolve_batch(
+            &RequestScope::foreground(),
+            &ids,
+            &identity,
+            hevc_device(),
+            1080,
+        )
+        .await
+        .expect("an empty body is not a batch error");
+
+    assert_eq!(2, map.len());
+    assert!(map.values().all(Option::is_none));
+    assert_eq!(1, requests(&server).await.len());
 }
 
 // ------------------------------------------ 1c. legacy V5 player fallback

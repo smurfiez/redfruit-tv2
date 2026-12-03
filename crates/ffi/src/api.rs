@@ -146,6 +146,23 @@ pub async fn preload_stream_proxy(
         .await
 }
 
+/// Batch-prewarm a wave of episodes into the on-disk cache with ONE model
+/// request: ids already complete on disk are skipped, the rest resolve through
+/// one batch-preload POST and download through the same path the single
+/// preload uses. Runs at most one concurrent batch; `cancelStreamPreload`
+/// stops it.
+pub async fn preload_streams_proxy(
+    video_ids: Vec<String>,
+    max_quality: i32,
+    supports_hevc: bool,
+    max_height: u32,
+) -> anyhow::Result<()> {
+    ensure_engine();
+    engine()
+        .preload_streams_proxy(video_ids, max_quality, supports_hevc, max_height)
+        .await
+}
+
 /// Abort the running background preload (if any). Safe to call any time.
 pub async fn cancel_stream_preload() -> anyhow::Result<()> {
     ensure_engine();

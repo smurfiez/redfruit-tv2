@@ -571,20 +571,23 @@ class HomeController extends StateNotifier<HomeState> {
     final probe = await _probe();
     if (_disposed || generation != _previewGeneration) return;
     final candidates = <SeriesCardDto?>[state.nextDrama, state.previousDrama];
-    for (final candidate in candidates) {
-      final videoId = candidate?.firstEpisodeId;
-      if (candidate == null || videoId == null || videoId.isEmpty) continue;
-      if (_disposed || generation != _previewGeneration) return;
-      try {
-        await _bridge.prewarmStreamProxy(
-          videoId: videoId,
-          maxQuality: settings.defaultQuality,
-          supportsHevc: probe.supportsHevc,
-          maxHeight: 1080,
-        );
-      } catch (_) {
-        // Warming is speculative; failures must stay invisible.
-      }
+    // One batch wave covers both adjacent dramas' first episodes, so the
+    // vendor model endpoint is asked once instead of once per drama.
+    final videoIds = candidates
+        .map((candidate) => candidate?.firstEpisodeId)
+        .whereType<String>()
+        .where((videoId) => videoId.isNotEmpty)
+        .toList();
+    if (videoIds.isEmpty) return;
+    try {
+      await _bridge.preloadStreamsProxy(
+        videoIds: videoIds,
+        maxQuality: settings.defaultQuality,
+        supportsHevc: probe.supportsHevc,
+        maxHeight: 1080,
+      );
+    } catch (_) {
+      // Warming is speculative; failures must stay invisible.
     }
   }
 

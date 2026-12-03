@@ -107,8 +107,12 @@ impl StreamCacheKey {
 }
 
 /// One running background preload task and its cancellation flag.
+///
+/// `keys` covers the whole wave a batch preload downloads, so starting
+/// playback for any wave member keeps the task running instead of killing the
+/// siblings' downloads.
 struct ActivePreload {
-    key: StreamCacheKey,
+    keys: Vec<StreamCacheKey>,
     cancel: Arc<AtomicBool>,
     task: tokio::task::JoinHandle<()>,
 }
@@ -712,21 +716,28 @@ impl RealEngine {
     /// flag; `abort()` covers the await points in between.
     async fn cancel_active_preload(&self) {
         if let Some(active) = self.active_preload.lock().await.take() {
-            self.record_event(format!("preload CANCELLED ep={}", active.key.video_id))
+            let ids = active
+                .keys
+                .iter()
+                .map(|key| key.video_id.as_str())
+                .collect::<Vec<_>>()
+                .join(",");
+            self.record_event(format!("preload CANCELLED ep={ids}"))
                 .await;
             active.cancel.store(true, Ordering::SeqCst);
             active.task.abort();
         }
     }
 
-    /// Cancel the running preload only when it is for a different episode /
-    /// quality: starting playback for the preloaded stream must keep filling
+    /// Cancel the running preload only when it does not cover this episode /
+    /// quality: starting playback for a preloaded stream must keep filling
     /// the bytes ahead of the reader.
     async fn cancel_preload_if_different(&self, key: &StreamCacheKey) {
         let same = {
             let slot = self.active_preload.lock().await;
-            slot.as_ref()
-                .is_some_and(|active| active.key == *key && !active.task.is_finished())
+            slot.as_ref().is_some_and(|active| {
+                active.keys.contains(key) && !active.task.is_finished()
+            })
         };
         if !same {
             self.cancel_active_preload().await;
@@ -782,6 +793,36 @@ impl RealEngine {
         }
     }
 
+    /// The whole batch preload — one download after another, each through the
+    /// shared single-episode tail — running as the registered `active_preload`
+    /// task, so cancellation covers every remaining wave member.
+    async fn run_batch_preload(
+        self: Arc<Self>,
+        wave: Vec<(StreamCacheKey, redfruit_engine::playback::StreamLadder)>,
+        cancel: Arc<AtomicBool>,
+    ) {
+        for (key, ladder) in wave {
+            if cancel.load(Ordering::Acquire) {
+                return;
+            }
+            let video_id = key.video_id.clone();
+            if let Err(error) = self.download_prepared(key, ladder, &cancel).await {
+                eprintln!("redfruit: batch preload of {video_id} failed quietly: {error:#}");
+                self.record_event(format!("preload batch ERR ep={video_id}: {error:#}"))
+                    .await;
+            }
+        }
+        // Drop the slot entry if it is still ours, so a finished task never
+        // blocks a later preload.
+        let mut slot = self.active_preload.lock().await;
+        if slot
+            .as_ref()
+            .is_some_and(|active| Arc::ptr_eq(&active.cancel, &cancel))
+        {
+            *slot = None;
+        }
+    }
+
     /// Resolve, probe and download one episode into the disk cache.
     ///
     /// Every failure is swallowed: a preload that cannot run must never
@@ -810,6 +851,22 @@ impl RealEngine {
                 self.record_event(message).await;
                 return Err(error);
             }
+        };
+        self.download_prepared(key, ladder, &cancel).await
+    }
+
+    /// Probe, download and finalize one episode whose rendition ladder is
+    /// already resolved — the shared tail of the single-episode and the batch
+    /// preload paths, so both land in the same on-disk cache.
+    async fn download_prepared(
+        &self,
+        key: StreamCacheKey,
+        ladder: redfruit_engine::playback::StreamLadder,
+        cancel: &AtomicBool,
+    ) -> anyhow::Result<()> {
+        let profile = DeviceCodecProfile {
+            supports_hevc: key.supports_hevc,
+            max_height: key.max_height,
         };
         let selected = select_rendition(&ladder.renditions, &profile, key.max_quality)
             .with_context(|| format!("no playable rendition for {}", key.video_id))?;
@@ -2119,7 +2176,7 @@ impl EngineApi for RealEngine {
             let mut slot = self.active_preload.lock().await;
             if let Some(active) = slot.as_ref() {
                 // Already downloading this very stream.
-                if active.key == key && !active.task.is_finished() {
+                if active.keys.contains(&key) && !active.task.is_finished() {
                     return Ok(());
                 }
                 // A different stream owns the slot; per
@@ -2150,7 +2207,11 @@ impl EngineApi for RealEngine {
             let cancel = Arc::new(AtomicBool::new(false));
             let task = tokio::spawn(engine.run_preload(key.clone(), Arc::clone(&cancel)));
             self.record_event(format!("preload spawn ep={}", key.video_id)).await;
-            *slot = Some(ActivePreload { key, cancel, task });
+            *slot = Some(ActivePreload {
+                keys: vec![key],
+                cancel,
+                task,
+            });
             Ok(())
         })
     }
@@ -2206,6 +2267,174 @@ impl EngineApi for RealEngine {
             while prewarmed.len() > PREWARM_LIMIT {
                 prewarmed.pop_front();
             }
+            Ok(())
+        })
+    }
+
+    /// Batch-prewarm a wave of episodes into the on-disk cache with ONE model
+    /// request.
+    ///
+    /// Already-complete episodes are skipped, the remaining ids resolve
+    /// through one `resolve_batch` POST, and every answered ladder downloads
+    /// through the same tail the single preload uses (`download_prepared`),
+    /// sequentially, inside one registered `active_preload` slot so
+    /// `cancel_preload_if_different` sees the whole wave.
+    fn preload_streams_proxy(
+        &self,
+        video_ids: Vec<String>,
+        max_quality: i32,
+        supports_hevc: bool,
+        max_height: u32,
+    ) -> BoxFuture<'_, anyhow::Result<()>> {
+        Box::pin(async move {
+            // Dedupe preserving order; an empty wave is a no-op.
+            let mut unique: Vec<String> = Vec::new();
+            for id in video_ids {
+                if !id.is_empty() && !unique.contains(&id) {
+                    unique.push(id);
+                }
+            }
+            if unique.is_empty() {
+                return Ok(());
+            }
+            let keys: Vec<StreamCacheKey> = unique
+                .iter()
+                .map(|video_id| {
+                    StreamCacheKey::new(
+                        video_id.clone(),
+                        max_quality,
+                        supports_hevc,
+                        requested_height(max_quality, max_height),
+                    )
+                })
+                .collect();
+
+            // Skip episodes already fully cached: nothing to download.
+            let mut pending: Vec<StreamCacheKey> = Vec::new();
+            for key in keys {
+                if self.video_cache().open_complete(&key.disk_key()).await.is_some() {
+                    self.record_event(format!("preload disk-hit ep={}", key.video_id))
+                        .await;
+                } else {
+                    pending.push(key);
+                }
+            }
+            if pending.is_empty() {
+                return Ok(());
+            }
+
+            // A session whose last primary came back empty or is in the
+            // all-models-empty backoff window pauses instead of hammering the
+            // model endpoint (same gate as the single-episode preload).
+            let session = self.playback_session().await;
+            if session.should_defer_prefetch(now_ms().max(0) as u64)
+                || session.models_backed_off()
+            {
+                self.record_event(format!(
+                    "preload SKIP defer/backoff wave={}",
+                    pending.iter().map(|key| key.video_id.as_str()).collect::<Vec<_>>().join(",")
+                ))
+                .await;
+                return Ok(());
+            }
+
+            // Speculative unless there is no identity yet: a preload must
+            // never rotate, but the first wave may register the session's
+            // identity (same rule the single preload follows through
+            // `ladder()`).
+            let profile = DeviceCodecProfile {
+                supports_hevc,
+                max_height: requested_height(max_quality, max_height),
+            };
+            let identity = if self.device_identity().is_some() {
+                session
+                    .existing()
+                    .ok_or_else(|| anyhow::anyhow!("preload batch: no registered identity"))?
+            } else {
+                session
+                    .get_or_register(&self.client, &RequestScope::foreground())
+                    .await?
+            };
+            let endpoints = Endpoints::from_base(&self.model_base());
+            let resolver = PlaybackResolver::with_endpoints(&session, &self.client, endpoints);
+            let scope = if self.device_identity().is_some() {
+                RequestScope::speculative()
+            } else {
+                RequestScope::foreground()
+            };
+            // One model request at a time: a concurrent playback resolve
+            // waits here instead of doubling the vendor rate-window spend.
+            let ladders = {
+                let _gate = self.resolve_gate.lock().await;
+                resolver
+                    .resolve_batch(
+                        &scope,
+                        &pending.iter().map(|key| key.video_id.clone()).collect::<Vec<_>>(),
+                        &identity,
+                        profile,
+                        max_quality,
+                    )
+                    .await
+                    .map_err(engine_error_to_anyhow)?
+            };
+            self.adopt_identity(&session);
+            for (video_id, ladder) in &ladders {
+                if let Some(ladder) = ladder {
+                    self.store_ladder(video_id, ladder).await;
+                }
+            }
+
+            // Keep only the ids the vendor answered; the rest are logged and
+            // dropped — batch is opportunistic.
+            let wave: Vec<(StreamCacheKey, redfruit_engine::playback::StreamLadder)> = pending
+                .into_iter()
+                .filter_map(|key| match ladders.get(&key.video_id) {
+                    Some(Some(ladder)) => Some((key, ladder.clone())),
+                    Some(None) => {
+                        eprintln!("redfruit: preload batch: no model for {}", key.video_id);
+                        None
+                    }
+                    None => None,
+                })
+                .collect();
+            if wave.is_empty() {
+                self.record_event("preload batch: vendor answered no models".to_string())
+                    .await;
+                return Ok(());
+            }
+
+            let Some(engine) = RealEngine::shared() else {
+                bail!("preload: engine not shared");
+            };
+            let cancel = Arc::new(AtomicBool::new(false));
+            let task = tokio::spawn(engine.run_batch_preload(wave.clone(), Arc::clone(&cancel)));
+            let ids = wave
+                .iter()
+                .map(|(key, _)| key.video_id.as_str())
+                .collect::<Vec<_>>()
+                .join(",");
+            self.record_event(format!("preload batch spawn eps={ids}"))
+                .await;
+            // One slot covers the whole wave: a competing preload cancels it,
+            // and starting playback for any wave member keeps it running.
+            let mut slot = self.active_preload.lock().await;
+            if let Some(active) = slot.as_ref() {
+                let overlap = active
+                    .keys
+                    .iter()
+                    .any(|active_key| wave.iter().any(|(key, _)| active_key == key));
+                if overlap && !active.task.is_finished() {
+                    return Ok(());
+                }
+                active.cancel.store(true, Ordering::SeqCst);
+                active.task.abort();
+                slot.take();
+            }
+            *slot = Some(ActivePreload {
+                keys: wave.iter().map(|(key, _)| key.clone()).collect(),
+                cancel,
+                task,
+            });
             Ok(())
         })
     }

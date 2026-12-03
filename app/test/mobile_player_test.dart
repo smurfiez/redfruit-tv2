@@ -361,13 +361,13 @@ void main() {
     await tester.pumpAndSettle();
 
     // Steady but not yet past the delay: nothing preloaded yet.
-    expect(harness.bridge.callCount('preload_stream_proxy'), 0);
+    expect(harness.bridge.callCount('preload_streams_proxy'), 0);
 
     await harness.advance(tester, PlayerViewModel.prewarmDelay);
 
     expect(harness.bridge.preloadedVideoIds, <String>['s1-e2']);
-    final preload = harness.bridge.callsTo('preload_stream_proxy').single;
-    expect(preload.args['videoId'], 's1-e2');
+    final preload = harness.bridge.callsTo('preload_streams_proxy').single;
+    expect(preload.args['videoIds'], <String>['s1-e2']);
     expect(preload.args['maxHeight'], 1080);
   });
 }
