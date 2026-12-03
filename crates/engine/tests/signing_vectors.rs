@@ -121,7 +121,49 @@ fn v5_playback_312_matches_exact_medusa() {
 
 #[test]
 fn v5_playback_envelope_matches_exact_medusa() {
+    // Passing `V5_FIELD21` (369) through the override is a deliberate
+    // default-value pass: this fixture is the 369/zero-flags wire oracle.
     check_playback_fixture("signing-v5-playback-envelope.json", false, V5_FIELD21);
+}
+
+// --- regression: the production envelope pins field 21 = 369 ---------------
+//
+// The envelope fixture above seals the full 36-field shape byte-for-byte
+// (field 21 = 369, eight zero flag bytes); this pins the constants feeding it.
+#[test]
+fn v5_field21_defaults_to_369_and_the_override_reaches_the_wire() {
+    assert_eq!(369, V5_FIELD21);
+    let vals: Vec<(String, String)> = vec![
+        ("device_id".to_string(), "123".to_string()),
+        ("iid".to_string(), "456".to_string()),
+    ];
+    let medusa = |field21: Option<i64>| {
+        let signer = V5Signer::new(
+            Box::new(|| 1_800_000_000_000),
+            vals.clone(),
+            Box::new(|| 0.5),
+            "synthetic".to_string(),
+        );
+        let signer = match field21 {
+            Some(value) => signer.with_v5_field21(value),
+            None => signer,
+        };
+        signer
+            .sign_playback(
+                "https://example.test/model",
+                &vals,
+                Some(b"{}"),
+                1_800_000_000_000,
+            )
+            .header("x-medusa")
+            .expect("x-medusa")
+            .to_string()
+    };
+    // The default signer already emits 369: passing it through the override
+    // must be a no-op.
+    assert_eq!(medusa(None), medusa(Some(V5_FIELD21)));
+    // A different field 21 value must change the sealed envelope bytes.
+    assert_ne!(medusa(None), medusa(Some(312)));
 }
 
 // --- signing.json: every row hash/gorgon/helios/medusa byte-for-byte --------

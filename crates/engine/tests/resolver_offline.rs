@@ -10,11 +10,12 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
 use flate2::read::GzDecoder;
+use redfruit_engine::crypto::b64_encode;
 use redfruit_engine::identity::{
     DeviceIdentity, DeviceStore, MemoryDeviceStore, PlaybackDeviceSession,
 };
 use redfruit_engine::playback::endpoint::Endpoints;
-use redfruit_engine::playback::{DeviceCodecProfile, PlaybackResolver};
+use redfruit_engine::playback::{DeviceCodecProfile, PlaybackResolver, StreamLadder};
 use redfruit_engine::scope::RequestScope;
 use serde_json::Value;
 use wiremock::matchers::{method, path};
@@ -74,6 +75,46 @@ fn tab_model(id: &str) -> String {
         {{"codec_type":"h264","quality_desc":"720P","vwidth":720,"vheight":1280,"main_url":"https://cdn.test/{id}-720.mp4"}}
         ]}}}}}}}}}}"#
     )
+}
+
+/// A usable single-episode model object (flat `data.video_model` payload).
+fn single_video_model(id: &str) -> Value {
+    serde_json::json!({
+        "video_list": [
+            {"codec_type":"h264","quality_desc":"1080P","vwidth":1080,"vheight":1920,
+             "main_url": format!("https://cdn.test/{id}-1080.mp4")}
+        ]
+    })
+}
+
+/// A single-episode answer whose `data.video_model` carries `encoded`
+/// (object, JSON string or base64 JSON — `single_model` accepts all three).
+fn flat_answer(encoded: Value) -> String {
+    serde_json::json!({"code": 0, "data": {"video_model": encoded}}).to_string()
+}
+
+/// Resolves against one primary mock answering `body` (no fallbacks mounted).
+async fn resolve_primary(body: String) -> StreamLadder {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path(V5_SINGLE_PATH))
+        .respond_with(ResponseTemplate::new(200).set_body_string(body))
+        .mount(&server)
+        .await;
+    let playback = session(Some(identity("1111", "2222")), &server);
+    let http = reqwest::Client::new();
+    let resolver =
+        PlaybackResolver::with_endpoints(&playback, &http, Endpoints::pinned(&server.uri()));
+    resolver
+        .resolve(
+            &RequestScope::foreground(),
+            VIDEO_ID,
+            hevc_device(),
+            1080,
+            false,
+        )
+        .await
+        .expect("ladder")
 }
 
 fn gunzip(data: &[u8]) -> Vec<u8> {
@@ -247,6 +288,110 @@ async fn empty_v5_single_primary_falls_back_to_legacy_v5_player() {
     );
     let ua = header(&recorded[1], "user-agent").expect("user-agent");
     assert!(ua.contains("Cronet"), "ua={ua}");
+}
+
+// --------------------------- 1c. `data.video_model` response shapes ---------
+//
+// The 7.4.7.32 endpoint answers `data.video_model` as an object or a JSON
+// string, and `single_model` also unwraps base64 JSON.
+
+#[tokio::test]
+async fn v5_single_route_accepts_video_model_as_object() {
+    let ladder = resolve_primary(flat_answer(single_video_model(VIDEO_ID))).await;
+    assert_eq!("v5_single", ladder.route_used);
+    assert_eq!(1, ladder.renditions.len());
+    assert_eq!("https://cdn.test/1001-1080.mp4", ladder.renditions[0].url);
+}
+
+#[tokio::test]
+async fn v5_single_route_accepts_video_model_as_json_string() {
+    let encoded = Value::String(single_video_model(VIDEO_ID).to_string());
+    let ladder = resolve_primary(flat_answer(encoded)).await;
+    assert_eq!("v5_single", ladder.route_used);
+    assert_eq!("https://cdn.test/1001-1080.mp4", ladder.renditions[0].url);
+}
+
+#[tokio::test]
+async fn v5_single_route_accepts_video_model_as_base64_json() {
+    let encoded = Value::String(b64_encode(single_video_model(VIDEO_ID).to_string().as_bytes()));
+    let ladder = resolve_primary(flat_answer(encoded)).await;
+    assert_eq!("v5_single", ladder.route_used);
+    assert_eq!("https://cdn.test/1001-1080.mp4", ladder.renditions[0].url);
+}
+
+// ------------------------------- 1d. alt-host 7.4.7.32 sweep (ROUTE_PRELOAD)
+
+#[tokio::test]
+async fn alt_host_serves_v5_single_model_under_preload_route() {
+    let base = MockServer::start().await;
+    // Every route on the primary base answers with a body but no usable
+    // rendition (a batch for a different episode), so the resolver reaches the
+    // bounded alternate-host sweep.
+    Mock::given(method("POST"))
+        .and(path(V5_SINGLE_PATH))
+        .respond_with(ResponseTemplate::new(200).set_body_string(preload_model("999")))
+        .mount(&base)
+        .await;
+    Mock::given(method("POST"))
+        .and(path(PRIMARY_PATH))
+        .respond_with(ResponseTemplate::new(200).set_body_string(""))
+        .mount(&base)
+        .await;
+    Mock::given(method("POST"))
+        .and(path(SINGLE_PATH))
+        .respond_with(ResponseTemplate::new(200).set_body_string(""))
+        .mount(&base)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(VIDEO_TAB_PATH))
+        .respond_with(ResponseTemplate::new(200).set_body_string(""))
+        .mount(&base)
+        .await;
+
+    // The alternate host only speaks the 7.4.7.32 single-episode contract.
+    let alt = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path(V5_SINGLE_PATH))
+        .respond_with(ResponseTemplate::new(200).set_body_string(preload_model(VIDEO_ID)))
+        .mount(&alt)
+        .await;
+
+    let playback = session(Some(identity("1111", "2222")), &base);
+    let http = reqwest::Client::new();
+    let resolver = PlaybackResolver::with_endpoints(
+        &playback,
+        &http,
+        Endpoints {
+            ladder_base: base.uri(),
+            video_tab_base: base.uri(),
+            alt_hosts: vec![alt.uri()],
+        },
+    );
+    let ladder = resolver
+        .resolve(
+            &RequestScope::foreground(),
+            VIDEO_ID,
+            hevc_device(),
+            1080,
+            false,
+        )
+        .await
+        .expect("alt-host ladder");
+
+    // On the alternate hosts the answer reports under the preload family.
+    assert_eq!("v5_preload", ladder.route_used);
+    assert_eq!(2, ladder.renditions.len());
+
+    // The alt request keeps the full 7.4.7.32 single-episode contract.
+    let recorded = alt.received_requests().await.expect("recorded requests");
+    assert_eq!(1, recorded.len(), "only the v5 single POST on the alt host");
+    assert_eq!(V5_SINGLE_PATH, recorded[0].url.path());
+    assert_eq!(
+        Some("74732".to_string()),
+        query_param(&recorded[0], "version_code")
+    );
+    assert!(header(&recorded[0], "x-medusa").is_some());
+    assert_eq!(Some("gzip"), header(&recorded[0], "content-encoding"));
 }
 
 // ------------------------------------------- 2. video_tab GET fallback (Issue #83)
