@@ -133,7 +133,7 @@ async fn stream_proxy_serves_the_source_and_stops() {
         .await;
     let ladder = ladder_json("1001", &format!("{}/media.mp4", server.uri()));
     Mock::given(method("POST"))
-        .and(path("/novel/player/multi_video_model/player/v1"))
+        .and(path("/novel/player/video_model/v1/"))
         .respond_with(ResponseTemplate::new(200).set_body_string(ladder))
         .mount(&server)
         .await;
@@ -212,7 +212,7 @@ async fn stream_proxy_follows_302_redirect_on_media_source() {
         .await;
     let ladder = ladder_json("5001", &format!("{}/redirect.mp4", server.uri()));
     Mock::given(method("POST"))
-        .and(path("/novel/player/multi_video_model/player/v1"))
+        .and(path("/novel/player/video_model/v1/"))
         .respond_with(ResponseTemplate::new(200).set_body_string(ladder))
         .mount(&server)
         .await;
@@ -273,7 +273,7 @@ async fn stream_proxy_falls_back_to_backup_url_when_primary_probe_fails() {
         &format!("{}/backup.mp4", server.uri()),
     );
     Mock::given(method("POST"))
-        .and(path("/novel/player/multi_video_model/player/v1"))
+        .and(path("/novel/player/video_model/v1/"))
         .respond_with(ResponseTemplate::new(200).set_body_string(ladder))
         .mount(&server)
         .await;
@@ -393,6 +393,16 @@ fn expected_disk_key(video_id: &str, max_quality: i32, max_height: u32) -> Strin
 
 /// Mount model + device-register mocks and point the engine at the mock host.
 async fn mount_playback_upstream(server: &MockServer, ladder: String) {
+    // The V5 single-episode primary and the legacy `player` fallback both
+    // answer with the same batch body.
+    Mock::given(method("POST"))
+        .and(path("/novel/player/video_model/v1/"))
+        .respond_with(CountingLadder {
+            body: ladder.clone(),
+            hits: Arc::new(AtomicUsize::new(0)),
+        })
+        .mount(server)
+        .await;
     Mock::given(method("POST"))
         .and(path("/novel/player/multi_video_model/player/v1"))
         .respond_with(CountingLadder {
@@ -653,7 +663,7 @@ async fn cancel_stream_preload_stops_preload_during_setup() {
     let ladder_received: Arc<std::sync::Mutex<Option<std::time::Instant>>> =
         Arc::new(std::sync::Mutex::new(None));
     Mock::given(method("POST"))
-        .and(path("/novel/player/multi_video_model/player/v1"))
+        .and(path("/novel/player/video_model/v1/"))
         .respond_with(DelayedLadder {
             body: ladder,
             delay: Duration::from_millis(300),

@@ -482,12 +482,12 @@ async fn producer_works_falls_back_to_search_when_user_works_has_no_data_list() 
 /// sign that request with the server-issued identity.
 #[tokio::test]
 async fn playback_registers_instead_of_using_static_vendor_identity() {
-    const PLAYER_PATH: &str = "/novel/player/multi_video_model/player/v1";
+    const PRIMARY_PATH: &str = "/novel/player/video_model/v1/";
     let _guard = seam().await;
     let server = MockServer::start().await;
     mount_register(&server).await;
     Mock::given(method("POST"))
-        .and(path(PLAYER_PATH))
+        .and(path(PRIMARY_PATH))
         .respond_with(ResponseTemplate::new(200).set_body_string(
             r#"{"code":0,"data":{"1004":{"1001":{"video_model":{"video_list":[
               {"codec_type":"h264","quality_desc":"720P","vwidth":720,"vheight":1280,"main_url":"https://cdn.test/1001.mp4"}
@@ -509,19 +509,19 @@ async fn playback_registers_instead_of_using_static_vendor_identity() {
     assert_eq!(ladder.renditions.len(), 1);
 
     let requests = recorded(&server).await;
-    assert_eq!(requests.len(), 2, "registration then primary player POST");
+    assert_eq!(requests.len(), 2, "registration then primary model POST");
     assert_eq!(requests[0].url.path(), "/service/2/device_register/");
-    let player = find_by_path(&requests, PLAYER_PATH);
+    let primary = find_by_path(&requests, PRIMARY_PATH);
     assert_eq!(
-        query_param(player, "device_id"),
+        query_param(primary, "device_id"),
         Some("1914665926949008".to_string())
     );
     assert_eq!(
-        query_param(player, "iid"),
+        query_param(primary, "iid"),
         Some("1914665927461008".to_string())
     );
     assert_ne!(
-        query_param(player, "device_id"),
+        query_param(primary, "device_id"),
         Some("1905892595378490".to_string()),
         "the static vendor identity must never skip registration"
     );

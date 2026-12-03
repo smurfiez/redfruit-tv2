@@ -6,13 +6,18 @@
 //! `PlayRetry.kt` from hongguoTV commit 101dc55.
 //!
 //! The order is fixed and non-recursive:
-//! 1. V5 `player` POST (SDK 7.4.3.32 `PlaybackV5`: `/player/v1`, `dr_scene=player`,
-//!    `device_level=1`, the 74332 fingerprint and the Cronet `PlaybackUserAgent`) —
-//!    signed, gzip body, no cookies,
-//! 2. V5 `video_tab` GET fallback (empty-bytes signature, no stub, no body) plus
-//!    the `fallback_api` VOD negotiation and one bounded pass over the alternate
-//!    hosts (which still use the legacy `preload` scene),
-//! 3. one bounded identity recovery, then a single retry of 1–2.
+//! 1. V5-signed single-episode model POST (7.4.7.32 current-App contract:
+//!    `/video_model/v1/`, the flat gzip JSON payload, `query_current_app` and
+//!    the `system_http_agent` UA, signed with the Medusa V5 envelope
+//!    `field 21 = 369` + zero flags),
+//! 2. the 7.4.3.32 V5 `player` POST fallback (`/player/v1`, `dr_scene=player`,
+//!    `device_level=1`, the 74332 fingerprint and the Cronet
+//!    `PlaybackUserAgent`) — signed, gzip body, no cookies,
+//! 3. the single-episode VOD model (different signature family), then the V5
+//!    `video_tab` GET fallback (empty-bytes signature, no stub, no body) plus
+//!    the `fallback_api` VOD negotiation and one bounded pass over the
+//!    alternate hosts (which still use the legacy `preload` scene),
+//! 4. one bounded identity recovery, then a single retry of 1–2.
 //!
 //! A business rejection (10001/10002/110001 …) or a `429` stops immediately:
 //! rotation and host switching never run for those.
@@ -39,6 +44,7 @@ use crate::identity::session::PlaybackDeviceSession;
 use crate::scope::RequestScope;
 
 /// Route names reported by [`StreamLadder::route_used`].
+pub const ROUTE_V5_SINGLE: &str = "v5_single";
 pub const ROUTE_PLAYER: &str = "v5_player";
 pub const ROUTE_PRELOAD: &str = "v5_preload";
 pub const ROUTE_VIDEO_TAB: &str = "v5_video_tab";
@@ -203,7 +209,7 @@ impl<'a> PlaybackResolver<'a> {
         }
     }
 
-    /// Run the primary V5 player route once and try to build a ladder.
+    /// Run the primary V5 single-episode route once and try to build a ladder.
     ///
     /// Returns `Ok(Ok(ladder))` on success, `Ok(Err(saw_body))` when the route
     /// did not yield a playable ladder (recording an empty primary when
@@ -218,7 +224,13 @@ impl<'a> PlaybackResolver<'a> {
     ) -> Result<Result<StreamLadder, bool>, EngineError> {
         let primary_base = self.endpoints.ladder_base.clone();
         let answer = self
-            .primary_at(&primary_base, scope, video_id, identity)
+            .v5_video_model_at(
+                &primary_base,
+                scope,
+                video_id,
+                identity,
+                ROUTE_V5_SINGLE,
+            )
             .await?;
         if !answer.body {
             self.session.record_empty_primary(now_ms() as u64);
@@ -257,6 +269,24 @@ impl<'a> PlaybackResolver<'a> {
             } else {
                 EngineError::EmptyResponse
             });
+        }
+
+        // ---- Attempt 1b: legacy V5 player POST ----------------------------
+        // The 7.4.3.32 `player` scene stays in the ladder as the fallback for
+        // the single-episode primary while the signer/route A/B runs live.
+        // Its errors stay terminal, like the primary's and the `video_tab`'s.
+        let answer = self
+            .player_at(&self.endpoints.ladder_base, scope, video_id, identity)
+            .await?;
+        if answer.body {
+            saw_body = true;
+        }
+        if let Some(model) = answer.model {
+            if let Some(ladder) =
+                build_ladder(video_id, &model, profile, max_quality, ROUTE_PLAYER)
+            {
+                return Ok(ladder);
+            }
         }
 
         // ---- Attempt 2a: single-episode VOD model -------------------------
@@ -333,6 +363,21 @@ impl<'a> PlaybackResolver<'a> {
         let alt_hosts = self.endpoints.alt_hosts.clone();
         for host in &alt_hosts {
             scope.ensure_active()?;
+            // The 7.4.7.32 single-episode contract also exists on the
+            // alternate hosts; the answer reports under the preload family
+            // there (`ROUTE_PRELOAD` on alt hosts).
+            if let Ok(answer) = self
+                .v5_video_model_at(host, scope, video_id, identity, ROUTE_PRELOAD)
+                .await
+            {
+                if let Some(model) = answer.model {
+                    if let Some(ladder) =
+                        build_ladder(video_id, &model, profile, max_quality, ROUTE_PRELOAD)
+                    {
+                        return Ok(ladder);
+                    }
+                }
+            }
             if let Ok(answer) = self.preload_at(host, scope, video_id, identity).await {
                 if let Some(model) = answer.model {
                     if let Some(ladder) =
@@ -349,15 +394,58 @@ impl<'a> PlaybackResolver<'a> {
 
     // ------------------------------------------------------------------ routes
 
-    /// Primary V5 POST: the SDK's `player/v1` scene (7.4.3.32 contract).
-    async fn primary_at(
+    /// V5-signed single-episode model POST to `base`
+    /// (`/novel/player/video_model/v1/`, the 7.4.7.32 current-App contract):
+    /// `query_current_app` (74732), the flat gzip JSON payload, the
+    /// `system_http_agent` UA and the Medusa V5 envelope (`field 21 = 369`,
+    /// zero flags). The route tag is `ROUTE_V5_SINGLE` on the primary base and
+    /// `ROUTE_PRELOAD` when the alternate-host sweep probes it.
+    async fn v5_video_model_at(
         &self,
         base: &str,
         scope: &RequestScope,
         video_id: &str,
         identity: &DeviceIdentity,
+        route: &'static str,
     ) -> Result<ModelAnswer, EngineError> {
-        self.player_at(base, scope, video_id, identity).await
+        let values = device_values(identity);
+        let query = endpoint::query_current_app(&values);
+        let target = endpoint::v5_single_model_endpoint(base);
+        let payload = v5_single_payload(video_id);
+        let body = gzip_json(&payload);
+        let signed = sign_playback(&values, &target, &query, Some(&body));
+
+        let mut request = self
+            .http
+            .post(&signed.url)
+            .header(reqwest::header::CONTENT_ENCODING, "gzip")
+            .header(reqwest::header::ACCEPT, "application/json")
+            .header(
+                reqwest::header::USER_AGENT,
+                endpoint::system_http_agent(&values),
+            )
+            .body(body);
+        for (name, value) in &signed.headers {
+            request = request.header(name.as_str(), value.as_str());
+        }
+        let Some(root) = self.fetch_root(scope, request).await? else {
+            return Ok(ModelAnswer {
+                body: false,
+                model: None,
+                route: Some(route),
+            });
+        };
+        // `data.video_model` may be an object or a JSON string, and the
+        // endpoint also answers with the batch layout — both parse here.
+        let model = root
+            .get("data")
+            .and_then(|data| parse::model(data, video_id))
+            .or_else(|| root.get("data").and_then(single_model));
+        Ok(ModelAnswer {
+            body: true,
+            model,
+            route: Some(route),
+        })
     }
 
     /// V5 player POST to `base` (SDK 7.4.3.32 `PlaybackV5`): `/player/v1`,
@@ -730,10 +818,12 @@ fn sign_video_tab_get(
 }
 
 fn signer_for(values: &BTreeMap<String, String>) -> V5Signer {
-    // ByteDance API Gateway (`tt_agw`) shadow-drops the PR #122 envelope
-    // (`HTTP 200` + `content-length: 0`), whereas the pre-PR #122 `new_legacy`
-    // envelope passes validation cleanly.
-    V5Signer::new_legacy(
+    // ByteDance API Gateway (`tt_agw`) shadow-drops playback-model requests
+    // whose Medusa V5 `field 21` is `312` (`HTTP 200` + `content-length: 0`),
+    // so production signs with the Task-1 envelope: `field 21 = 369` (zigzag
+    // `738`) and the 8 zero-byte flags. The pre-PR #122 `new_legacy` signer
+    // stays reachable through the `probe-diag` A/B (`legacy-signer` variant).
+    V5Signer::new(
         Box::new(now_ms),
         values
             .iter()
@@ -778,6 +868,23 @@ fn preload_payload(video_id: &str) -> String {
         },
         "mixed_video_id_map": { "1004": [video_id] },
         "dr_scene": "preload"
+    })
+    .to_string()
+}
+
+/// V5 single-episode model body: a flat JSON object — no `biz_param` wrapper,
+/// no `dr_scene` (7.4.7.32 `video_model/v1/` contract).
+fn v5_single_payload(video_id: &str) -> String {
+    serde_json::json!({
+        "video_id": video_id,
+        "video_id_type": 0,
+        "device_level": 4,
+        "need_all_video_definition": true,
+        "need_mp4_align": false,
+        "use_os_player": false,
+        "video_platform": 1024,
+        "source": 4,
+        "from_video_id": ""
     })
     .to_string()
 }
@@ -894,6 +1001,7 @@ pub mod diag {
         DeviceToken,
         Http1,
         LegacySigner,
+        V5Single,
         Reg74332,
         AltDevice,
         HostSinfonlinea,
@@ -910,6 +1018,7 @@ pub mod diag {
                 "device-token" => Ok(Self::DeviceToken),
                 "http1" => Ok(Self::Http1),
                 "legacy-signer" => Ok(Self::LegacySigner),
+                "v5-single" => Ok(Self::V5Single),
                 "reg-74332" => Ok(Self::Reg74332),
                 "alt-device" => Ok(Self::AltDevice),
                 "host-sinfonlinea" => Ok(Self::HostSinfonlinea),
@@ -927,6 +1036,7 @@ pub mod diag {
                 Self::DeviceToken => "device-token",
                 Self::Http1 => "http1",
                 Self::LegacySigner => "legacy-signer",
+                Self::V5Single => "v5-single",
                 Self::Reg74332 => "reg-74332",
                 Self::AltDevice => "alt-device",
                 Self::HostSinfonlinea => "host-sinfonlinea",
@@ -1064,6 +1174,30 @@ pub mod diag {
                 let query = endpoint::query_current_app(&values);
                 let target = endpoint::ladder_endpoint(base);
                 let payload = preload_payload(video_id);
+                let body = gzip_json(&payload);
+                let signed = sign_playback(&values, &target, &query, Some(&body));
+                let mut req = client
+                    .post(&signed.url)
+                    .header(reqwest::header::CONTENT_ENCODING, "gzip")
+                    .header(reqwest::header::ACCEPT, "application/json")
+                    .header(
+                        reqwest::header::USER_AGENT,
+                        endpoint::system_http_agent(&values),
+                    )
+                    .body(body);
+                for (name, value) in &signed.headers {
+                    req = req.header(name.as_str(), value.as_str());
+                }
+                ("POST", target, req)
+            }
+            DiagVariant::V5Single => {
+                // The production path in one request: `V5Signer::new`
+                // (`field 21 = 369`, zero flags) signing the 7.4.7.32
+                // single-episode model POST (`sign_playback` builds the
+                // production signer).
+                let query = endpoint::query_current_app(&values);
+                let target = endpoint::v5_single_model_endpoint(base);
+                let payload = v5_single_payload(video_id);
                 let body = gzip_json(&payload);
                 let signed = sign_playback(&values, &target, &query, Some(&body));
                 let mut req = client
@@ -1272,6 +1406,9 @@ pub mod diag {
             let model = match variant {
                 DiagVariant::VideoTab => data.and_then(|d| parse::tab_model(d, video_id)),
                 DiagVariant::Single => data.and_then(single_model),
+                DiagVariant::V5Single => data
+                    .and_then(|d| parse::model(d, video_id))
+                    .or_else(|| data.and_then(single_model)),
                 _ => data.and_then(|d| parse::model(d, video_id)),
             };
             model

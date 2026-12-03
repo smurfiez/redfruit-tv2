@@ -24,6 +24,9 @@ pub const PLAYER_PATH: &str = "/novel/player/multi_video_model/player/v1";
 pub const VIDEO_TAB_PATH: &str = "/reading/bookapi/video_tab/multi_video_model/v1/";
 /// Path of the single-episode VOD model (`ContentRepository.singleVideoModel`).
 pub const SINGLE_MODEL_PATH: &str = "/novel/player/video_model/v1";
+/// Path of the V5-signed single-episode model POST (7.4.7.32 current-App;
+/// note the trailing slash, which the 7.4.7.32 client sends).
+pub const V5_SINGLE_MODEL_PATH: &str = "/novel/player/video_model/v1/";
 
 /// Version the 7.4.3.32 client advertises on the V5 player request
 /// (`PlaybackVersionCode` / `PlaybackVersionName` in the openhongguo SDK).
@@ -36,10 +39,10 @@ pub fn query_current_app(device: &BTreeMap<String, String>) -> Vec<(String, Stri
     vec![
         ("aid".into(), "8662".into()),
         ("app_name".into(), "novelread".into()),
-        ("version_code".into(), "74532".into()),
-        ("version_name".into(), "7.4.5.32".into()),
-        ("update_version_code".into(), "74532".into()),
-        ("manifest_version_code".into(), "74532".into()),
+        ("version_code".into(), "74732".into()),
+        ("version_name".into(), "7.4.7.32".into()),
+        ("update_version_code".into(), "74732".into()),
+        ("manifest_version_code".into(), "74732".into()),
         ("os".into(), "android".into()),
         ("ssmix".into(), "a".into()),
         ("channel".into(), "update_64".into()),
@@ -250,6 +253,12 @@ pub fn video_tab_endpoint(base: &str) -> String {
 /// Single-episode VOD model endpoint (query is appended by the caller).
 pub fn single_model_endpoint(base: &str) -> String {
     format!("{}{SINGLE_MODEL_PATH}", origin(base))
+}
+
+/// Query-free V5 single-episode model POST endpoint (the signed query is
+/// appended by the signer).
+pub fn v5_single_model_endpoint(base: &str) -> String {
+    format!("{}{V5_SINGLE_MODEL_PATH}", origin(base))
 }
 
 fn with_query(base: &str, values: &[(String, String)]) -> String {
