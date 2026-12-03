@@ -145,8 +145,8 @@ const LADDER_BODY: &str = r#"{"code":0,"data":{"1004":{"1004":{"video_model":{"v
 }}}}}}"#;
 
 fn mount_ladder(server: &MockServer) -> impl std::future::Future<Output = ()> + '_ {
-    // The V5 single-episode primary and the legacy `player` fallback both
-    // answer with the same batch body; the primary parses it too.
+    // The V5 single-episode primary answers with the same batch body; it
+    // parses it too.
     Mock::given(method("POST"))
         .and(path("/novel/player/video_model/v1/"))
         .respond_with(ResponseTemplate::new(200).set_body_string(LADDER_BODY))

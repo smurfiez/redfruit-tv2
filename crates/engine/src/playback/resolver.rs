@@ -16,7 +16,8 @@
 //! 3. the single-episode VOD model (different signature family), then the V5
 //!    `video_tab` GET fallback (empty-bytes signature, no stub, no body) plus
 //!    the `fallback_api` VOD negotiation and one bounded pass over the
-//!    alternate hosts (which still use the legacy `preload` scene),
+//!    alternate hosts (which first probe the same 7.4.7.32
+//!    `/video_model/v1/` contract, then the legacy `preload` scene),
 //! 4. one bounded identity recovery, then a single retry of 1–2.
 //!
 //! A business rejection (10001/10002/110001 …) or a `429` stops immediately:
@@ -49,6 +50,8 @@ pub const ROUTE_PLAYER: &str = "v5_player";
 pub const ROUTE_PRELOAD: &str = "v5_preload";
 pub const ROUTE_VIDEO_TAB: &str = "v5_video_tab";
 pub const ROUTE_ALT_HOST: &str = "v5_alt_host";
+/// 7.4.7.32 single-episode contract probed during the alternate-host sweep.
+pub const ROUTE_V5_ALT_SINGLE: &str = "v5_alt_single";
 /// Single-episode VOD model route (`ContentRepository.singleVideoModel`).
 pub const ROUTE_SINGLE: &str = "legacy_single";
 
@@ -236,7 +239,7 @@ impl<'a> PlaybackResolver<'a> {
             self.session.record_empty_primary(now_ms() as u64);
         }
         if let Some(model) = answer.model {
-            let route = answer.route.unwrap_or(ROUTE_PRELOAD);
+            let route = answer.route.unwrap_or(ROUTE_V5_SINGLE);
             if let Some(ladder) = build_ladder(video_id, &model, profile, max_quality, route) {
                 return Ok(Ok(ladder));
             }
@@ -364,15 +367,15 @@ impl<'a> PlaybackResolver<'a> {
         for host in &alt_hosts {
             scope.ensure_active()?;
             // The 7.4.7.32 single-episode contract also exists on the
-            // alternate hosts; the answer reports under the preload family
-            // there (`ROUTE_PRELOAD` on alt hosts).
+            // alternate hosts; it reports under its own label there
+            // (`ROUTE_V5_ALT_SINGLE`).
             if let Ok(answer) = self
-                .v5_video_model_at(host, scope, video_id, identity, ROUTE_PRELOAD)
+                .v5_video_model_at(host, scope, video_id, identity, ROUTE_V5_ALT_SINGLE)
                 .await
             {
                 if let Some(model) = answer.model {
                     if let Some(ladder) =
-                        build_ladder(video_id, &model, profile, max_quality, ROUTE_PRELOAD)
+                        build_ladder(video_id, &model, profile, max_quality, ROUTE_V5_ALT_SINGLE)
                     {
                         return Ok(ladder);
                     }
@@ -399,7 +402,7 @@ impl<'a> PlaybackResolver<'a> {
     /// `query_current_app` (74732), the flat gzip JSON payload, the
     /// `system_http_agent` UA and the Medusa V5 envelope (`field 21 = 369`,
     /// zero flags). The route tag is `ROUTE_V5_SINGLE` on the primary base and
-    /// `ROUTE_PRELOAD` when the alternate-host sweep probes it.
+    /// `ROUTE_V5_ALT_SINGLE` when the alternate-host sweep probes it.
     async fn v5_video_model_at(
         &self,
         base: &str,

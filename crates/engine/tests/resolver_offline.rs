@@ -94,7 +94,7 @@ fn flat_answer(encoded: Value) -> String {
 }
 
 /// Resolves against one primary mock answering `body` (no fallbacks mounted).
-async fn resolve_primary(body: String) -> StreamLadder {
+async fn resolve_primary(body: String) -> (StreamLadder, MockServer) {
     let server = MockServer::start().await;
     Mock::given(method("POST"))
         .and(path(V5_SINGLE_PATH))
@@ -105,7 +105,7 @@ async fn resolve_primary(body: String) -> StreamLadder {
     let http = reqwest::Client::new();
     let resolver =
         PlaybackResolver::with_endpoints(&playback, &http, Endpoints::pinned(&server.uri()));
-    resolver
+    let ladder = resolver
         .resolve(
             &RequestScope::foreground(),
             VIDEO_ID,
@@ -114,7 +114,8 @@ async fn resolve_primary(body: String) -> StreamLadder {
             false,
         )
         .await
-        .expect("ladder")
+        .expect("ladder");
+    (ladder, server)
 }
 
 fn gunzip(data: &[u8]) -> Vec<u8> {
@@ -297,16 +298,21 @@ async fn empty_v5_single_primary_falls_back_to_legacy_v5_player() {
 
 #[tokio::test]
 async fn v5_single_route_accepts_video_model_as_object() {
-    let ladder = resolve_primary(flat_answer(single_video_model(VIDEO_ID))).await;
+    let (ladder, server) = resolve_primary(flat_answer(single_video_model(VIDEO_ID))).await;
     assert_eq!("v5_single", ladder.route_used);
     assert_eq!(1, ladder.renditions.len());
     assert_eq!("https://cdn.test/1001-1080.mp4", ladder.renditions[0].url);
+    assert_eq!(
+        1,
+        server.received_requests().await.expect("recorded").len(),
+        "only the primary v5 single POST; no fallback requests"
+    );
 }
 
 #[tokio::test]
 async fn v5_single_route_accepts_video_model_as_json_string() {
     let encoded = Value::String(single_video_model(VIDEO_ID).to_string());
-    let ladder = resolve_primary(flat_answer(encoded)).await;
+    let (ladder, _server) = resolve_primary(flat_answer(encoded)).await;
     assert_eq!("v5_single", ladder.route_used);
     assert_eq!("https://cdn.test/1001-1080.mp4", ladder.renditions[0].url);
 }
@@ -314,15 +320,15 @@ async fn v5_single_route_accepts_video_model_as_json_string() {
 #[tokio::test]
 async fn v5_single_route_accepts_video_model_as_base64_json() {
     let encoded = Value::String(b64_encode(single_video_model(VIDEO_ID).to_string().as_bytes()));
-    let ladder = resolve_primary(flat_answer(encoded)).await;
+    let (ladder, _server) = resolve_primary(flat_answer(encoded)).await;
     assert_eq!("v5_single", ladder.route_used);
     assert_eq!("https://cdn.test/1001-1080.mp4", ladder.renditions[0].url);
 }
 
-// ------------------------------- 1d. alt-host 7.4.7.32 sweep (ROUTE_PRELOAD)
+// ------------------------- 1d. alt-host 7.4.7.32 sweep (ROUTE_V5_ALT_SINGLE)
 
 #[tokio::test]
-async fn alt_host_serves_v5_single_model_under_preload_route() {
+async fn alt_host_serves_v5_single_model_under_alt_single_route() {
     let base = MockServer::start().await;
     // Every route on the primary base answers with a body but no usable
     // rendition (a batch for a different episode), so the resolver reaches the
@@ -378,8 +384,8 @@ async fn alt_host_serves_v5_single_model_under_preload_route() {
         .await
         .expect("alt-host ladder");
 
-    // On the alternate hosts the answer reports under the preload family.
-    assert_eq!("v5_preload", ladder.route_used);
+    // On the alternate hosts the v5-single answer reports under its own label.
+    assert_eq!("v5_alt_single", ladder.route_used);
     assert_eq!(2, ladder.renditions.len());
 
     // The alt request keeps the full 7.4.7.32 single-episode contract.

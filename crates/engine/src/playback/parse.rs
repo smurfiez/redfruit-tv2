@@ -44,7 +44,8 @@ impl Rendition {
 pub struct StreamLadder {
     pub video_id: String,
     pub renditions: Vec<Rendition>,
-    /// `"v5_preload"` | `"v5_video_tab"` | `"v5_alt_host"` | `"legacy_single"`.
+    /// `"v5_single"` | `"v5_player"` | `"v5_preload"` | `"v5_video_tab"` |
+    /// `"v5_alt_host"` | `"v5_alt_single"` | `"legacy_single"`.
     pub route_used: String,
 }
 
