@@ -7,6 +7,7 @@ use redfruit_engine::crypto::comment_signature::CommentSignature;
 use redfruit_engine::crypto::player_signature::PlayerSignature;
 use redfruit_engine::crypto::signer_v3::V3Signer;
 use redfruit_engine::crypto::signer_v5::V5Signer;
+use redfruit_engine::crypto::V5_FIELD21;
 use redfruit_engine::crypto::{b64_decode, hex_decode, hex_encode, md5, sm3, vendor_device};
 use serde_json::Value;
 
@@ -59,11 +60,13 @@ fn v5_carrier_matches_all_four_timestamp_variants() {
 // --- signing-v5-playback-312.json + envelope.json: exact x-medusa ----------
 //
 // `signing-v5-playback-312.json` predates PR #122 and therefore carries the
-// earlier `medusaV5` envelope: 14 `env.device` fields, eight zero flag bytes,
-// the bare process nonce and no `f16` (Kotlin `SIGNING_V5.md`, "Medusa device
-// envelope completeness", 2026-11-25). `signing-v5-playback-envelope.json` is
-// the same request resealed with the reviewed 36-field envelope.
-fn check_playback_fixture(name: &str, legacy_envelope: bool) {
+// earlier `medusaV5` envelope: 14 `env.device` fields, the bare process nonce
+// and no `f16`, with wire field 21 = 312 (Kotlin `SIGNING_V5.md`, "Medusa
+// device envelope completeness", 2026-11-25). `signing-v5-playback-
+// envelope.json` is the same request resealed with the reviewed 36-field
+// envelope and the upstream `0.16.30` wire values (field 21 = 369, eight
+// zero flag bytes).
+fn check_playback_fixture(name: &str, legacy_envelope: bool, field21: i64) {
     let fx = load(name);
     let order = fx["queryOrder"].as_array().unwrap();
     let vals = fx["identity"].as_object().unwrap();
@@ -82,6 +85,7 @@ fn check_playback_fixture(name: &str, legacy_envelope: bool) {
             Box::new(|| 0.5),
             "synthetic".to_string(),
         )
+        .with_v5_field21(field21)
     } else {
         V5Signer::new(
             Box::new(|| 1_800_000_000_000),
@@ -89,6 +93,7 @@ fn check_playback_fixture(name: &str, legacy_envelope: bool) {
             Box::new(|| 0.5),
             "synthetic".to_string(),
         )
+        .with_v5_field21(field21)
     };
     let req = signer.sign_playback("https://example.test/model", &identity, Some(&body), 1_800_000_000_000);
     assert_eq!(fx["url"].as_str().unwrap(), req.url, "{name} url");
@@ -111,12 +116,12 @@ fn check_playback_fixture(name: &str, legacy_envelope: bool) {
 #[test]
 fn v5_playback_312_matches_exact_medusa() {
     // Wire field 21 = 312 must survive byte-for-byte in the legacy envelope.
-    check_playback_fixture("signing-v5-playback-312.json", true);
+    check_playback_fixture("signing-v5-playback-312.json", true, 312);
 }
 
 #[test]
 fn v5_playback_envelope_matches_exact_medusa() {
-    check_playback_fixture("signing-v5-playback-envelope.json", false);
+    check_playback_fixture("signing-v5-playback-envelope.json", false, V5_FIELD21);
 }
 
 // --- signing.json: every row hash/gorgon/helios/medusa byte-for-byte --------

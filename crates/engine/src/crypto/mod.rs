@@ -167,7 +167,11 @@ pub const PLAYER_UA: &str = "com.phoenix.read/71532 (Linux; U; Android 9; SM-N98
 
 pub const V5_MAGIC_HEX: &str = "2d4b4fca49750d433fb5ae2c226dcc56";
 pub const V5_LICENSE: &str = "646637794";
-pub const V5_FIELD21: i64 = 312;
+/// Wire field 21 in the Medusa V5 message. Upstream `0.16.30` signs playback
+/// with `369` (`tt_agw` rejects the older `312`); the historical `312` value
+/// stays reachable through `Signer::with_v5_field21` for the pre-PR#122
+/// golden fixture.
+pub const V5_FIELD21: i64 = 369;
 pub const V5_SIGNKEY_HEX: &str = "b23c2a470a20d105dc3f8c4438f8272ed46d6c89ffdcdedd5108698d26e9489d";
 
 const V5_SBOX_HEX: &str = concat!(
@@ -402,10 +406,14 @@ pub struct Signer {
     /// Pre-PR#122 `v04.10.03` Medusa envelope shape (Kotlin `Signer.kt`
     /// `medusaV5`, commit 101dc55; `SIGNING_V5.md` "Medusa device envelope
     /// completeness", 2026-11-25). The reviewed envelope uses 36 populated
-    /// `env.device` fields, `4480000000000000` flags and the 25-character
-    /// `f16`/`f5` process token; the earlier wire shape used 14 `env.device`
-    /// fields, eight zero flag bytes, the bare process nonce and no `f16`.
+    /// `env.device` fields and the 25-character `f16`/`f5` process token; the
+    /// earlier wire shape used 14 `env.device` fields, the bare process nonce
+    /// and no `f16`. Upstream `0.16.30` signs both shapes with eight zero
+    /// flag bytes and field 21 = 369.
     legacy_envelope: bool,
+    /// Wire field 21 override (`V5_FIELD21` by default); the historical
+    /// `312` golden fixture reseals with `312`.
+    v5_field21: i64,
 }
 
 impl Signer {
@@ -437,14 +445,23 @@ impl Signer {
             process_started,
             device_token,
             legacy_envelope: false,
+            v5_field21: V5_FIELD21,
         }
     }
 
     /// Selects the pre-PR#122 `medusaV5` envelope shape (14 `env.device`
-    /// fields, eight zero flag bytes, bare process nonce, no `f16`/`f19`).
-    /// Used by the `signing-v5-playback-312.json` wire oracle.
+    /// fields, bare process nonce, no `f16`/`f19`). Used by the
+    /// `signing-v5-playback-312.json` wire oracle.
     pub fn with_legacy_envelope(mut self) -> Self {
         self.legacy_envelope = true;
+        self
+    }
+
+    /// Overrides the wire field 21 value. Production signs with `V5_FIELD21`
+    /// (369, upstream `0.16.30`); the historical `312` golden fixture uses
+    /// `312` to stay byte-for-byte reproducible.
+    pub fn with_v5_field21(mut self, value: i64) -> Self {
+        self.v5_field21 = value;
         self
     }
 
@@ -817,12 +834,10 @@ impl Signer {
         let body_md5 = body.map(md5).unwrap_or([0u8; 16]);
         let f13 = self.hash_f13(&query, &body_md5, ts);
         // PR #122 raised the outer and message flags from eight zero bytes to
-        // 4480000000000000; `SIGNING_V5.md` records the change.
-        let flags = if self.legacy_envelope {
-            hex_decode("0000000000000000")
-        } else {
-            hex_decode("4480000000000000")
-        };
+        // 4480000000000000 (recorded in `SIGNING_V5.md`); upstream `0.16.30`
+        // signs both envelope shapes with eight zero bytes again, so both
+        // former branches collapse to zeros here.
+        let flags = [0u8; 8];
         let version = get("version_name");
         let brand = dev_get(who, "device_brand")
             .filter(|s| !s.is_empty())
@@ -943,7 +958,7 @@ impl Signer {
             p_str(7, &version),
             p_str(8, "v04.10.03-ml-android"),
             p_s(9, 0x040a_0300),
-            p_bytes(10, flags.clone()),
+            p_bytes(10, flags.to_vec()),
             p_s(12, ts as i64),
             p_bytes(13, f13.to_vec()),
             p_bytes(14, query[..6].to_vec()),
@@ -955,7 +970,7 @@ impl Signer {
         message_fields.extend([
             p_s(17, ts as i64),
             p_str(20, "none"),
-            p_s(21, V5_FIELD21),
+            p_s(21, self.v5_field21),
             p_bytes(23, env),
             p_str(
                 24,
@@ -968,7 +983,7 @@ impl Signer {
         let hash = sm3(&[key.clone(), le32(nonce).to_vec(), key.clone()].concat());
         let high = ((nonce as u32) >> 16) & 0xff;
         let seed = le32((!(((high << 11) | ((nonce as u32) >> 24)) ^ (high >> 5) ^ high)) as i32);
-        let mut transformed = [flags.clone(), Self::xmxor(&message, &hash)].concat();
+        let mut transformed = [flags.to_vec(), Self::xmxor(&message, &hash)].concat();
         transformed.reverse();
         for i in 0..transformed.len() {
             transformed[i] = (transformed[i] as i32 ^ seed[(!i) & 3] as i32) as u8;
