@@ -482,7 +482,7 @@ async fn producer_works_falls_back_to_search_when_user_works_has_no_data_list() 
 /// sign that request with the server-issued identity.
 #[tokio::test]
 async fn playback_registers_instead_of_using_static_vendor_identity() {
-    const PRIMARY_PATH: &str = "/novel/player/video_model/v1/";
+    const PRIMARY_PATH: &str = "/novel/player/multi_video_model/preload/v1";
     let _guard = seam().await;
     let server = MockServer::start().await;
     mount_register(&server).await;

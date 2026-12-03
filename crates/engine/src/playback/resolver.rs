@@ -212,7 +212,8 @@ impl<'a> PlaybackResolver<'a> {
         }
     }
 
-    /// Run the primary V5 single-episode route once and try to build a ladder.
+    /// Run the batch preload route (the official client's primary) once and
+    /// try to build a ladder.
     ///
     /// Returns `Ok(Ok(ladder))` on success, `Ok(Err(saw_body))` when the route
     /// did not yield a playable ladder (recording an empty primary when
@@ -226,20 +227,17 @@ impl<'a> PlaybackResolver<'a> {
         max_quality: i32,
     ) -> Result<Result<StreamLadder, bool>, EngineError> {
         let primary_base = self.endpoints.ladder_base.clone();
+        // Primary = the batch preload route, mirroring the official 7.4.7.32
+        // client (captured 2026-12-04): `mixed_video_id_map` body, batch
+        // response keyed per id.
         let answer = self
-            .v5_video_model_at(
-                &primary_base,
-                scope,
-                video_id,
-                identity,
-                ROUTE_V5_SINGLE,
-            )
+            .preload_at(&primary_base, scope, video_id, identity)
             .await?;
         if !answer.body {
             self.session.record_empty_primary(now_ms() as u64);
         }
         if let Some(model) = answer.model {
-            let route = answer.route.unwrap_or(ROUTE_V5_SINGLE);
+            let route = answer.route.unwrap_or(ROUTE_PRELOAD);
             if let Some(ladder) = build_ladder(video_id, &model, profile, max_quality, route) {
                 return Ok(Ok(ladder));
             }
@@ -274,7 +272,35 @@ impl<'a> PlaybackResolver<'a> {
             });
         }
 
-        // ---- Attempt 1b: legacy V5 player POST ----------------------------
+        // ---- Attempt 1b: single-episode V5 POST ----------------------------
+        // The live-verified 7.4.7.32 `video_model/v1/` route, demoted behind
+        // the batch preload primary (the official client's order). Its errors
+        // stay terminal, like the primary's and the `player`'s.
+        let answer = self
+            .v5_video_model_at(
+                &self.endpoints.ladder_base,
+                scope,
+                video_id,
+                identity,
+                ROUTE_V5_SINGLE,
+            )
+            .await?;
+        if answer.body {
+            saw_body = true;
+        }
+        if let Some(model) = answer.model {
+            if let Some(ladder) = build_ladder(
+                video_id,
+                &model,
+                profile,
+                max_quality,
+                answer.route.unwrap_or(ROUTE_V5_SINGLE),
+            ) {
+                return Ok(ladder);
+            }
+        }
+
+        // ---- Attempt 1c: legacy V5 player POST ----------------------------
         // The 7.4.3.32 `player` scene stays in the ladder as the fallback for
         // the single-episode primary while the signer/route A/B runs live.
         // Its errors stay terminal, like the primary's and the `video_tab`'s.
@@ -856,17 +882,22 @@ fn random_unit() -> f64 {
 }
 
 /// Current-App ladder body (`MobilePlayback.ladder`, `dr_scene = preload`).
+/// Batch preload body — the official 7.4.7.32 client's primary model fetch
+/// (captured 2026-12-04, `docs/plan/10-TIER1-CAPTURE-JOURNAL.md` §22):
+/// `mixed_video_id_map` keyed by quality tier, `device_level` 2,
+/// `use_server_dns` true with the `cold_start_stage` scene.
 fn preload_payload(video_id: &str) -> String {
     serde_json::json!({
         "biz_param": {
             "detail_page_version": 0,
-            "device_level": 4,
+            "device_level": 2,
             "disable_digg_stat": false,
             "disable_video_relate_book": false,
             "need_all_video_definition": true,
             "need_mp4_align": false,
             "use_os_player": false,
-            "use_server_dns": false,
+            "use_server_dns": true,
+            "use_server_dns_scene": "cold_start_stage",
             "video_platform": 1024
         },
         "mixed_video_id_map": { "1004": [video_id] },

@@ -93,9 +93,16 @@ fn flat_answer(encoded: Value) -> String {
     serde_json::json!({"code": 0, "data": {"video_model": encoded}}).to_string()
 }
 
-/// Resolves against one primary mock answering `body` (no fallbacks mounted).
+/// Resolves against one primary mock answering empty (the batch preload
+/// primary, unmounted fallbacks) and one `V5_SINGLE_PATH` mock answering
+/// `body` — the demoted single-episode route under test.
 async fn resolve_primary(body: String) -> (StreamLadder, MockServer) {
     let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path(PRELOAD_PATH))
+        .respond_with(ResponseTemplate::new(200).set_body_string(""))
+        .mount(&server)
+        .await;
     Mock::given(method("POST"))
         .and(path(V5_SINGLE_PATH))
         .respond_with(ResponseTemplate::new(200).set_body_string(body))
@@ -163,11 +170,18 @@ async fn requests(server: &MockServer) -> Vec<Request> {
     server.received_requests().await.expect("recorded requests")
 }
 
-// ------------------------------------------------------- 1. primary V5 ladder
+// ------------------------------------------------ 1b. demoted V5 single route
 
 #[tokio::test]
 async fn v5_single_model_resolves_ladder_with_medusa_and_helios_headers() {
     let server = MockServer::start().await;
+    // The primary batch preload answers empty; the demoted single-episode
+    // route carries the usable model.
+    Mock::given(method("POST"))
+        .and(path(PRELOAD_PATH))
+        .respond_with(ResponseTemplate::new(200).set_body_string(""))
+        .mount(&server)
+        .await;
     Mock::given(method("POST"))
         .and(path(V5_SINGLE_PATH))
         .respond_with(ResponseTemplate::new(200).set_body_string(preload_model(VIDEO_ID)))
@@ -196,8 +210,8 @@ async fn v5_single_model_resolves_ladder_with_medusa_and_helios_headers() {
     assert_eq!("https://cdn.test/1001-1080.mp4", ladder.renditions[0].url);
 
     let recorded = requests(&server).await;
-    assert_eq!(1, recorded.len(), "one primary request only");
-    let request = &recorded[0];
+    assert_eq!(2, recorded.len(), "empty preload primary, then the v5 single");
+    let request = &recorded[1];
     assert_eq!("POST", request.method.as_str());
     assert_eq!(V5_SINGLE_PATH, request.url.path());
     // The V5 mobile signature keeps only the Medusa/Helios/Khronos trio.
@@ -244,11 +258,101 @@ async fn v5_single_model_resolves_ladder_with_medusa_and_helios_headers() {
     assert_eq!(Some("1111".to_string()), query_param(request, "device_id"));
 }
 
-// ------------------------------------------ 1b. legacy V5 player fallback
+/// The official 7.4.7.32 client fetches models through the batch preload
+/// route (captured 2026-12-04, `docs/plan/10-TIER1-CAPTURE-JOURNAL.md` §22):
+/// it is the primary attempt, and its body matches the capture field-for-field.
+#[tokio::test]
+async fn preload_batch_is_primary_with_official_payload() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path(PRELOAD_PATH))
+        .respond_with(ResponseTemplate::new(200).set_body_string(preload_model(VIDEO_ID)))
+        .mount(&server)
+        .await;
+
+    let playback = session(Some(identity("1111", "2222")), &server);
+    let http = reqwest::Client::new();
+    let resolver =
+        PlaybackResolver::with_endpoints(&playback, &http, Endpoints::pinned(&server.uri()));
+    let ladder = resolver
+        .resolve(
+            &RequestScope::foreground(),
+            VIDEO_ID,
+            hevc_device(),
+            1080,
+            false,
+        )
+        .await
+        .expect("preload ladder");
+
+    assert_eq!("v5_preload", ladder.route_used);
+
+    let recorded = requests(&server).await;
+    assert_eq!(
+        1,
+        recorded.len(),
+        "preload is the primary attempt: no fallback requests"
+    );
+    let request = &recorded[0];
+    assert_eq!(PRELOAD_PATH, request.url.path());
+    let body: Value = serde_json::from_slice(&gunzip(&request.body)).expect("gzip JSON body");
+    assert_eq!(2, body["biz_param"]["device_level"]);
+    assert_eq!(true, body["biz_param"]["use_server_dns"]);
+    assert_eq!("cold_start_stage", body["biz_param"]["use_server_dns_scene"]);
+    assert_eq!(false, body["biz_param"]["disable_digg_stat"]);
+    assert_eq!(false, body["biz_param"]["disable_video_relate_book"]);
+    assert_eq!(true, body["biz_param"]["need_all_video_definition"]);
+    assert_eq!(false, body["biz_param"]["need_mp4_align"]);
+    assert_eq!(false, body["biz_param"]["use_os_player"]);
+    assert_eq!(1024, body["biz_param"]["video_platform"]);
+    assert_eq!(0, body["biz_param"]["detail_page_version"]);
+    assert_eq!("preload", body["dr_scene"]);
+    assert_eq!(
+        serde_json::json!({ "1004": [serde_json::json!(VIDEO_ID)] }),
+        body["mixed_video_id_map"]
+    );
+    // The V5 mobile signature keeps only the Medusa/Helios/Khronos trio.
+    assert!(header(request, "x-medusa").is_some(), "missing x-medusa");
+    assert!(header(request, "x-helios").is_some(), "missing x-helios");
+    assert!(header(request, "x-khronos").is_some(), "missing x-khronos");
+    // Playback never carries account cookies.
+    assert!(header(request, "cookie").is_none());
+    assert_eq!(Some("gzip"), header(request, "content-encoding"));
+    assert_eq!(
+        Some("application/json; charset=utf-8"),
+        header(request, "content-type")
+    );
+    // The current-App contract sends the platform `http.agent` UA, not Cronet.
+    let ua = header(request, "user-agent").expect("user-agent");
+    assert!(ua.contains("Dalvik"), "ua={ua}");
+    // The 7.4.7.32 current-App query advertises the new build.
+    assert_eq!(
+        Some("74732".to_string()),
+        query_param(request, "version_code")
+    );
+    assert_eq!(
+        Some("7.4.7.32".to_string()),
+        query_param(request, "version_name")
+    );
+    // `x-ss-stub` is the MD5 of the (gzip) body the request carries.
+    let expected =
+        redfruit_engine::crypto::hex_encode_upper(&redfruit_engine::crypto::md5(&request.body));
+    assert_eq!(Some(expected.as_str()), header(request, "x-ss-stub"));
+    // The signed query names the registered identity, never the static default.
+    assert_eq!(Some("2222".to_string()), query_param(request, "iid"));
+    assert_eq!(Some("1111".to_string()), query_param(request, "device_id"));
+}
+
+// ------------------------------------------ 1c. legacy V5 player fallback
 
 #[tokio::test]
-async fn empty_v5_single_primary_falls_back_to_legacy_v5_player() {
+async fn empty_preload_and_v5_single_fall_back_to_legacy_player() {
     let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path(PRELOAD_PATH))
+        .respond_with(ResponseTemplate::new(200).set_body_string(""))
+        .mount(&server)
+        .await;
     Mock::given(method("POST"))
         .and(path(V5_SINGLE_PATH))
         .respond_with(ResponseTemplate::new(200).set_body_string(""))
@@ -279,15 +383,20 @@ async fn empty_v5_single_primary_falls_back_to_legacy_v5_player() {
     assert_eq!(2, ladder.renditions.len());
 
     let recorded = requests(&server).await;
-    assert_eq!(2, recorded.len(), "primary POST then player fallback POST");
-    assert_eq!(V5_SINGLE_PATH, recorded[0].url.path());
-    assert_eq!(PRIMARY_PATH, recorded[1].url.path());
+    assert_eq!(
+        3,
+        recorded.len(),
+        "preload primary POST, v5 single POST, then player POST"
+    );
+    assert_eq!(PRELOAD_PATH, recorded[0].url.path());
+    assert_eq!(V5_SINGLE_PATH, recorded[1].url.path());
+    assert_eq!(PRIMARY_PATH, recorded[2].url.path());
     // The fallback keeps the 7.4.3.32 `player` contract.
     assert_eq!(
         Some("74332".to_string()),
-        query_param(&recorded[1], "version_code")
+        query_param(&recorded[2], "version_code")
     );
-    let ua = header(&recorded[1], "user-agent").expect("user-agent");
+    let ua = header(&recorded[2], "user-agent").expect("user-agent");
     assert!(ua.contains("Cronet"), "ua={ua}");
 }
 
@@ -302,10 +411,14 @@ async fn v5_single_route_accepts_video_model_as_object() {
     assert_eq!("v5_single", ladder.route_used);
     assert_eq!(1, ladder.renditions.len());
     assert_eq!("https://cdn.test/1001-1080.mp4", ladder.renditions[0].url);
+    let recorded = server.received_requests().await.expect("recorded");
+    let on_v5_single = recorded
+        .iter()
+        .filter(|request| request.url.path() == V5_SINGLE_PATH)
+        .count();
     assert_eq!(
-        1,
-        server.received_requests().await.expect("recorded").len(),
-        "only the primary v5 single POST; no fallback requests"
+        1, on_v5_single,
+        "the demoted v5 single POST runs once after the empty preload primary"
     );
 }
 
@@ -333,6 +446,11 @@ async fn alt_host_serves_v5_single_model_under_alt_single_route() {
     // Every route on the primary base answers with a body but no usable
     // rendition (a batch for a different episode), so the resolver reaches the
     // bounded alternate-host sweep.
+    Mock::given(method("POST"))
+        .and(path(PRELOAD_PATH))
+        .respond_with(ResponseTemplate::new(200).set_body_string(""))
+        .mount(&base)
+        .await;
     Mock::given(method("POST"))
         .and(path(V5_SINGLE_PATH))
         .respond_with(ResponseTemplate::new(200).set_body_string(preload_model("999")))
@@ -403,8 +521,13 @@ async fn alt_host_serves_v5_single_model_under_alt_single_route() {
 // ------------------------------------------- 2. video_tab GET fallback (Issue #83)
 
 #[tokio::test]
-async fn empty_200_on_preload_falls_back_to_v5_video_tab_get_without_stub() {
+async fn empty_200_on_v5_single_falls_back_to_v5_video_tab_get_without_stub() {
     let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path(PRELOAD_PATH))
+        .respond_with(ResponseTemplate::new(200).set_body_string(""))
+        .mount(&server)
+        .await;
     Mock::given(method("POST"))
         .and(path(V5_SINGLE_PATH))
         .respond_with(ResponseTemplate::new(200).set_body_string(""))
@@ -441,9 +564,9 @@ async fn empty_200_on_preload_falls_back_to_v5_video_tab_get_without_stub() {
     assert_eq!(720, ladder.renditions[0].quality);
 
     let recorded = requests(&server).await;
-    // primary POST -> player fallback POST -> single-episode model POST
-    // (unmounted here, 404) -> tab GET
-    assert_eq!(4, recorded.len());
+    // preload primary POST -> v5 single POST -> player fallback POST ->
+    // single-episode model POST (unmounted here, 404) -> tab GET
+    assert_eq!(5, recorded.len());
     let tab = recorded
         .iter()
         .find(|request| request.method.as_str() == "GET")
@@ -475,12 +598,17 @@ async fn empty_200_on_preload_falls_back_to_v5_video_tab_get_without_stub() {
 async fn all_empty_200_triggers_single_identity_recovery_then_succeeds() {
     let server = MockServer::start().await;
     Mock::given(method("POST"))
-        .and(path(V5_SINGLE_PATH))
+        .and(path(PRELOAD_PATH))
         .respond_with(AfterEmpty {
             calls: AtomicUsize::new(0),
             empty: 1,
             body: preload_model(VIDEO_ID),
         })
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path(V5_SINGLE_PATH))
+        .respond_with(ResponseTemplate::new(200).set_body_string(""))
         .mount(&server)
         .await;
     Mock::given(method("POST"))
@@ -519,7 +647,7 @@ async fn all_empty_200_triggers_single_identity_recovery_then_succeeds() {
         .await
         .expect("recovered ladder");
 
-    assert_eq!("v5_single", ladder.route_used);
+    assert_eq!("v5_preload", ladder.route_used);
     assert_eq!(
         "9999",
         playback.existing().expect("rotated identity").device_id
@@ -528,7 +656,7 @@ async fn all_empty_200_triggers_single_identity_recovery_then_succeeds() {
     let recorded = requests(&server).await;
     let posts: Vec<&Request> = recorded
         .iter()
-        .filter(|request| request.url.path() == V5_SINGLE_PATH)
+        .filter(|request| request.url.path() == PRELOAD_PATH)
         .collect();
     let tabs = recorded
         .iter()
@@ -538,7 +666,7 @@ async fn all_empty_200_triggers_single_identity_recovery_then_succeeds() {
         .iter()
         .filter(|request| request.url.path() == REGISTER_PATH)
         .count();
-    // Attempts 1–2 once, then exactly one retry of attempts 1–2.
+    // The full ladder once, then exactly one retry of the primary route.
     assert_eq!(2, posts.len(), "one retry after recovery");
     assert_eq!(1, tabs);
     assert_eq!(1, registrations, "exactly one rotation");
@@ -553,7 +681,7 @@ async fn all_empty_200_triggers_single_identity_recovery_then_succeeds() {
 async fn rejection_code_10001_stops_immediately_without_fallback() {
     let server = MockServer::start().await;
     Mock::given(method("POST"))
-        .and(path(V5_SINGLE_PATH))
+        .and(path(PRELOAD_PATH))
         .respond_with(ResponseTemplate::new(200).set_body_string(r#"{"code":10001,"data":{}}"#))
         .mount(&server)
         .await;
@@ -583,7 +711,7 @@ async fn rejection_code_10001_stops_immediately_without_fallback() {
 async fn rate_limit_429_stops_immediately_with_retry_after() {
     let server = MockServer::start().await;
     Mock::given(method("POST"))
-        .and(path(V5_SINGLE_PATH))
+        .and(path(PRELOAD_PATH))
         .respond_with(ResponseTemplate::new(429).insert_header("retry-after", "7"))
         .mount(&server)
         .await;
@@ -618,6 +746,11 @@ async fn rate_limit_429_stops_immediately_with_retry_after() {
 async fn wrong_episode_id_in_batch_response_is_rejected() {
     let server = MockServer::start().await;
     // All V5 routes answer with a batch for a *different* episode.
+    Mock::given(method("POST"))
+        .and(path(PRELOAD_PATH))
+        .respond_with(ResponseTemplate::new(200).set_body_string(preload_model("999")))
+        .mount(&server)
+        .await;
     Mock::given(method("POST"))
         .and(path(V5_SINGLE_PATH))
         .respond_with(ResponseTemplate::new(200).set_body_string(preload_model("999")))
@@ -695,7 +828,7 @@ async fn speculative_prefetch_never_triggers_fallback_or_registration() {
     // (b) An empty primary is returned as-is: no video_tab GET, no rotation.
     let server = MockServer::start().await;
     Mock::given(method("POST"))
-        .and(path(V5_SINGLE_PATH))
+        .and(path(PRELOAD_PATH))
         .respond_with(ResponseTemplate::new(200).set_body_string(""))
         .mount(&server)
         .await;
@@ -723,7 +856,7 @@ async fn speculative_prefetch_never_triggers_fallback_or_registration() {
         recorded.len(),
         "speculative prefetch touches one endpoint"
     );
-    assert_eq!(V5_SINGLE_PATH, recorded[0].url.path());
+    assert_eq!(PRELOAD_PATH, recorded[0].url.path());
     assert_eq!("1111", playback.existing().expect("identity").device_id);
 }
 
@@ -731,10 +864,15 @@ async fn speculative_prefetch_never_triggers_fallback_or_registration() {
 #[tokio::test]
 async fn empty_primary_and_tab_falls_back_to_preload_alt_host() {
     let server = MockServer::start().await;
-    // The primary (single-episode) and the player fallback return a non-empty
-    // body without a usable rendition (wrong episode), and video_tab answers
-    // empty, so the resolver still checks the alternate host's legacy
-    // `preload` POST.
+    // The primary (batch preload), the v5 single and the player fallback
+    // return a non-empty body without a usable rendition (wrong episode), and
+    // video_tab answers empty, so the resolver still checks the alternate
+    // host's legacy `preload` POST.
+    Mock::given(method("POST"))
+        .and(path(PRELOAD_PATH))
+        .respond_with(ResponseTemplate::new(200).set_body_string(preload_model("999")))
+        .mount(&server)
+        .await;
     Mock::given(method("POST"))
         .and(path(V5_SINGLE_PATH))
         .respond_with(ResponseTemplate::new(200).set_body_string(preload_model("999")))
@@ -750,22 +888,24 @@ async fn empty_primary_and_tab_falls_back_to_preload_alt_host() {
         .respond_with(ResponseTemplate::new(200).set_body_string(""))
         .mount(&server)
         .await;
+
+    // The alternate host only speaks the legacy `preload` contract.
+    let alt = MockServer::start().await;
     Mock::given(method("POST"))
         .and(path(PRELOAD_PATH))
         .respond_with(ResponseTemplate::new(200).set_body_string(preload_model(VIDEO_ID)))
-        .mount(&server)
+        .mount(&alt)
         .await;
 
     let playback = session(Some(identity("1111", "2222")), &server);
     let http = reqwest::Client::new();
-    let uri = server.uri();
     let resolver = PlaybackResolver::with_endpoints(
         &playback,
         &http,
         Endpoints {
-            ladder_base: uri.clone(),
-            video_tab_base: uri.clone(),
-            alt_hosts: vec![uri],
+            ladder_base: server.uri(),
+            video_tab_base: server.uri(),
+            alt_hosts: vec![alt.uri()],
         },
     );
     let ladder = resolver
@@ -788,6 +928,11 @@ async fn empty_primary_and_tab_falls_back_to_preload_alt_host() {
 async fn all_empty_primary_single_and_tab_stops_before_alt_hosts() {
     let server = MockServer::start().await;
     Mock::given(method("POST"))
+        .and(path(PRELOAD_PATH))
+        .respond_with(ResponseTemplate::new(200).set_body_string(""))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
         .and(path(V5_SINGLE_PATH))
         .respond_with(ResponseTemplate::new(200).set_body_string(""))
         .mount(&server)
@@ -805,11 +950,6 @@ async fn all_empty_primary_single_and_tab_stops_before_alt_hosts() {
     Mock::given(method("GET"))
         .and(path(VIDEO_TAB_PATH))
         .respond_with(ResponseTemplate::new(200).set_body_string(""))
-        .mount(&server)
-        .await;
-    Mock::given(method("POST"))
-        .and(path(PRELOAD_PATH))
-        .respond_with(ResponseTemplate::new(200).set_body_string(preload_model(VIDEO_ID)))
         .mount(&server)
         .await;
 
@@ -841,14 +981,17 @@ async fn all_empty_primary_single_and_tab_stops_before_alt_hosts() {
         "got {error:?}"
     );
     let recorded = requests(&server).await;
-    assert_eq!(4, recorded.len(), "primary + player + single + video_tab only");
     assert_eq!(
-        0,
+        5, recorded.len(),
+        "preload + v5_single + player + single + video_tab only"
+    );
+    assert_eq!(
+        1,
         recorded
             .iter()
             .filter(|req| req.url.path() == PRELOAD_PATH)
             .count(),
-        "must not sweep alt_hosts when !saw_body"
+        "only the primary preload; no alt-host sweep when !saw_body"
     );
     assert!(playback.models_backed_off());
 }
@@ -856,6 +999,11 @@ async fn all_empty_primary_single_and_tab_stops_before_alt_hosts() {
 #[tokio::test]
 async fn post_rotation_recovery_retry_only_hits_primary() {
     let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path(PRELOAD_PATH))
+        .respond_with(ResponseTemplate::new(200).set_body_string(""))
+        .mount(&server)
+        .await;
     Mock::given(method("POST"))
         .and(path(V5_SINGLE_PATH))
         .respond_with(ResponseTemplate::new(200).set_body_string(""))
@@ -874,11 +1022,6 @@ async fn post_rotation_recovery_retry_only_hits_primary() {
     Mock::given(method("GET"))
         .and(path(VIDEO_TAB_PATH))
         .respond_with(ResponseTemplate::new(200).set_body_string(""))
-        .mount(&server)
-        .await;
-    Mock::given(method("POST"))
-        .and(path(PRELOAD_PATH))
-        .respond_with(ResponseTemplate::new(200).set_body_string(preload_model(VIDEO_ID)))
         .mount(&server)
         .await;
     Mock::given(method("POST"))
@@ -920,12 +1063,15 @@ async fn post_rotation_recovery_retry_only_hits_primary() {
     );
     let recorded = requests(&server).await;
     let count = |p: &str| recorded.iter().filter(|r| r.url.path() == p).count();
-    assert_eq!(1, count(PRIMARY_PATH), "player fallback runs only before rotation");
-    assert_eq!(2, count(V5_SINGLE_PATH), "primary before + after rotation");
+    assert_eq!(1, count(V5_SINGLE_PATH), "v5 single runs only before rotation");
+    assert_eq!(1, count(PRIMARY_PATH), "player runs only before rotation");
     assert_eq!(1, count(SINGLE_PATH), "single runs only before rotation");
     assert_eq!(1, count(VIDEO_TAB_PATH), "video_tab runs only before rotation");
     assert_eq!(1, count(REGISTER_PATH), "one rotation");
-    assert_eq!(0, count(PRELOAD_PATH), "alt_hosts never runs on empty");
+    assert_eq!(
+        2, count(PRELOAD_PATH),
+        "primary before rotation + retry after rotation, no alt-host sweep"
+    );
     assert!(playback.models_backed_off());
 }
 
@@ -956,7 +1102,7 @@ async fn adaptive_backoff_escalates_and_clears_on_playable_model() {
 
     // Backed-off resolve must fail immediately without touching the network.
     Mock::given(method("POST"))
-        .and(path(V5_SINGLE_PATH))
+        .and(path(PRELOAD_PATH))
         .respond_with(ResponseTemplate::new(200).set_body_string(preload_model(VIDEO_ID)))
         .mount(&server)
         .await;
@@ -991,7 +1137,7 @@ async fn adaptive_backoff_escalates_and_clears_on_playable_model() {
         )
         .await
         .expect("resolve succeeds once backoff cleared");
-    assert_eq!("v5_single", ladder.route_used);
+    assert_eq!("v5_preload", ladder.route_used);
 
     // Next failure starts back at the initial 15 s backoff, not 60 s.
     playback.note_all_models_empty();
