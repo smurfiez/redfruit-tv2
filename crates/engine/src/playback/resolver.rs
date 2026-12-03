@@ -885,8 +885,15 @@ fn random_unit() -> f64 {
 /// Batch preload body — the official 7.4.7.32 client's primary model fetch
 /// (captured 2026-12-04, `docs/plan/10-TIER1-CAPTURE-JOURNAL.md` §22):
 /// `mixed_video_id_map` keyed by quality tier, `device_level` 2,
-/// `use_server_dns` true with the `cold_start_stage` scene.
-fn preload_payload(video_id: &str) -> String {
+/// `use_server_dns` true with the `cold_start_stage` scene. `ids` accepts
+/// several episodes in one request; the wire dedupes and keeps order.
+fn preload_payload_multi(ids: &[&str]) -> String {
+    let mut unique: Vec<&str> = Vec::new();
+    for id in ids {
+        if !unique.contains(id) {
+            unique.push(id);
+        }
+    }
     serde_json::json!({
         "biz_param": {
             "detail_page_version": 0,
@@ -900,10 +907,14 @@ fn preload_payload(video_id: &str) -> String {
             "use_server_dns_scene": "cold_start_stage",
             "video_platform": 1024
         },
-        "mixed_video_id_map": { "1004": [video_id] },
+        "mixed_video_id_map": { "1004": unique },
         "dr_scene": "preload"
     })
     .to_string()
+}
+
+fn preload_payload(video_id: &str) -> String {
+    preload_payload_multi(&[video_id])
 }
 
 /// V5 single-episode model body: a flat JSON object — no `biz_param` wrapper,
@@ -1178,6 +1189,7 @@ pub mod diag {
         variant: DiagVariant,
         diag_id: &DiagIdentity,
         cookie_override: Option<&str>,
+        extra_ids: &[String],
     ) -> Result<DiagReport, EngineError> {
         let client = if variant == DiagVariant::Http1 {
             reqwest::Client::builder()
@@ -1207,7 +1219,11 @@ pub mod diag {
             DiagVariant::Preload => {
                 let query = endpoint::query_current_app(&values);
                 let target = endpoint::ladder_endpoint(base);
-                let payload = preload_payload(video_id);
+                let payload = preload_payload_multi(
+                    &std::iter::once(video_id)
+                        .chain(extra_ids.iter().map(String::as_str))
+                        .collect::<Vec<_>>(),
+                );
                 let body = gzip_json(&payload);
                 let signed = sign_playback(&values, &target, &query, Some(&body));
                 let mut req = client

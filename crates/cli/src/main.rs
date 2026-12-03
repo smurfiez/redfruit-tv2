@@ -577,11 +577,22 @@ fn run(args: &[String]) -> Result<(), String> {
             let variant = DiagVariant::parse(&variant_raw)?;
             let identity_file = flag_value(rest, "--identity-file");
             let cookie_override = flag_value(rest, "--cookie");
+            // `--extra-id <ID>` appends episodes to the batch preload map
+            // (DiagVariant::Preload only).
+            let extra_ids: Vec<String> = rest
+                .windows(2)
+                .filter(|pair| pair[0] == "--extra-id")
+                .map(|pair| pair[1].clone())
+                .collect();
+            for id in &extra_ids {
+                validate_numeric_id("extra id", id)?;
+            }
             run_probe_diag(
                 video_id,
                 variant,
                 identity_file.as_deref(),
                 cookie_override.as_deref(),
+                &extra_ids,
             )?;
             Ok(())
         }
@@ -1276,6 +1287,7 @@ fn run_probe_diag(
     variant: DiagVariant,
     identity_file: Option<&str>,
     cookie_override: Option<&str>,
+    extra_ids: &[String],
 ) -> Result<(), String> {
     let diag_id: DiagIdentity = match identity_file {
         Some(path) if std::path::Path::new(path).exists() => {
@@ -1302,6 +1314,7 @@ fn run_probe_diag(
         variant,
         &diag_id,
         cookie_override,
+        extra_ids,
     ))
     .map_err(|e| e.to_string())?;
 
