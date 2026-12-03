@@ -1567,13 +1567,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   DiagnosticsDto dco_decode_diagnostics_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 4)
-      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
+    if (arr.length != 5)
+      throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
     return DiagnosticsDto(
       deviceId: dco_decode_String(arr[0]),
       appVersion: dco_decode_String(arr[1]),
       cacheBytes: dco_decode_CastedPrimitive_u_64(arr[2]),
       activeStreams: dco_decode_u_32(arr[3]),
+      preloadEvents: dco_decode_list_String(arr[4]),
     );
   }
 
@@ -2116,11 +2117,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_appVersion = sse_decode_String(deserializer);
     var var_cacheBytes = sse_decode_CastedPrimitive_u_64(deserializer);
     var var_activeStreams = sse_decode_u_32(deserializer);
+    var var_preloadEvents = sse_decode_list_String(deserializer);
     return DiagnosticsDto(
       deviceId: var_deviceId,
       appVersion: var_appVersion,
       cacheBytes: var_cacheBytes,
       activeStreams: var_activeStreams,
+      preloadEvents: var_preloadEvents,
     );
   }
 
@@ -2742,6 +2745,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_String(self.appVersion, serializer);
     sse_encode_CastedPrimitive_u_64(self.cacheBytes, serializer);
     sse_encode_u_32(self.activeStreams, serializer);
+    sse_encode_list_String(self.preloadEvents, serializer);
   }
 
   @protected

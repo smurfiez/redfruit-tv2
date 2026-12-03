@@ -1600,11 +1600,13 @@ impl SseDecode for crate::dto::DiagnosticsDto {
         let mut var_appVersion = <String>::sse_decode(deserializer);
         let mut var_cacheBytes = <u64>::sse_decode(deserializer);
         let mut var_activeStreams = <u32>::sse_decode(deserializer);
+        let mut var_preloadEvents = <Vec<String>>::sse_decode(deserializer);
         return crate::dto::DiagnosticsDto {
             device_id: var_deviceId,
             app_version: var_appVersion,
             cache_bytes: var_cacheBytes,
             active_streams: var_activeStreams,
+            preload_events: var_preloadEvents,
         };
     }
 }
@@ -2311,6 +2313,7 @@ impl flutter_rust_bridge::IntoDart for crate::dto::DiagnosticsDto {
             self.app_version.into_into_dart().into_dart(),
             self.cache_bytes.into_into_dart().into_dart(),
             self.active_streams.into_into_dart().into_dart(),
+            self.preload_events.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -2707,6 +2710,7 @@ impl SseEncode for crate::dto::DiagnosticsDto {
         <String>::sse_encode(self.app_version, serializer);
         <u64>::sse_encode(self.cache_bytes, serializer);
         <u32>::sse_encode(self.active_streams, serializer);
+        <Vec<String>>::sse_encode(self.preload_events, serializer);
     }
 }
 

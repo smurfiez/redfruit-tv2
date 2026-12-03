@@ -267,11 +267,16 @@ class DiagnosticsDto {
   final int cacheBytes;
   final int activeStreams;
 
+  /// Recent preload/start lifecycle events (oldest first), for on-device
+  /// debugging of the disk preloader.
+  final List<String> preloadEvents;
+
   const DiagnosticsDto({
     required this.deviceId,
     required this.appVersion,
     required this.cacheBytes,
     required this.activeStreams,
+    required this.preloadEvents,
   });
 
   @override
@@ -279,7 +284,8 @@ class DiagnosticsDto {
       deviceId.hashCode ^
       appVersion.hashCode ^
       cacheBytes.hashCode ^
-      activeStreams.hashCode;
+      activeStreams.hashCode ^
+      preloadEvents.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -289,7 +295,8 @@ class DiagnosticsDto {
           deviceId == other.deviceId &&
           appVersion == other.appVersion &&
           cacheBytes == other.cacheBytes &&
-          activeStreams == other.activeStreams;
+          activeStreams == other.activeStreams &&
+          preloadEvents == other.preloadEvents;
 }
 
 class EngineInitDto {

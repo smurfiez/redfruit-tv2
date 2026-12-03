@@ -711,6 +711,7 @@ class FakeBridge implements Bridge {
       appVersion: '0.1.0-test',
       cacheBytes: cacheBytes,
       activeStreams: activeStreams.length,
+      preloadEvents: const <String>[],
     ),
   );
 

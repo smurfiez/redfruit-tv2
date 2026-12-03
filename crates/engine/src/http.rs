@@ -29,3 +29,18 @@ pub fn build_http_client(timeout_ms: u64) -> Result<reqwest::Client, EngineError
         .build()
         .map_err(|e| EngineError::BuildClient(e.to_string()))
 }
+
+/// Build a `reqwest::Client` for unsigned CDN media fetches (header probes).
+///
+/// reqwest has NO cookie jar unless the `cookies` feature + `cookie_store` are
+/// enabled, so the default client already satisfies "no CookieJar"; rustls-tls
+/// with webpki-roots (never native-tls/OpenSSL) is inherited from the
+/// crate-level feature configuration. Follows CDN edge redirects
+/// (301/302/303/307/308) up to 10 hops.
+pub fn build_media_http_client(timeout_ms: u64) -> Result<reqwest::Client, EngineError> {
+    reqwest::Client::builder()
+        .timeout(Duration::from_millis(timeout_ms))
+        .redirect(reqwest::redirect::Policy::limited(10))
+        .build()
+        .map_err(|e| EngineError::BuildClient(e.to_string()))
+}

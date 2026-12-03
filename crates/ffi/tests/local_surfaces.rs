@@ -112,6 +112,15 @@ fn ladder_json(video_id: &str, source: &str) -> String {
     )
 }
 
+/// Same ladder shape with an explicit backup source (`backup_url_1`).
+fn ladder_json_with_backup(video_id: &str, source: &str, backup: &str) -> String {
+    format!(
+        r#"{{"code":0,"data":{{"1004":{{"{video_id}":{{"video_model":{{"video_list":[
+          {{"codec_type":"h264","quality_desc":"720P","main_url":"{source}","backup_url_1":"{backup}"}}
+        ]}}}}}}}}}}"#
+    )
+}
+
 #[tokio::test]
 async fn stream_proxy_serves_the_source_and_stops() {
     let _guard = seam().await;
@@ -177,6 +186,127 @@ async fn stream_proxy_serves_the_source_and_stops() {
 
     // Stopping an unknown token is an error, not a silent success.
     assert!(api::stop_stream_proxy(active.token).await.is_err());
+    std::env::remove_var("REDFRUIT_MODEL_BASE");
+    std::env::remove_var("REDFRUIT_DEVICE_BASE");
+}
+
+/// A CDN edge answering `302 Found` must be followed by the header probe and
+/// the stream proxy, instead of surfacing "playback source answered HTTP 302".
+#[tokio::test]
+async fn stream_proxy_follows_302_redirect_on_media_source() {
+    let _guard = seam().await;
+    let server = MockServer::start().await;
+    let source = vec![11u8, 22, 33, 44, 55];
+    Mock::given(method("GET"))
+        .and(path("/redirect.mp4"))
+        .respond_with(
+            ResponseTemplate::new(302)
+                .insert_header("location", format!("{}/media.mp4", server.uri())),
+        )
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/media.mp4"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(source.clone()))
+        .mount(&server)
+        .await;
+    let ladder = ladder_json("5001", &format!("{}/redirect.mp4", server.uri()));
+    Mock::given(method("POST"))
+        .and(path("/novel/player/multi_video_model/player/v1"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(ladder))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/service/2/device_register/"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(
+            r#"{"device_id":"1905892595378491","install_id":"1905892595382587","device_token":"t"}"#,
+        ))
+        .mount(&server)
+        .await;
+
+    std::env::set_var("REDFRUIT_MODEL_BASE", server.uri());
+    std::env::set_var(
+        "REDFRUIT_DEVICE_BASE",
+        format!("{}/service/2/device_register/", server.uri()),
+    );
+    init_cache(&temp_cache("stream-redirect")).await;
+
+    let active = api::start_stream_proxy("5001".to_string(), 1080, true, 1080)
+        .await
+        .expect("active stream through the 302");
+    assert_eq!("720P", active.quality);
+    let body = reqwest::get(active.local_url.clone())
+        .await
+        .expect("stream reachable")
+        .bytes()
+        .await
+        .expect("stream body");
+    assert_eq!(source, body.to_vec());
+
+    api::stop_stream_proxy(active.token.clone())
+        .await
+        .expect("stop");
+    std::env::remove_var("REDFRUIT_MODEL_BASE");
+    std::env::remove_var("REDFRUIT_DEVICE_BASE");
+}
+
+/// A primary source that answers 5xx must transparently fail over to the
+/// rendition's `backup_url_1` and stream the bytes from there.
+#[tokio::test]
+async fn stream_proxy_falls_back_to_backup_url_when_primary_probe_fails() {
+    let _guard = seam().await;
+    let server = MockServer::start().await;
+    let source = vec![9u8, 7, 5, 3, 1];
+    Mock::given(method("GET"))
+        .and(path("/primary.mp4"))
+        .respond_with(ResponseTemplate::new(503).set_body_string("down"))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/backup.mp4"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(source.clone()))
+        .mount(&server)
+        .await;
+    let ladder = ladder_json_with_backup(
+        "6001",
+        &format!("{}/primary.mp4", server.uri()),
+        &format!("{}/backup.mp4", server.uri()),
+    );
+    Mock::given(method("POST"))
+        .and(path("/novel/player/multi_video_model/player/v1"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(ladder))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/service/2/device_register/"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(
+            r#"{"device_id":"1905892595378491","install_id":"1905892595382587","device_token":"t"}"#,
+        ))
+        .mount(&server)
+        .await;
+
+    std::env::set_var("REDFRUIT_MODEL_BASE", server.uri());
+    std::env::set_var(
+        "REDFRUIT_DEVICE_BASE",
+        format!("{}/service/2/device_register/", server.uri()),
+    );
+    init_cache(&temp_cache("stream-backup")).await;
+
+    let active = api::start_stream_proxy("6001".to_string(), 1080, true, 1080)
+        .await
+        .expect("active stream via the backup URL");
+    assert_eq!("720P", active.quality);
+    let body = reqwest::get(active.local_url.clone())
+        .await
+        .expect("stream reachable")
+        .bytes()
+        .await
+        .expect("stream body");
+    assert_eq!(source, body.to_vec());
+
+    api::stop_stream_proxy(active.token.clone())
+        .await
+        .expect("stop");
     std::env::remove_var("REDFRUIT_MODEL_BASE");
     std::env::remove_var("REDFRUIT_DEVICE_BASE");
 }

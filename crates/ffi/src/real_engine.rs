@@ -22,7 +22,7 @@ use redfruit_engine::catalog::{detail_merge, home_feed, search_feed, CatalogHost
 use redfruit_engine::crypto::media_crypto::{decrypt, prepare, Prepared};
 use redfruit_engine::crypto::VIDEO_UA;
 use redfruit_engine::error::EngineError;
-use redfruit_engine::http::{build_http_client, HttpClient};
+use redfruit_engine::http::{build_http_client, build_media_http_client, HttpClient};
 use redfruit_engine::identity::device::{
     parse as parse_registered, DeviceIdentity, DeviceStore, MemoryDeviceStore, Registered,
 };
@@ -158,6 +158,9 @@ static SHARED_ENGINE: std::sync::OnceLock<Arc<RealEngine>> = std::sync::OnceLock
 /// The live engine: one HTTP client, one upstream base and the cached device id.
 pub struct RealEngine {
     client: HttpClient,
+    /// CDN client for header probes: follows edge redirects (302s) the signed
+    /// `client` must not, with CDN headers and a bounded request timeout.
+    media_client: HttpClient,
     base: String,
     model_host: String,
     passport_base: String,
@@ -173,6 +176,10 @@ pub struct RealEngine {
     prewarmed: tokio::sync::Mutex<VecDeque<(StreamCacheKey, PrewarmedStream)>>,
     /// The running background preload, if any (one task at a time).
     active_preload: tokio::sync::Mutex<Option<ActivePreload>>,
+    /// Ring buffer of preload/start lifecycle events surfaced through
+    /// diagnostics; release builds drop stderr, so this is the only way to
+    /// see on-device why a preload did not land.
+    preload_events: tokio::sync::Mutex<VecDeque<String>>,
     /// Persistent CDN client so connections are reused across preload chunks
     /// (default redirect policy + 15 s connect timeout).
     stream_client: reqwest::Client,
@@ -218,6 +225,8 @@ impl RealEngine {
     /// Build the engine. Never touches the network; `init` only records state.
     pub fn new() -> anyhow::Result<Self> {
         let client = build_http_client(REQUEST_TIMEOUT_MS).map_err(engine_error_to_anyhow)?;
+        let media_client =
+            build_media_http_client(REQUEST_TIMEOUT_MS).map_err(engine_error_to_anyhow)?;
         let stream_client = reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::default())
             .connect_timeout(std::time::Duration::from_secs(15))
@@ -233,6 +242,7 @@ impl RealEngine {
             .unwrap_or_else(|_| redfruit_engine::identity::device::url());
         Ok(Self {
             client,
+            media_client,
             base,
             model_host,
             passport_base,
@@ -245,6 +255,7 @@ impl RealEngine {
             streams: tokio::sync::Mutex::new(BTreeMap::new()),
             prewarmed: tokio::sync::Mutex::new(VecDeque::new()),
             active_preload: tokio::sync::Mutex::new(None),
+            preload_events: tokio::sync::Mutex::new(VecDeque::new()),
             stream_client,
             stream_models: tokio::sync::Mutex::new(BTreeMap::new()),
             detail_cache: tokio::sync::Mutex::new(BTreeMap::new()),
@@ -545,12 +556,10 @@ async fn listener_alive(url: &str) -> bool {
     .unwrap_or(false)
 }
 
-/// A probe failure tagged with whether the rendition's backup URL is worth
-/// trying: 5xx answers and transient network errors are, deterministic
-/// rejections (4xx, malformed ranges) are not.
+/// A probe failure wrapper carrying the human-readable reason (missing range
+/// support, an HTTP error status, an unreachable source).
 #[derive(Debug)]
 struct ProbeFailure {
-    transient: bool,
     message: String,
 }
 
@@ -562,18 +571,10 @@ impl std::fmt::Display for ProbeFailure {
 
 impl std::error::Error for ProbeFailure {}
 
-fn probe_failure(transient: bool, message: impl Into<String>) -> anyhow::Error {
+fn probe_failure(message: impl Into<String>) -> anyhow::Error {
     anyhow::Error::new(ProbeFailure {
-        transient,
         message: message.into(),
     })
-}
-
-fn is_transient_probe(error: &anyhow::Error) -> bool {
-    error
-        .chain()
-        .filter_map(|cause| cause.downcast_ref::<ProbeFailure>())
-        .any(|failure| failure.transient)
 }
 
 fn to_card(dto: redfruit_engine::catalog::SeriesCard) -> SeriesCardDto {
@@ -691,6 +692,16 @@ impl RealEngine {
     }
 
     /// A handle onto the decrypted episode cache (cheap; opens nothing).
+    /// Append one diagnostic event (bounded ring buffer, newest last).
+    async fn record_event(&self, message: String) {
+        const EVENT_LIMIT: usize = 24;
+        let mut events = self.preload_events.lock().await;
+        events.push_back(format!("[{}] {}", now_ms().max(0) as u64 / 1000, message));
+        while events.len() > EVENT_LIMIT {
+            events.pop_front();
+        }
+    }
+
     fn video_cache(&self) -> VideoCache {
         VideoCache::new(self.video_cache_dir())
     }
@@ -701,6 +712,8 @@ impl RealEngine {
     /// flag; `abort()` covers the await points in between.
     async fn cancel_active_preload(&self) {
         if let Some(active) = self.active_preload.lock().await.take() {
+            self.record_event(format!("preload CANCELLED ep={}", active.key.video_id))
+                .await;
             active.cancel.store(true, Ordering::SeqCst);
             active.task.abort();
         }
@@ -722,21 +735,15 @@ impl RealEngine {
 
     /// Park a header-only prewarm when the disk cache cannot be used at all
     /// (creation failed), so playback still gets its instant-start slot.
+    ///
+    /// `state` already carries the probed-working source URL as its primary,
+    /// swapped when the rendition's backup URL won the probe.
     async fn park_header_only_prewarm(
         &self,
         key: StreamCacheKey,
-        prepared: Prepared,
-        rendition: &Rendition,
+        state: StreamState,
         quality: String,
-        total: u64,
     ) {
-        let state = StreamState::new(
-            prepared,
-            rendition.key(),
-            rendition.url.clone(),
-            rendition.backup_url.clone(),
-            total,
-        );
         let mut prewarmed = self.prewarmed.lock().await;
         if let Some(pos) = prewarmed.iter().position(|(entry, _)| entry == &key) {
             prewarmed.remove(pos);
@@ -760,6 +767,8 @@ impl RealEngine {
         let engine = Arc::clone(&self);
         if let Err(error) = engine.preload_task(key, Arc::clone(&cancel)).await {
             eprintln!("redfruit: preload of {video_id} failed quietly: {error:#}");
+            self.record_event(format!("preload ERR ep={}: {error:#}", video_id))
+                .await;
         }
         // Drop the slot entry if it is still ours, so a finished task never
         // blocks a later preload. (`Arc::ptr_eq` on the cancel flag identifies
@@ -790,12 +799,26 @@ impl RealEngine {
             supports_hevc: key.supports_hevc,
             max_height: key.max_height,
         };
-        let ladder = self
+        let ladder = match self
             .ladder(&key.video_id, profile, key.max_quality, speculative)
-            .await?;
+            .await
+        {
+            Ok(ladder) => ladder,
+            Err(error) => {
+                let message = format!("preload LADDER ERR ep={}: {error:#}", key.video_id);
+                eprintln!("redfruit: {message}");
+                self.record_event(message).await;
+                return Err(error);
+            }
+        };
         let selected = select_rendition(&ladder.renditions, &profile, key.max_quality)
             .with_context(|| format!("no playable rendition for {}", key.video_id))?;
-        let (prepared, total, initial_bytes) = self.probe_source(selected).await?;
+        let (prepared, total, initial_bytes, primary_url, backup_url) =
+            self.probe_source(selected).await.inspect_err(|error| {
+                eprintln!("redfruit: preload probe err ep={}: {error:#}", key.video_id);
+            })?;
+        self.record_event(format!("preload probe ok ep={} total={}", key.video_id, total))
+            .await;
         let quality = marked_label(selected, &profile, key.max_quality);
         let meta = CachedVideoMeta {
             video_id: key.video_id.clone(),
@@ -809,12 +832,21 @@ impl RealEngine {
             Ok(pair) => pair,
             Err(error) => {
                 eprintln!("redfruit: video cache unavailable ({error}); header-only prewarm");
+                self.record_event(format!(
+                    "preload WRITE OPEN ERR ep={}: {error}; header-only prewarm",
+                    key.video_id
+                ))
+                .await;
                 self.park_header_only_prewarm(
                     key.clone(),
-                    prepared,
-                    selected,
+                    StreamState::new(
+                        prepared,
+                        selected.key(),
+                        primary_url.clone(),
+                        backup_url.clone(),
+                        total,
+                    ),
                     quality,
-                    total,
                 )
                 .await;
                 return Ok(());
@@ -844,14 +876,16 @@ impl RealEngine {
         if writer.written() >= total {
             // The probe already fetched the whole file: finalize now.
             let _ = writer.finish(&meta).await;
+            self.record_event(format!("preload FINISHED (probe) ep={} total={}", key.video_id, total))
+                .await;
             return Ok(());
         }
 
         let state = StreamState::with_disk_backing(
             prepared,
             selected.key(),
-            selected.url.clone(),
-            selected.backup_url.clone(),
+            primary_url,
+            backup_url,
             total,
             self.stream_client.clone(),
             backing,
@@ -872,6 +906,13 @@ impl RealEngine {
                 prewarmed.pop_front();
             }
         }
+        self.record_event(format!(
+            "preload parked ep={} total={} ready={}",
+            key.video_id,
+            total,
+            writer.written()
+        ))
+        .await;
 
         // Sequential 512 KiB chunk loop, one at a time, straight to disk.
         // The per-episode cap keeps an unusually long video from owning the
@@ -919,8 +960,16 @@ impl RealEngine {
         }
         if writer.written() == total {
             let _ = writer.finish(&meta).await;
+            self.record_event(format!("preload FINISHED ep={} total={}", key.video_id, total))
+                .await;
         } else {
+            let written = writer.written();
             writer.abort();
+            self.record_event(format!(
+                "preload CAPPED ep={} written={} total={}",
+                key.video_id, written, total
+            ))
+            .await;
         }
         Ok(())
     }
@@ -1033,28 +1082,59 @@ impl RealEngine {
     /// whole file: the stream proxy pulls the rest in ranges and keeps a bounded
     /// 3 MiB sliding cache. Returns the fetched probe bytes as well so a
     /// preload can seed the disk cache without a duplicate range request.
+    ///
+    /// The primary URL is probed first; any failure there (a dead 5xx source,
+    /// a 302 loop, a malformed index) fails over to the rendition's backup URL
+    /// when it is a different source. When the backup wins, the returned URLs
+    /// are swapped so the stream state fetches from the working source first
+    /// and keeps the original as its own backup.
     async fn probe_source(
         &self,
         rendition: &Rendition,
-    ) -> anyhow::Result<(Prepared, u64, Vec<u8>)> {
+    ) -> anyhow::Result<(Prepared, u64, Vec<u8>, String, Option<String>)> {
         let key = rendition.key();
+        match self.probe_url(&rendition.url, key.as_ref()).await {
+            Ok((prepared, total, bytes)) => Ok((
+                prepared,
+                total,
+                bytes,
+                rendition.url.clone(),
+                rendition.backup_url.clone(),
+            )),
+            Err(primary_error) => {
+                match rendition.backup_url.as_deref() {
+                    Some(backup) if backup != rendition.url.as_str() => {
+                        match self.probe_url(backup, key.as_ref()).await {
+                            Ok((prepared, total, bytes)) => Ok((
+                                prepared,
+                                total,
+                                bytes,
+                                backup.to_string(),
+                                Some(rendition.url.clone()),
+                            )),
+                            // Both sources are unusable: the primary error is
+                            // the more informative one to surface.
+                            Err(_) => Err(primary_error),
+                        }
+                    }
+                    _ => Err(primary_error),
+                }
+            }
+        }
+    }
+
+    /// Probe `url` with a doubling range window (starting at
+    /// [`HEADER_PROBE_START`]) until [`prepare`] has a complete index or the
+    /// [`HEADER_PROBE_LIMIT`] ceiling is reached.
+    async fn probe_url(
+        &self,
+        url: &str,
+        key: Option<&[u8; 16]>,
+    ) -> anyhow::Result<(Prepared, u64, Vec<u8>)> {
         let mut probe = HEADER_PROBE_START;
         loop {
-            // A 5xx answer or a dying connection transparently fails over to
-            // the rendition's backup URL (when it is a different source).
-            let (bytes, total) = match self.probe_range(&rendition.url, probe).await {
-                Ok(result) => result,
-                Err(error) if is_transient_probe(&error) => {
-                    match rendition.backup_url.as_deref() {
-                        Some(backup) if backup != rendition.url.as_str() => {
-                            self.probe_range(backup, probe).await?
-                        }
-                        _ => return Err(error),
-                    }
-                }
-                Err(error) => return Err(error),
-            };
-            match prepare(&bytes, key.as_ref()) {
+            let (bytes, total) = self.probe_range(url, probe).await?;
+            match prepare(&bytes, key) {
                 Ok(prepared) => return Ok((prepared, total, bytes)),
                 Err(error) => {
                     let fetched = bytes.len() as u64;
@@ -1070,9 +1150,13 @@ impl RealEngine {
     }
 
     /// Read the first `len` bytes of `url`, returning them with the total length.
+    ///
+    /// Uses the CDN `media_client`, which follows edge redirects (a `302 Found`
+    /// hop is normal on the video CDN) and carries the same headers the stream
+    /// proxy sends when it pulls ranges.
     async fn probe_range(&self, url: &str, len: u64) -> anyhow::Result<(Vec<u8>, u64)> {
         let response = self
-            .stream_client
+            .media_client
             .get(url)
             .header(
                 reqwest::header::RANGE,
@@ -1083,13 +1167,12 @@ impl RealEngine {
             .header(reqwest::header::ACCEPT_ENCODING, "identity")
             .send()
             .await
-            .map_err(|error| probe_failure(true, format!("cannot reach the playback source: {error}")))?;
+            .map_err(|error| probe_failure(format!("cannot reach the playback source: {error}")))?;
         if !response.status().is_success() {
             let status = response.status();
-            return Err(probe_failure(
-                status.as_u16() >= 500,
-                format!("playback source answered HTTP {status}"),
-            ));
+            return Err(probe_failure(format!(
+                "playback source answered HTTP {status}"
+            )));
         }
         let content_range = response
             .headers()
@@ -1170,15 +1253,9 @@ impl RealEngine {
             .await?;
         let selected = select_rendition(&ladder.renditions, &profile, max_quality)
             .with_context(|| format!("no playable rendition for {video_id}"))?;
-        let (prepared, total, _) = self.probe_source(selected).await?;
+        let (prepared, total, _, primary_url, backup_url) = self.probe_source(selected).await?;
         Ok(PrewarmedStream {
-            state: StreamState::new(
-                prepared,
-                selected.key(),
-                selected.url.clone(),
-                selected.backup_url.clone(),
-                total,
-            ),
+            state: StreamState::new(prepared, selected.key(), primary_url, backup_url, total),
             quality: marked_label(selected, &profile, max_quality),
         })
     }
@@ -1723,6 +1800,13 @@ impl EngineApi for RealEngine {
                 app_version: env!("CARGO_PKG_VERSION").to_string(),
                 cache_bytes,
                 active_streams: self.streams.lock().await.len() as u32,
+                preload_events: self
+                    .preload_events
+                    .lock()
+                    .await
+                    .iter()
+                    .cloned()
+                    .collect(),
             })
         })
     }
@@ -1943,6 +2027,8 @@ impl EngineApi for RealEngine {
             // Fast path 1 — the episode is fully cached on disk: promote it
             // without a single network call.
             if let Some((backing, meta)) = self.video_cache().open_complete(&key.disk_key()).await {
+                self.record_event(format!("start disk-hit ep={} total={}", key.video_id, meta.total))
+                    .await;
                 self.prewarmed
                     .lock()
                     .await
@@ -1975,8 +2061,15 @@ impl EngineApi for RealEngine {
                     .map(|(_, entry)| entry)
             };
             let stream = match reuse {
-                Some(entry) => self.promote_stream(entry).await?,
-                None => self.build_stream(&video_id, profile, max_quality).await?,
+                Some(entry) => {
+                    self.record_event(format!("start promote prewarm ep={}", key.video_id))
+                        .await;
+                    self.promote_stream(entry).await?
+                }
+                None => {
+                    self.record_event(format!("start COLD ep={}", key.video_id)).await;
+                    self.build_stream(&video_id, profile, max_quality).await?
+                }
             };
             let dto = ActiveStreamDto {
                 token: stream.token.clone(),
@@ -2014,6 +2107,8 @@ impl EngineApi for RealEngine {
             let key = StreamCacheKey::new(video_id, max_quality, supports_hevc, max_height);
             // Already fully cached: nothing to download.
             if self.video_cache().open_complete(&key.disk_key()).await.is_some() {
+                self.record_event(format!("preload disk-hit ep={}", key.video_id))
+                    .await;
                 return Ok(());
             }
             let session = self.playback_session().await;
@@ -2039,6 +2134,13 @@ impl EngineApi for RealEngine {
             if session.should_defer_prefetch(now_ms().max(0) as u64)
                 || session.models_backed_off()
             {
+                self.record_event(format!(
+                    "preload SKIP defer/backoff ep={} defer={} backed_off={}",
+                    key.video_id,
+                    session.should_defer_prefetch(now_ms().max(0) as u64),
+                    session.models_backed_off(),
+                ))
+                .await;
                 return Ok(());
             }
             // Speculative: never register a fresh identity for a preload.
@@ -2047,6 +2149,7 @@ impl EngineApi for RealEngine {
             };
             let cancel = Arc::new(AtomicBool::new(false));
             let task = tokio::spawn(engine.run_preload(key.clone(), Arc::clone(&cancel)));
+            self.record_event(format!("preload spawn ep={}", key.video_id)).await;
             *slot = Some(ActivePreload { key, cancel, task });
             Ok(())
         })

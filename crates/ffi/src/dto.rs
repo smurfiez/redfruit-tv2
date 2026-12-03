@@ -208,6 +208,9 @@ pub struct DiagnosticsDto {
     pub app_version: String,
     pub cache_bytes: u64,
     pub active_streams: u32,
+    /// Recent preload/start lifecycle events (oldest first), for on-device
+    /// debugging of the disk preloader.
+    pub preload_events: Vec<String>,
 }
 
 impl QrStatusDto {

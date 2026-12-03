@@ -13,6 +13,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.util.Log
 import android.view.Surface
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
@@ -41,6 +42,7 @@ class ExoPlayerPlugin : FlutterPlugin, MethodChannel.MethodCallHandler,
         const val PLAYER_CHANNEL = "com.redfruit.tv2/exo_player"
         const val EVENTS_CHANNEL = "com.redfruit.tv2/exo_player/events"
         const val CODEC_PROBE_CHANNEL = "com.redfruit.tv2/codec_probe"
+        const val LOG_CHANNEL = "com.redfruit.tv2/rf_log"
         const val PLAYER_BACKEND = "exo"
 
         private const val POSITION_INTERVAL_MS = 250L
@@ -57,6 +59,7 @@ class ExoPlayerPlugin : FlutterPlugin, MethodChannel.MethodCallHandler,
     private var playerChannel: MethodChannel? = null
     private var probeChannel: MethodChannel? = null
     private var eventsChannel: EventChannel? = null
+    private var logChannelRef: MethodChannel? = null
     private var eventSink: EventChannel.EventSink? = null
 
     private var player: ExoPlayer? = null
@@ -89,10 +92,12 @@ class ExoPlayerPlugin : FlutterPlugin, MethodChannel.MethodCallHandler,
 
     private val playerListener = object : Player.Listener {
         override fun onPlaybackStateChanged(playbackState: Int) {
+            logcat("state=" + stateName(playbackState) + " pos=" + player?.currentPosition)
             emit()
         }
 
         override fun onIsPlayingChanged(isPlaying: Boolean) {
+            logcat("isPlaying=" + isPlaying + " pos=" + player?.currentPosition)
             emit()
             scheduleTicks()
         }
@@ -102,6 +107,7 @@ class ExoPlayerPlugin : FlutterPlugin, MethodChannel.MethodCallHandler,
         }
 
         override fun onPlayerError(error: PlaybackException) {
+            logcat("PLAYER_ERROR " + error.errorCodeName + ": " + (error.message ?: ""))
             val sink = eventSink ?: return
             val exo = player ?: return
             sink.success(
@@ -111,6 +117,18 @@ class ExoPlayerPlugin : FlutterPlugin, MethodChannel.MethodCallHandler,
                 },
             )
         }
+    }
+
+    private fun stateName(state: Int): String = when (state) {
+        Player.STATE_BUFFERING -> "buffering"
+        Player.STATE_READY -> "ready"
+        Player.STATE_ENDED -> "ended"
+        else -> "idle"
+    }
+
+    /** Release-visible diagnostics logging (logcat tag RFPlayer). */
+    private fun logcat(message: String) {
+        Log.i("RFPlayer", message)
     }
 
     // -------------------------------------------------------------------------
@@ -127,6 +145,17 @@ class ExoPlayerPlugin : FlutterPlugin, MethodChannel.MethodCallHandler,
         probeChannel = MethodChannel(messenger, CODEC_PROBE_CHANNEL).also {
             it.setMethodCallHandler(this)
         }
+        val logChannel = MethodChannel(messenger, LOG_CHANNEL).also {
+            it.setMethodCallHandler { call, result ->
+                if (call.method == "log") {
+                    Log.i("RFLog", call.argument<String>("message") ?: "")
+                    result.success(null)
+                } else {
+                    result.notImplemented()
+                }
+            }
+        }
+        logChannelRef = logChannel
         eventsChannel = EventChannel(messenger, EVENTS_CHANNEL).also {
             it.setStreamHandler(this)
         }
@@ -137,9 +166,11 @@ class ExoPlayerPlugin : FlutterPlugin, MethodChannel.MethodCallHandler,
         playerChannel?.setMethodCallHandler(null)
         probeChannel?.setMethodCallHandler(null)
         eventsChannel?.setStreamHandler(null)
+        logChannelRef?.setMethodCallHandler(null)
         playerChannel = null
         probeChannel = null
         eventsChannel = null
+        logChannelRef = null
         textureRegistry = null
         context = null
     }
@@ -210,6 +241,7 @@ class ExoPlayerPlugin : FlutterPlugin, MethodChannel.MethodCallHandler,
         rotationDegrees = call.argument<Int>("rotation") ?: rotationDegrees
         aspectMode = call.argument<String>("aspect") ?: aspectMode
         droppedFrames = 0L
+        logcat("open path=" + Uri.parse(url).path + " startAtMs=" + startAtMs + " autoPlay=" + autoPlay)
 
         val exo = ensurePlayer()
         val textureId = ensureVideoSurface(exo)

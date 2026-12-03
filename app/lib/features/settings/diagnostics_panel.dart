@@ -196,6 +196,7 @@ class ImageCachePane extends ConsumerStatefulWidget {
 class _ImageCachePaneState extends ConsumerState<ImageCachePane> {
   int? _cacheBytes;
   bool _failed = false;
+  List<String> _preloadEvents = const <String>[];
 
   @override
   void initState() {
@@ -205,10 +206,12 @@ class _ImageCachePaneState extends ConsumerState<ImageCachePane> {
 
   Future<void> _load() async {
     int? bytes;
+    List<String> events = const <String>[];
     try {
       final DiagnosticsDto snapshot =
           await ref.read(bridgeProvider).diagnosticsSnapshot();
       bytes = snapshot.cacheBytes;
+      events = snapshot.preloadEvents;
     } catch (_) {
       bytes = null;
     }
@@ -216,6 +219,7 @@ class _ImageCachePaneState extends ConsumerState<ImageCachePane> {
     setState(() {
       _cacheBytes = bytes;
       _failed = bytes == null;
+      _preloadEvents = events;
     });
   }
 
@@ -262,6 +266,22 @@ class _ImageCachePaneState extends ConsumerState<ImageCachePane> {
               onPressed: () => unawaited(_clear()),
             ),
           ),
+          if (_preloadEvents.isNotEmpty) ...<Widget>[
+            const SizedBox(height: 10),
+            Text(
+              'preload events',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+            const SizedBox(height: 4),
+            Text(
+              _preloadEvents.join('\n'),
+              key: const ValueKey<String>('diagnostics-preload-events'),
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    fontFamily: 'monospace',
+                    fontSize: 10,
+                  ),
+            ),
+          ],
         ],
       ),
     );

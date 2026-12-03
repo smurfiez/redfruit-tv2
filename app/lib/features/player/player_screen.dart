@@ -81,8 +81,15 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
   final FocusScopeNode _trayScopeNode = FocusScopeNode(
     debugLabel: 'player-tray-scope',
   );
+  final FocusScopeNode _errorScopeNode = FocusScopeNode(
+    debugLabel: 'player-error-scope',
+  );
+  final FocusNode _errorRetryFocus = FocusNode(
+    debugLabel: 'player-error-retry',
+  );
   bool _hudWasVisible = false;
   bool _trayWasOpen = false;
+  bool _hadError = false;
   PlayerDrawerTab? _lastDrawerTab;
   FocusNode? _lastHudFocusBeforeOverlay;
 
@@ -131,6 +138,8 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
     _hudSettingsFocus.dispose();
     _drawerScopeNode.dispose();
     _trayScopeNode.dispose();
+    _errorScopeNode.dispose();
+    _errorRetryFocus.dispose();
     super.dispose();
   }
 
@@ -145,6 +154,9 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
     final trayOpen = state.trayOpen;
     final trayOpened = trayOpen && !_trayWasOpen;
     final trayClosed = !trayOpen && _trayWasOpen;
+    final hasError = state.hasError;
+    final errorOpened = hasError && !_hadError;
+    final errorClosed = !hasError && _hadError;
     if (drawerOpened || trayOpened) {
       // Remember which HUD control opened the overlay so BACK restores it.
       // Capture synchronously before setState() mounts the overlay and its
@@ -159,15 +171,29 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
     _hudWasVisible = hudVisible;
     _lastDrawerTab = drawerTab;
     _trayWasOpen = trayOpen;
+    _hadError = hasError;
     if (!hudChanged &&
         !drawerOpened &&
         !drawerClosed &&
         !trayOpened &&
-        !trayClosed) {
+        !trayClosed &&
+        !errorOpened &&
+        !errorClosed) {
       return;
     }
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
+      if (errorOpened) {
+        // Autofocus alone cannot steal focus from the already-focused root
+        // node, so move it onto the Retry button explicitly; the scope is the
+        // fallback when the button is not focusable yet.
+        if (_errorRetryFocus.canRequestFocus) {
+          _errorRetryFocus.requestFocus();
+        } else {
+          _focusOverlayScope(_errorScopeNode);
+        }
+        return;
+      }
       if (drawerOpened || trayOpened) {
         _focusOverlayScope(drawerOpened ? _drawerScopeNode : _trayScopeNode);
         return;
@@ -190,11 +216,25 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
         }
         return;
       }
+      if (errorClosed) {
+        // The card cleared without another overlay taking over (e.g. Retry
+        // succeeded); give focus back to the HUD Play button or the root.
+        if (state.hudVisible) {
+          if (_hudPlayFocus.canRequestFocus) _hudPlayFocus.requestFocus();
+        } else if (_rootFocus.canRequestFocus) {
+          _rootFocus.requestFocus();
+        }
+        return;
+      }
       // HUD-only visibility change: focus the Play button on show, the root
-      // on hide.
+      // on hide — but never move focus while an error card is up, so HUD
+      // churn underneath it (e.g. the inactivity timer firing after a fatal
+      // error) cannot steal focus from the Retry button.
       if (hudVisible) {
-        if (_hudPlayFocus.canRequestFocus) _hudPlayFocus.requestFocus();
-      } else if (_rootFocus.canRequestFocus) {
+        if (!state.hasError && _hudPlayFocus.canRequestFocus) {
+          _hudPlayFocus.requestFocus();
+        }
+      } else if (!state.hasError && _rootFocus.canRequestFocus) {
         _rootFocus.requestFocus();
       }
     });
@@ -224,36 +264,39 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
     final action = remoteActionFor(event.logicalKey);
     if (action == null) return KeyEventResult.ignored;
     final state = _viewModel.state;
-    final layersOpen =
+    final hudLayersOpen =
         state.hudVisible || state.trayOpen || state.drawerTab != null;
-    if (layersOpen) _viewModel.bumpHudInactivity();
+    final interactiveOverlayOpen = hudLayersOpen || state.hasError;
+    if (hudLayersOpen) _viewModel.bumpHudInactivity();
 
     switch (action) {
       case RemoteAction.activate:
         // With a layer open the focused control handles OK itself.
-        if (layersOpen) return KeyEventResult.ignored;
+        if (interactiveOverlayOpen) return KeyEventResult.ignored;
         unawaited(_viewModel.handleActivate());
         return KeyEventResult.handled;
       case RemoteAction.menu:
+        // MENU must not open the HUD underneath the error card.
+        if (state.hasError) return KeyEventResult.handled;
         _viewModel.toggleHud();
         return KeyEventResult.handled;
       case RemoteAction.back:
         unawaited(_handleBack());
         return KeyEventResult.handled;
       case RemoteAction.left:
-        if (layersOpen) return KeyEventResult.ignored;
+        if (interactiveOverlayOpen) return KeyEventResult.ignored;
         unawaited(_viewModel.replayTen());
         return KeyEventResult.handled;
       case RemoteAction.right:
-        if (layersOpen) return KeyEventResult.ignored;
+        if (interactiveOverlayOpen) return KeyEventResult.ignored;
         unawaited(_viewModel.forwardTen());
         return KeyEventResult.handled;
       case RemoteAction.up:
-        if (layersOpen) return KeyEventResult.ignored;
+        if (interactiveOverlayOpen) return KeyEventResult.ignored;
         unawaited(_viewModel.previousEpisode());
         return KeyEventResult.handled;
       case RemoteAction.down:
-        if (layersOpen) return KeyEventResult.ignored;
+        if (interactiveOverlayOpen) return KeyEventResult.ignored;
         unawaited(_viewModel.nextEpisode());
         return KeyEventResult.handled;
       case RemoteAction.playPause:
@@ -487,6 +530,8 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                   l10n: l10n,
                   tokens: tokens,
                   message: state.errorMessage ?? '',
+                  focusScopeNode: _errorScopeNode,
+                  retryFocusNode: _errorRetryFocus,
                   onRetry: () => unawaited(_viewModel.retry()),
                   onSwitchQuality: () =>
                       unawaited(_viewModel.switchQuality(_nextQuality(state))),
@@ -607,6 +652,8 @@ class _ErrorCard extends StatefulWidget {
     required this.l10n,
     required this.tokens,
     required this.message,
+    required this.focusScopeNode,
+    required this.retryFocusNode,
     required this.onRetry,
     required this.onSwitchQuality,
     required this.onBackToEpisodes,
@@ -615,6 +662,8 @@ class _ErrorCard extends StatefulWidget {
   final AppLocalizations l10n;
   final RedfruitTokens tokens;
   final String message;
+  final FocusScopeNode focusScopeNode;
+  final FocusNode retryFocusNode;
   final VoidCallback onRetry;
   final VoidCallback onSwitchQuality;
   final VoidCallback onBackToEpisodes;
@@ -633,80 +682,86 @@ class _ErrorCardState extends State<_ErrorCard> {
         key: const ValueKey<String>('player-error-card'),
         child: SizedBox(
           width: 520,
-          child: LiquidGlassSurface(
-            variant: GlassVariant.clear,
-            borderRadius: const BorderRadius.all(Radius.circular(26)),
-            padding: const EdgeInsets.fromLTRB(28, 24, 28, 22),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: <Widget>[
-                Text(
-                  widget.l10n.errorTitle,
-                  style: const TextStyle(
-                    fontSize: 22,
-                    fontWeight: FontWeight.w600,
-                    color: RedfruitTokens.mediaHudLabel,
+          // Traps D-pad traversal strictly inside the error card so it cannot
+          // wander into the HUD behind it.
+          child: FocusScope(
+            node: widget.focusScopeNode,
+            child: LiquidGlassSurface(
+              variant: GlassVariant.clear,
+              borderRadius: const BorderRadius.all(Radius.circular(26)),
+              padding: const EdgeInsets.fromLTRB(28, 24, 28, 22),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Text(
+                    widget.l10n.errorTitle,
+                    style: const TextStyle(
+                      fontSize: 22,
+                      fontWeight: FontWeight.w600,
+                      color: RedfruitTokens.mediaHudLabel,
+                    ),
                   ),
-                ),
-                const SizedBox(height: 10),
-                Text(
-                  widget.message,
-                  maxLines: 3,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 15,
-                    color: widget.tokens.labelSecondary,
+                  const SizedBox(height: 10),
+                  Text(
+                    widget.message,
+                    maxLines: 3,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 15,
+                      color: widget.tokens.labelSecondary,
+                    ),
                   ),
-                ),
-                const SizedBox(height: 20),
-                Wrap(
-                  spacing: 10,
-                  runSpacing: 10,
-                  children: <Widget>[
-                    _ErrorButton(
-                      key: const ValueKey<String>('player-error-retry'),
-                      icon: Icons.refresh_rounded,
-                      label: widget.l10n.errorRetry,
-                      onSelect: widget.onRetry,
-                      autofocus: true,
-                    ),
-                    _ErrorButton(
-                      key: const ValueKey<String>('player-error-quality'),
-                      icon: Icons.high_quality_outlined,
-                      label: widget.l10n.playerSwitchQuality,
-                      onSelect: widget.onSwitchQuality,
-                    ),
-                    _ErrorButton(
-                      key: const ValueKey<String>('player-error-episodes'),
-                      icon: Icons.grid_view_rounded,
-                      label: widget.l10n.playerBackToEpisodes,
-                      onSelect: widget.onBackToEpisodes,
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 14),
-                _ErrorButton(
-                  key: const ValueKey<String>('player-error-details-toggle'),
-                  icon: _details
-                      ? Icons.expand_less_rounded
-                      : Icons.expand_more_rounded,
-                  label: widget.l10n.errorDetails,
-                  onSelect: () => setState(() => _details = !_details),
-                ),
-                if (_details)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 12),
-                    child: Text(
-                      widget.message,
-                      key: const ValueKey<String>('player-error-details'),
-                      style: TextStyle(
-                        fontSize: 13,
-                        color: widget.tokens.labelTertiary,
+                  const SizedBox(height: 20),
+                  Wrap(
+                    spacing: 10,
+                    runSpacing: 10,
+                    children: <Widget>[
+                      _ErrorButton(
+                        key: const ValueKey<String>('player-error-retry'),
+                        icon: Icons.refresh_rounded,
+                        label: widget.l10n.errorRetry,
+                        onSelect: widget.onRetry,
+                        autofocus: true,
+                        focusNode: widget.retryFocusNode,
+                      ),
+                      _ErrorButton(
+                        key: const ValueKey<String>('player-error-quality'),
+                        icon: Icons.high_quality_outlined,
+                        label: widget.l10n.playerSwitchQuality,
+                        onSelect: widget.onSwitchQuality,
+                      ),
+                      _ErrorButton(
+                        key: const ValueKey<String>('player-error-episodes'),
+                        icon: Icons.grid_view_rounded,
+                        label: widget.l10n.playerBackToEpisodes,
+                        onSelect: widget.onBackToEpisodes,
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 14),
+                  _ErrorButton(
+                    key: const ValueKey<String>('player-error-details-toggle'),
+                    icon: _details
+                        ? Icons.expand_less_rounded
+                        : Icons.expand_more_rounded,
+                    label: widget.l10n.errorDetails,
+                    onSelect: () => setState(() => _details = !_details),
+                  ),
+                  if (_details)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 12),
+                      child: Text(
+                        widget.message,
+                        key: const ValueKey<String>('player-error-details'),
+                        style: TextStyle(
+                          fontSize: 13,
+                          color: widget.tokens.labelTertiary,
+                        ),
                       ),
                     ),
-                  ),
-              ],
+                ],
+              ),
             ),
           ),
         ),
@@ -722,6 +777,7 @@ class _ErrorButton extends StatefulWidget {
     required this.label,
     required this.onSelect,
     this.autofocus = false,
+    this.focusNode,
   });
 
   final IconData icon;
@@ -729,17 +785,20 @@ class _ErrorButton extends StatefulWidget {
   final VoidCallback onSelect;
   final bool autofocus;
 
+  /// Externally owned focus node; when omitted the button owns its own node.
+  final FocusNode? focusNode;
+
   @override
   State<_ErrorButton> createState() => _ErrorButtonState();
 }
 
 class _ErrorButtonState extends State<_ErrorButton> {
-  final FocusNode _node = FocusNode();
+  FocusNode? _ownedNode;
   bool _focused = false;
 
   @override
   void dispose() {
-    _node.dispose();
+    _ownedNode?.dispose();
     super.dispose();
   }
 
@@ -755,8 +814,9 @@ class _ErrorButtonState extends State<_ErrorButton> {
   @override
   Widget build(BuildContext context) {
     final tokens = RedfruitTokens.of(context);
+    final FocusNode node = widget.focusNode ?? (_ownedNode ??= FocusNode());
     return Focus(
-      focusNode: _node,
+      focusNode: node,
       autofocus: widget.autofocus,
       onKeyEvent: _onKey,
       onFocusChange: (bool focused) => setState(() => _focused = focused),

@@ -13,6 +13,7 @@ import 'package:wakelock_plus/wakelock_plus.dart';
 
 import '../../core/bridge.dart';
 import '../../core/codec_probe.dart';
+import '../../core/rf_log.dart';
 import '../../core/focus/remote_key_handler.dart';
 import '../../core/player/player_controller.dart';
 import '../../data/database.dart';
@@ -355,12 +356,17 @@ class PlayerViewModel extends ChangeNotifier {
     _supportsHevc = probe.supportsHevc;
     _state = _state.copyWith(codecLabel: _supportsHevc ? 'HEVC' : 'AVC');
     _notify();
+    final startProxyWatch = Stopwatch()..start();
     try {
       final ActiveStreamDto stream = await bridge.startStreamProxy(
         videoId: _episodeId,
         maxQuality: _state.quality,
         supportsHevc: _supportsHevc,
         maxHeight: 1080,
+      );
+      RfLog.log(
+        'startStreamProxy ep=$_episodeId q=${_state.quality} hevc=$_supportsHevc'
+        ' took=${startProxyWatch.elapsedMilliseconds}ms',
       );
       if (_disposed || generation != _streamGeneration) {
         await _stopProxy(stream.token);
@@ -373,7 +379,11 @@ class PlayerViewModel extends ChangeNotifier {
         clearFatalError: true,
       );
       _notify();
+      final openWatch = Stopwatch()..start();
       await player.open(stream.localUrl, startAt: startAt, autoPlay: autoPlay);
+      RfLog.log(
+        'player.open ep=$_episodeId took=${openWatch.elapsedMilliseconds}ms',
+      );
       if (_disposed || generation != _streamGeneration) return;
       await player.setSpeed(_state.speed);
       if (_disposed || generation != _streamGeneration) return;
@@ -411,6 +421,10 @@ class PlayerViewModel extends ChangeNotifier {
     if (list.isEmpty) return;
     final clamped = index.clamp(0, list.length - 1);
     final episode = list[clamped];
+    RfLog.log(
+      'loadEpisode $_episodeId -> ${episode.id} (index $clamped,'
+      ' q=${_state.quality})',
+    );
     _completionHandled = true;
     if (episode.id != _episodeId) {
       final token = _streamToken;
@@ -469,6 +483,13 @@ class PlayerViewModel extends ChangeNotifier {
     final previous = _state.snapshot;
     _state = _state.copyWith(snapshot: snapshot);
     _notify();
+    if (snapshot.state != previous.state) {
+      RfLog.log(
+        'lifecycle ${previous.state.name} -> ${snapshot.state.name}'
+        ' pos=${snapshot.position.inMilliseconds}ms'
+        ' buffered=${snapshot.buffered.inMilliseconds}ms',
+      );
+    }
     unawaited(_setWakelock(snapshot.state == PlayerLifecycle.playing));
     _syncPlaybackTimers(snapshot);
     if (snapshot.state == PlayerLifecycle.playing &&
@@ -503,14 +524,19 @@ class PlayerViewModel extends ChangeNotifier {
         _progressInterval,
         (Timer _) => unawaited(saveProgress()),
       );
-      if (!_prewarmed) {
+      if (!_prewarmed && _prewarmTimer == null) {
+        RfLog.log('prewarm timer armed (${prewarmDelay.inSeconds}s)');
         _prewarmTimer ??= Timer(prewarmDelay, () {
           if (_disposed) return;
           _prewarmed = true;
+          RfLog.log('prewarm timer FIRED');
           unawaited(_prewarmNext());
         });
       }
     } else {
+      if (_prewarmTimer != null) {
+        RfLog.log('prewarm timer CANCELLED (state=${snapshot.state.name})');
+      }
       _progressTimer?.cancel();
       _progressTimer = null;
       _prewarmTimer?.cancel();
@@ -523,6 +549,7 @@ class PlayerViewModel extends ChangeNotifier {
     final list = _state.episodes;
     final next = _state.episodeIndex + 1;
     if (next >= list.length) return;
+    RfLog.log('preload fire ep=${list[next].id} q=${_state.quality}');
     try {
       await bridge.preloadStreamProxy(
         videoId: list[next].id,
@@ -537,6 +564,7 @@ class PlayerViewModel extends ChangeNotifier {
 
   /// Stops the in-flight background download while keeping completed files.
   Future<void> _cancelPreload() async {
+    RfLog.log('cancelStreamPreload requested');
     try {
       await bridge.cancelStreamPreload();
     } catch (error) {

@@ -1021,4 +1021,174 @@ void main() {
       expect(preloads.last.args['maxQuality'], 720);
     },
   );
+
+  Finder errorButtonWithFocus(String key) {
+    final FocusNode focus = FocusManager.instance.primaryFocus!;
+    return find.ancestor(
+      of: find.byElementPredicate(
+        (Element element) => identical(element, focus.context),
+      ),
+      matching: find.byKey(ValueKey<String>(key)),
+    );
+  }
+
+  testWidgets('error_card_focuses_retry_and_ok_triggers_retry', (
+    WidgetTester tester,
+  ) async {
+    final h = TestHarness();
+    h.bridge.failWith(
+      'start_stream_proxy',
+      StateError('playback source answered HTTP 302 Found'),
+    );
+    await h.pump(
+      tester,
+      const PlayerScreen(seriesId: 's1', episodeId: 's1-e1'),
+    );
+
+    // The built-in one-shot retry also failed, so the card is up and the
+    // focus moved off the root onto the Retry button.
+    expect(h.bridge.callCount('start_stream_proxy'), 2);
+    expect(
+      find.byKey(const ValueKey<String>('player-error-card')),
+      findsOneWidget,
+    );
+    expect(
+      FocusManager.instance.primaryFocus?.debugLabel,
+      'player-error-retry',
+    );
+
+    // Clear the injected failure: OK on Retry starts a fresh proxy resolve
+    // and playback begins again.
+    h.bridge.failures.remove('start_stream_proxy');
+    final before = h.bridge.callCount('start_stream_proxy');
+    await h.press(tester, LogicalKeyboardKey.select);
+
+    expect(h.bridge.callCount('start_stream_proxy'), before + 1);
+    expect(
+      find.byKey(const ValueKey<String>('player-error-card')),
+      findsNothing,
+    );
+    expect(h.player.opens.single.url, contains('fake-stream-1'));
+  });
+
+  testWidgets(
+    'error_card_dpad_navigates_buttons_without_seeking_or_switching_episodes',
+    (WidgetTester tester) async {
+      final h = TestHarness();
+      h.bridge.failWith(
+        'start_stream_proxy',
+        StateError('playback source answered HTTP 302 Found'),
+      );
+      await h.pump(
+        tester,
+        const PlayerScreen(seriesId: 's1', episodeId: 's1-e1'),
+      );
+      final proxies = h.bridge.callCount('start_stream_proxy');
+
+      // The button Wrap folds to two rows at the test surface, so the path is
+      // Retry -> RIGHT -> Switch Quality -> DOWN -> Back to Episodes -> DOWN
+      // -> Details. Every arrow must reach the focused button, never the
+      // root handler's seek / episode-switch actions.
+      await h.press(tester, LogicalKeyboardKey.arrowRight);
+      expect(errorButtonWithFocus('player-error-quality'), findsOneWidget);
+      await h.press(tester, LogicalKeyboardKey.arrowDown);
+      expect(errorButtonWithFocus('player-error-episodes'), findsOneWidget);
+      await h.press(tester, LogicalKeyboardKey.arrowDown);
+      expect(
+        errorButtonWithFocus('player-error-details-toggle'),
+        findsOneWidget,
+      );
+
+      expect(h.player.seeks, isEmpty);
+      expect(h.bridge.callCount('start_stream_proxy'), proxies);
+
+      // OK on Details expands the diagnostics text.
+      await h.press(tester, LogicalKeyboardKey.select);
+      expect(
+        find.byKey(const ValueKey<String>('player-error-details')),
+        findsOneWidget,
+      );
+    },
+  );
+
+  testWidgets('error_card_back_to_episodes_opens_tray', (
+    WidgetTester tester,
+  ) async {
+    final h = TestHarness();
+    h.bridge.failWith(
+      'start_stream_proxy',
+      StateError('playback source answered HTTP 302 Found'),
+    );
+    await h.pump(
+      tester,
+      const PlayerScreen(seriesId: 's1', episodeId: 's1-e1'),
+    );
+
+    // RIGHT walks to Switch Quality, DOWN to Back to Episodes, OK opens the
+    // inline episode tray.
+    await h.press(tester, LogicalKeyboardKey.arrowRight);
+    await h.press(tester, LogicalKeyboardKey.arrowDown);
+    expect(errorButtonWithFocus('player-error-episodes'), findsOneWidget);
+    await h.press(tester, LogicalKeyboardKey.select);
+
+    expect(
+      find.byKey(const ValueKey<String>('player-error-card')),
+      findsNothing,
+    );
+    expect(find.byKey(_tray), findsOneWidget);
+  });
+
+  testWidgets('error_card_keeps_focus_when_hud_auto_hides_on_inactivity', (
+    WidgetTester tester,
+  ) async {
+    final h = TestHarness();
+    await h.pump(
+      tester,
+      const PlayerScreen(seriesId: 's3', episodeId: 's3-e3'),
+    );
+    h.player.emit(
+      const PlayerSnapshot(
+        state: PlayerLifecycle.playing,
+        position: Duration(seconds: 8),
+        duration: Duration(seconds: 60),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // MENU opens the HUD over live playback and arms the 5 s inactivity timer.
+    await h.press(tester, LogicalKeyboardKey.contextMenu);
+    expect(find.byKey(_hud), findsOneWidget);
+
+    // A fatal proxy failure lands inside that window (PREV TRACK is a media
+    // key, not gated by the HUD, so it restarts the stream): the card takes
+    // the focus while the HUD stays open and the timer keeps ticking.
+    h.bridge.failWith(
+      'start_stream_proxy',
+      StateError('playback source answered HTTP 302 Found'),
+    );
+    await h.press(tester, LogicalKeyboardKey.mediaTrackPrevious);
+
+    expect(
+      find.byKey(const ValueKey<String>('player-error-card')),
+      findsOneWidget,
+    );
+    expect(
+      FocusManager.instance.primaryFocus?.debugLabel,
+      'player-error-retry',
+    );
+
+    // The stale inactivity timer fires and hides the HUD underneath the
+    // card: the error card must keep the focus.
+    await h.advance(tester, const Duration(seconds: 6));
+
+    expect(find.byKey(_hud), findsNothing);
+    expect(
+      find.byKey(const ValueKey<String>('player-error-card')),
+      findsOneWidget,
+    );
+    expect(
+      FocusManager.instance.primaryFocus?.debugLabel,
+      'player-error-retry',
+    );
+  });
 }

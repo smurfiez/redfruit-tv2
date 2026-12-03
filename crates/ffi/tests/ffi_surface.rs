@@ -476,6 +476,7 @@ impl EngineApi for FakeEngine {
             app_version: "0.1.0".into(),
             cache_bytes: 4_096,
             active_streams: 1,
+            preload_events: Vec::new(),
         })
     }
 
