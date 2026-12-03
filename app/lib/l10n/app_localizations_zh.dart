@@ -381,6 +381,15 @@ class AppLocalizationsZh extends AppLocalizations {
   String get settingsLanguage => '语言';
 
   @override
+  String get settingsSearch => '搜索';
+
+  @override
+  String get settingsSearchSystemIme => '使用系统输入法';
+
+  @override
+  String get settingsSearchSystemImeHint => '使用电视系统输入法替代内置字母键盘，支持中文、拼音和语音输入。';
+
+  @override
   String get settingsStorageCache => '存储与缓存';
 
   @override
@@ -430,4 +439,89 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get aboutVersion => '版本';
+
+  @override
+  String get backPressAgainToExit => '再按一次返回键退出';
+
+  @override
+  String get playerHudHint => '←/→ 快进/后退  ·  ↑/↓ 切换剧集  ·  OK 控制  ·  返回 隐藏';
+
+  @override
+  String playerEpisodeBanner(int current, int total) {
+    return '第 $current / $total 集';
+  }
+
+  @override
+  String get mobilePip => '画中画';
+
+  @override
+  String get mobileAutoPip => '退出时自动开启画中画';
+
+  @override
+  String get mobileAutoPipHint => '播放时返回主屏幕自动悬浮播放';
+
+  @override
+  String get mobileSpeedBoostBadge => '2.0× 倍速播放中';
+
+  @override
+  String get mobileMute => '静音';
+
+  @override
+  String get mobileUnmute => '取消静音';
+
+  @override
+  String get mobileDetails => '详情';
+
+  @override
+  String get mobileOpenAuthApp => '在红果 App 中授权登录';
+
+  @override
+  String get mobileSaveQr => '保存二维码到相册';
+
+  @override
+  String get mobileCopyAuthLink => '复制授权链接';
+
+  @override
+  String get mobileQrSaved => '二维码已保存到相册';
+
+  @override
+  String get mobileLinkCopied => '链接已复制';
+
+  @override
+  String get mobileAccountLogoutConfirm => '退出登录不会删除本机收藏和观看历史。';
+
+  @override
+  String get mobileClearSearchHistory => '清空搜索记录';
+
+  @override
+  String get mobileDelete => '删除';
+
+  @override
+  String get mobileSwipeNextHint => '上滑切换下一集';
+
+  @override
+  String get mobileDiagnosticsOsVersion => '系统版本';
+
+  @override
+  String mobileEpisodeShort(int n) {
+    return '第 $n 集';
+  }
+
+  @override
+  String get mobileSeason => '季';
+
+  @override
+  String get mobileGlass => '玻璃';
+
+  @override
+  String get mobileHomeAutoplay => '首页自动播放';
+
+  @override
+  String get mobileQualityAuto => '自动';
+
+  @override
+  String get mobilePlayerShowControls => '显示控制栏';
+
+  @override
+  String get mobilePlayerHideControls => '隐藏控制栏';
 }

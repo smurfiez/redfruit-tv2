@@ -186,10 +186,60 @@ impl ImageCache {
     }
 
     /// Cache key = SHA-256 of the absolute URL.
+    ///
+    /// Signed CDN URLs are normalized first: the ephemeral ByteDance/fqnovelpic
+    /// signing params (`x-expires`, `x-signature`, `x-orig-authkey`, `lk3s`,
+    /// `from`) rotate on every upstream response, so hashing the raw URL would
+    /// re-download the same cover on each new signature. URLs without those
+    /// params hash their raw bytes unchanged.
     pub fn key(url: &str) -> String {
+        let normalized = Self::normalize_url(url);
         let mut hasher = Sha256::new();
-        hasher.update(url.as_bytes());
+        hasher.update(normalized.as_bytes());
         hex::encode(hasher.finalize())
+    }
+
+    /// Strip the rotating signature params from a URL, keeping scheme, host,
+    /// path and every remaining query param in their original (deterministic)
+    /// order. Returns the input untouched when it does not parse or carries no
+    /// ephemeral param.
+    fn normalize_url(url: &str) -> String {
+        const EPHEMERAL: [&str; 5] = ["x-expires", "x-signature", "x-orig-authkey", "lk3s", "from"];
+        let Ok(parsed) = reqwest::Url::parse(url) else {
+            return url.to_string();
+        };
+        let query = parsed.query().unwrap_or_default();
+        let signed = query
+            .split('&')
+            .filter_map(|pair| pair.split('=').next())
+            .any(|key| EPHEMERAL.contains(&key.to_ascii_lowercase().as_str()));
+        if !signed {
+            return url.to_string();
+        }
+        let mut out = format!(
+            "{}://{}{}",
+            parsed.scheme(),
+            parsed.host_str().unwrap_or_default(),
+            parsed.path()
+        );
+        if let Some(port) = parsed.port() {
+            // `host_str()` excludes the port; keep it when explicit.
+            let host_with_port = format!("{}:{}", parsed.host_str().unwrap_or_default(), port);
+            out = format!("{}://{}{}", parsed.scheme(), host_with_port, parsed.path());
+        }
+        let kept: Vec<String> = query
+            .split('&')
+            .filter(|pair| {
+                let key = pair.split('=').next().unwrap_or_default();
+                !EPHEMERAL.contains(&key.to_ascii_lowercase().as_str())
+            })
+            .map(|pair| pair.to_string())
+            .collect();
+        if !kept.is_empty() {
+            out.push('?');
+            out.push_str(&kept.join("&"));
+        }
+        out
     }
 
     fn paths(&self, url: &str) -> (PathBuf, PathBuf) {
@@ -235,8 +285,15 @@ impl ImageCache {
             return Ok(hit);
         }
         let image = fetch_image_raw(client, &url, referer).await?;
-        // Caching is an optimisation: a disk failure must not break the UI.
-        let _ = self.put(raw_url, &image).await;
+        // Caching is an optimisation: a disk failure must not break the UI,
+        // but it must also not stay silent (a misconfigured cache dir would
+        // otherwise never be noticed — 0 bytes cached forever).
+        if let Err(err) = self.put(raw_url, &image).await {
+            eprintln!(
+                "redfruit: image cache write failed ({}): {err}",
+                self.dir.display()
+            );
+        }
         Ok(image)
     }
 

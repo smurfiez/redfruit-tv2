@@ -12,10 +12,13 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../core/bridge.dart';
 import '../../core/codec_probe.dart';
+import '../../core/favorite_revision.dart';
 import '../../core/focus/remote_key_handler.dart';
 import '../../core/player/player_controller.dart';
 import '../../core/player/player_factory.dart';
+import '../../core/session.dart';
 import '../../data/settings_store.dart';
 import '../../design/liquid_glass.dart';
 import '../../design/theme_tokens.dart';
@@ -50,11 +53,48 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
   late final PlayerViewModel _viewModel;
   final FocusNode _rootFocus = FocusNode(debugLabel: 'player-root');
   final FocusNode _hudPlayFocus = FocusNode(debugLabel: 'player-hud-play');
+  final FocusNode _hudEpisodesFocus = FocusNode(
+    debugLabel: 'player-hud-episodes',
+  );
+  final FocusNode _hudFavoriteFocus = FocusNode(
+    debugLabel: 'player-hud-favorite',
+  );
+  final FocusNode _hudRelatedFocus = FocusNode(
+    debugLabel: 'player-hud-related',
+  );
+  final FocusNode _hudSpeedFocus = FocusNode(debugLabel: 'player-hud-speed');
+  final FocusNode _hudQualityFocus = FocusNode(
+    debugLabel: 'player-hud-quality',
+  );
+  final FocusNode _hudDanmakuFocus = FocusNode(
+    debugLabel: 'player-hud-danmaku',
+  );
+  final FocusNode _hudCommentsFocus = FocusNode(
+    debugLabel: 'player-hud-comments',
+  );
+  final FocusNode _hudSettingsFocus = FocusNode(
+    debugLabel: 'player-hud-settings',
+  );
+  final FocusScopeNode _drawerScopeNode = FocusScopeNode(
+    debugLabel: 'player-drawer-scope',
+  );
+  final FocusScopeNode _trayScopeNode = FocusScopeNode(
+    debugLabel: 'player-tray-scope',
+  );
   bool _hudWasVisible = false;
+  bool _trayWasOpen = false;
+  PlayerDrawerTab? _lastDrawerTab;
+  FocusNode? _lastHudFocusBeforeOverlay;
+
+  /// Re-entrancy guard so a rapid double-Back cannot pop twice.
+  bool _leaving = false;
 
   @override
   void initState() {
     super.initState();
+    // A cold start or a deep link straight into the player has not read the
+    // keystore yet; without this the favourite stays local-only.
+    unawaited(ref.read(sessionProvider.notifier).restore());
     _viewModel = PlayerViewModel(
       bridge: ref.read(bridgeProvider),
       player: ref.read(playerControllerProvider),
@@ -66,6 +106,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
       seriesId: widget.seriesId,
       episodeId: widget.episodeId,
       startAt: widget.startAt,
+      credentialsProvider: () => ref.read(sessionProvider).credentialsJson,
     )..addListener(_onViewModelChanged);
     unawaited(_viewModel.initialize());
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -80,22 +121,97 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
     _viewModel.dispose();
     _rootFocus.dispose();
     _hudPlayFocus.dispose();
+    _hudEpisodesFocus.dispose();
+    _hudFavoriteFocus.dispose();
+    _hudRelatedFocus.dispose();
+    _hudSpeedFocus.dispose();
+    _hudQualityFocus.dispose();
+    _hudDanmakuFocus.dispose();
+    _hudCommentsFocus.dispose();
+    _hudSettingsFocus.dispose();
+    _drawerScopeNode.dispose();
+    _trayScopeNode.dispose();
     super.dispose();
   }
 
   void _onViewModelChanged() {
     if (!mounted) return;
-    final hudVisible = _viewModel.state.hudVisible;
+    final state = _viewModel.state;
+    final hudVisible = state.hudVisible;
+    final hudChanged = hudVisible != _hudWasVisible;
+    final drawerTab = state.drawerTab;
+    final drawerOpened = drawerTab != null && _lastDrawerTab == null;
+    final drawerClosed = drawerTab == null && _lastDrawerTab != null;
+    final trayOpen = state.trayOpen;
+    final trayOpened = trayOpen && !_trayWasOpen;
+    final trayClosed = !trayOpen && _trayWasOpen;
+    if (drawerOpened || trayOpened) {
+      // Remember which HUD control opened the overlay so BACK restores it.
+      // Capture synchronously before setState() mounts the overlay and its
+      // autofocus steals primaryFocus.
+      final current = FocusManager.instance.primaryFocus;
+      if (current != null &&
+          (current.debugLabel?.startsWith('player-hud-') ?? false)) {
+        _lastHudFocusBeforeOverlay = current;
+      }
+    }
     setState(() {});
-    if (hudVisible == _hudWasVisible) return;
     _hudWasVisible = hudVisible;
+    _lastDrawerTab = drawerTab;
+    _trayWasOpen = trayOpen;
+    if (!hudChanged &&
+        !drawerOpened &&
+        !drawerClosed &&
+        !trayOpened &&
+        !trayClosed) {
+      return;
+    }
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
+      if (drawerOpened || trayOpened) {
+        _focusOverlayScope(drawerOpened ? _drawerScopeNode : _trayScopeNode);
+        return;
+      }
+      if (drawerClosed || trayClosed) {
+        final restore = _lastHudFocusBeforeOverlay;
+        _lastHudFocusBeforeOverlay = null;
+        if (!state.hudVisible) {
+          if (_rootFocus.canRequestFocus) _rootFocus.requestFocus();
+          return;
+        }
+        if (restore != null && restore.canRequestFocus) {
+          restore.requestFocus();
+        } else if (trayClosed && _hudEpisodesFocus.canRequestFocus) {
+          _hudEpisodesFocus.requestFocus();
+        } else if (_hudPlayFocus.canRequestFocus) {
+          _hudPlayFocus.requestFocus();
+        } else if (_rootFocus.canRequestFocus) {
+          _rootFocus.requestFocus();
+        }
+        return;
+      }
+      // HUD-only visibility change: focus the Play button on show, the root
+      // on hide.
       if (hudVisible) {
         if (_hudPlayFocus.canRequestFocus) _hudPlayFocus.requestFocus();
       } else if (_rootFocus.canRequestFocus) {
         _rootFocus.requestFocus();
       }
+    });
+  }
+
+  /// Focuses an overlay scope as a fallback when nothing inside it autofocuses.
+  ///
+  /// Runs one frame after the open so the drawer pill / episode cell autofocus
+  /// has been applied first; a scope-level `requestFocus` in the same frame
+  /// would otherwise steal focus back from the autofocus node.
+  void _focusOverlayScope(FocusScopeNode scope) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || scope.hasFocus) return;
+        scope.requestFocus();
+      });
     });
   }
 
@@ -110,9 +226,12 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
     final state = _viewModel.state;
     final layersOpen =
         state.hudVisible || state.trayOpen || state.drawerTab != null;
+    if (layersOpen) _viewModel.bumpHudInactivity();
 
     switch (action) {
       case RemoteAction.activate:
+        // With a layer open the focused control handles OK itself.
+        if (layersOpen) return KeyEventResult.ignored;
         unawaited(_viewModel.handleActivate());
         return KeyEventResult.handled;
       case RemoteAction.menu:
@@ -137,20 +256,67 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
         if (layersOpen) return KeyEventResult.ignored;
         unawaited(_viewModel.nextEpisode());
         return KeyEventResult.handled;
+      case RemoteAction.playPause:
+        unawaited(_viewModel.togglePlayFromHud());
+        return KeyEventResult.handled;
+      case RemoteAction.play:
+        unawaited(_viewModel.play());
+        return KeyEventResult.handled;
+      case RemoteAction.pause:
+        unawaited(_viewModel.pause());
+        return KeyEventResult.handled;
+      case RemoteAction.fastForward:
+        unawaited(_viewModel.forwardTen());
+        return KeyEventResult.handled;
+      case RemoteAction.rewind:
+        unawaited(_viewModel.replayTen());
+        return KeyEventResult.handled;
+      case RemoteAction.nextTrack:
+        unawaited(_viewModel.nextEpisode());
+        return KeyEventResult.handled;
+      case RemoteAction.prevTrack:
+        unawaited(_viewModel.previousEpisode());
+        return KeyEventResult.handled;
     }
   }
 
   /// `BACK` peels exactly one layer, then saves and leaves.
   Future<void> _handleBack() async {
-    final dismissed = await _viewModel.handleBack();
-    if (dismissed || !mounted) return;
-    await _viewModel.exit();
-    if (!mounted) return;
-    if (context.canPop()) {
-      context.pop();
-    } else {
-      context.go('/home');
+    if (_leaving) return;
+    _leaving = true;
+    try {
+      final dismissed = await _viewModel.handleBack();
+      if (dismissed || !mounted) return;
+      await _viewModel.exit();
+      if (!mounted) return;
+      if (context.canPop()) {
+        context.pop();
+      } else {
+        context.go('/home');
+      }
+    } finally {
+      _leaving = false;
     }
+  }
+
+  /// Leaves the player for a franchise sibling picked in the Related drawer.
+  Future<void> _openRelated(RelatedWorkDto work) async {
+    if (_leaving) return;
+    _leaving = true;
+    try {
+      await _viewModel.exit();
+      if (!mounted) return;
+      context.pushReplacement('/detail/${work.series.id}');
+    } finally {
+      _leaving = false;
+    }
+  }
+
+  /// Toggles the favourite and tells the other screens to re-read it.
+  Future<void> _toggleFavorite() async {
+    await _viewModel.toggleFavorite();
+    if (!mounted) return;
+    ref.read(favoriteRevisionProvider.notifier).state++;
   }
 
   // -------------------------------------------------------------------------
@@ -164,112 +330,180 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
     final settings = ref.watch(settingsProvider);
     ref.listen<AppSettings>(
       settingsProvider,
-      (AppSettings? previous, AppSettings next) => _viewModel.applySettings(next),
+      (AppSettings? previous, AppSettings next) =>
+          _viewModel.applySettings(next),
     );
     final state = _viewModel.state;
     final player = ref.read(playerControllerProvider);
 
-    return Scaffold(
-      backgroundColor: const Color(0xFF000000),
-      body: Focus(
-        focusNode: _rootFocus,
-        autofocus: true,
-        onKeyEvent: _onKeyEvent,
-        child: Stack(
-          fit: StackFit.expand,
-          children: <Widget>[
-            _VideoLayer(player: player, rotation: state.rotation),
-            if (settings.danmakuEnabled && state.episodes.isNotEmpty)
-              DanmakuOverlay(
-                seriesId: state.seriesId,
-                episodeId: state.episodeId,
-                position: state.snapshot.position,
-                duration: state.snapshot.duration,
-                playing: state.playing,
-                enabled: settings.danmakuEnabled,
-                opacity: settings.danmakuOpacity,
-                fontScale: settings.danmakuFontScale,
-                maxLanes: settings.danmakuMaxLanes,
-              ),
-            if (settings.persistentProgressStrip && state.showsProgressStrip)
-              Positioned(
-                left: 0,
-                right: 0,
-                bottom: 0,
-                child: PersistentProgressStrip(
-                  key: const ValueKey<String>('player-progress-strip'),
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (bool didPop, Object? result) {
+        if (didPop) return;
+        unawaited(_handleBack());
+      },
+      child: Scaffold(
+        backgroundColor: const Color(0xFF000000),
+        body: Focus(
+          focusNode: _rootFocus,
+          // The root node spans the whole route: if directional traversal is
+          // allowed to target it, its centre is "to the right" of the early
+          // HUD buttons and steals RIGHT presses from the button row. It is
+          // only ever focused explicitly (HUD hidden / overlay closed).
+          skipTraversal: true,
+          autofocus: true,
+          onKeyEvent: _onKeyEvent,
+          child: Stack(
+            fit: StackFit.expand,
+            children: <Widget>[
+              _VideoLayer(player: player, rotation: state.rotation),
+              if (settings.danmakuEnabled && state.episodes.isNotEmpty)
+                DanmakuOverlay(
+                  seriesId: state.seriesId,
+                  episodeId: state.episodeId,
                   position: state.snapshot.position,
                   duration: state.snapshot.duration,
+                  playing: state.playing,
+                  enabled: settings.danmakuEnabled,
+                  opacity: settings.danmakuOpacity,
+                  fontScale: settings.danmakuFontScale,
+                  maxLanes: settings.danmakuMaxLanes,
                 ),
-              ),
-            if (state.hudVisible)
-              PlayerHud(
-                title: state.title,
-                episodeNumber: state.episodeNumber,
-                totalEpisodes: state.totalEpisodes,
-                qualityLabel:
-                    '${state.qualityLabel.toUpperCase()} · ${state.codecLabel}',
-                snapshot: state.snapshot,
-                speed: state.speed,
-                playing: state.playing,
-                danmakuEnabled: settings.danmakuEnabled,
-                trayOpen: state.trayOpen,
-                episodes: state.episodes,
-                episodeIndex: state.episodeIndex,
-                playFocusNode: _hudPlayFocus,
-                onPlayPause: () => unawaited(_viewModel.togglePlayFromHud()),
-                onEpisodes: _viewModel.toggleTray,
-                onSpeed: () => _viewModel.openDrawer(PlayerDrawerTab.settings),
-                onQuality: () => _viewModel.openDrawer(PlayerDrawerTab.settings),
-                onDanmaku: () => unawaited(
-                  _viewModel.setDanmakuEnabled(!settings.danmakuEnabled),
+              if (settings.persistentProgressStrip && state.showsProgressStrip)
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  bottom: 0,
+                  child: PersistentProgressStrip(
+                    key: const ValueKey<String>('player-progress-strip'),
+                    position: state.snapshot.position,
+                    duration: state.snapshot.duration,
+                  ),
                 ),
-                onComments: () =>
-                    _viewModel.openDrawer(PlayerDrawerTab.comments),
-                onSettings: () =>
-                    _viewModel.openDrawer(PlayerDrawerTab.settings),
-                onScrub: (Duration target) => unawaited(_viewModel.seekTo(target)),
-                onSelectEpisode: (int index) =>
-                    unawaited(_viewModel.selectEpisode(index)),
-              ),
-            if (state.drawerTab != null)
-              Positioned(
-                top: 0,
-                right: 0,
-                bottom: 0,
-                child: PlayerDrawer(
-                  viewModel: _viewModel,
-                  tab: state.drawerTab!,
+              if (state.hudVisible)
+                PlayerHud(
+                  title: state.title,
+                  episodeNumber: state.episodeNumber,
+                  totalEpisodes: state.totalEpisodes,
+                  qualityLabel:
+                      '${state.qualityLabel.toUpperCase()} · ${state.codecLabel}',
+                  snapshot: state.snapshot,
+                  speed: state.speed,
+                  playing: state.playing,
+                  danmakuEnabled: settings.danmakuEnabled,
+                  trayOpen: state.trayOpen,
+                  favorite: state.favorite,
+                  episodes: state.episodes,
+                  episodeIndex: state.episodeIndex,
+                  playFocusNode: _hudPlayFocus,
+                  episodesFocusNode: _hudEpisodesFocus,
+                  favoriteFocusNode: _hudFavoriteFocus,
+                  relatedFocusNode: _hudRelatedFocus,
+                  speedFocusNode: _hudSpeedFocus,
+                  qualityFocusNode: _hudQualityFocus,
+                  danmakuFocusNode: _hudDanmakuFocus,
+                  commentsFocusNode: _hudCommentsFocus,
+                  settingsFocusNode: _hudSettingsFocus,
+                  trayScopeNode: _trayScopeNode,
+                  onInteraction: _viewModel.bumpHudInactivity,
+                  onPlayPause: () => unawaited(_viewModel.togglePlayFromHud()),
+                  onEpisodes: _viewModel.toggleTray,
+                  onFavorite: () => unawaited(_toggleFavorite()),
+                  onRelated: () =>
+                      _viewModel.openDrawer(PlayerDrawerTab.related),
+                  onSpeed: () =>
+                      _viewModel.openDrawer(PlayerDrawerTab.settings),
+                  onQuality: () =>
+                      _viewModel.openDrawer(PlayerDrawerTab.settings),
+                  onDanmaku: () => unawaited(
+                    _viewModel.setDanmakuEnabled(!settings.danmakuEnabled),
+                  ),
+                  onComments: () =>
+                      _viewModel.openDrawer(PlayerDrawerTab.comments),
+                  onSettings: () =>
+                      _viewModel.openDrawer(PlayerDrawerTab.settings),
+                  onScrub: (Duration target) =>
+                      unawaited(_viewModel.seekTo(target)),
+                  onSelectEpisode: (int index) =>
+                      unawaited(_viewModel.selectEpisode(index)),
                 ),
-              ),
-            if (state.seekBadgeForward != null)
-              Center(
-                child: _SeekBadge(
-                  forward: state.seekBadgeForward!,
+              if (state.drawerTab != null)
+                Positioned(
+                  top: 0,
+                  right: 0,
+                  bottom: 0,
+                  child: PlayerDrawer(
+                    viewModel: _viewModel,
+                    tab: state.drawerTab!,
+                    focusScopeNode: _drawerScopeNode,
+                    onSwitchTab: _viewModel.openDrawer,
+                    onSelectRelated: (RelatedWorkDto work) =>
+                        unawaited(_openRelated(work)),
+                  ),
+                ),
+              if (state.episodeBannerVisible && !state.hudVisible)
+                Positioned(
+                  top: 24,
+                  left: 0,
+                  right: 0,
+                  child: IgnorePointer(
+                    child: ExcludeFocus(
+                      child: Center(
+                        child: LiquidGlassSurface(
+                          key: const ValueKey<String>('player-episode-banner'),
+                          variant: GlassVariant.clear,
+                          borderRadius: const BorderRadius.all(
+                            Radius.circular(24),
+                          ),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 22,
+                            vertical: 12,
+                          ),
+                          child: Text(
+                            '${l10n.playerEpisodeBanner(state.episodeNumber, state.totalEpisodes)} · ${state.title}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 15,
+                              fontWeight: FontWeight.w500,
+                              color: RedfruitTokens.mediaHudLabel,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              if (state.seekBadgeForward != null)
+                Center(
+                  child: _SeekBadge(
+                    forward: state.seekBadgeForward!,
+                    l10n: l10n,
+                  ),
+                ),
+              if (state.loading && !state.hasError) _LoadingPill(l10n: l10n),
+              if (state.hasError)
+                _ErrorCard(
                   l10n: l10n,
+                  tokens: tokens,
+                  message: state.errorMessage ?? '',
+                  onRetry: () => unawaited(_viewModel.retry()),
+                  onSwitchQuality: () =>
+                      unawaited(_viewModel.switchQuality(_nextQuality(state))),
+                  onBackToEpisodes: _viewModel.backToEpisodes,
                 ),
-              ),
-            if (state.loading && !state.hasError) _LoadingPill(l10n: l10n),
-            if (state.hasError)
-              _ErrorCard(
-                l10n: l10n,
-                tokens: tokens,
-                message: state.errorMessage ?? '',
-                onRetry: () => unawaited(_viewModel.retry()),
-                onSwitchQuality: () =>
-                    unawaited(_viewModel.switchQuality(_nextQuality(state))),
-                onBackToEpisodes: _viewModel.backToEpisodes,
-              ),
-            if (state.nextSeason != null)
-              _NextSeasonCard(
-                l10n: l10n,
-                tokens: tokens,
-                title: state.nextSeason!.series.title,
-                upcoming: state.nextSeason!.upcoming ||
-                    state.nextSeason!.series.upcoming,
-                onPlay: () => unawaited(_viewModel.playNextSeason()),
-              ),
-          ],
+              if (state.nextSeason != null)
+                _NextSeasonCard(
+                  l10n: l10n,
+                  tokens: tokens,
+                  title: state.nextSeason!.series.title,
+                  upcoming:
+                      state.nextSeason!.upcoming ||
+                      state.nextSeason!.series.upcoming,
+                  onPlay: () => unawaited(_viewModel.playNextSeason()),
+                ),
+            ],
+          ),
         ),
       ),
     );
@@ -293,12 +527,12 @@ class _VideoLayer extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Stack(
-        fit: StackFit.expand,
-        children: <Widget>[
-          player.buildVideoSurface(context),
-          SizedBox.shrink(key: ValueKey<String>('player-surface-$rotation')),
-        ],
-      );
+    fit: StackFit.expand,
+    children: <Widget>[
+      player.buildVideoSurface(context),
+      SizedBox.shrink(key: ValueKey<String>('player-surface-$rotation')),
+    ],
+  );
 }
 
 class _SeekBadge extends StatelessWidget {
@@ -435,6 +669,7 @@ class _ErrorCardState extends State<_ErrorCard> {
                       icon: Icons.refresh_rounded,
                       label: widget.l10n.errorRetry,
                       onSelect: widget.onRetry,
+                      autofocus: true,
                     ),
                     _ErrorButton(
                       key: const ValueKey<String>('player-error-quality'),
@@ -486,11 +721,13 @@ class _ErrorButton extends StatefulWidget {
     required this.icon,
     required this.label,
     required this.onSelect,
+    this.autofocus = false,
   });
 
   final IconData icon;
   final String label;
   final VoidCallback onSelect;
+  final bool autofocus;
 
   @override
   State<_ErrorButton> createState() => _ErrorButtonState();
@@ -520,6 +757,7 @@ class _ErrorButtonState extends State<_ErrorButton> {
     final tokens = RedfruitTokens.of(context);
     return Focus(
       focusNode: _node,
+      autofocus: widget.autofocus,
       onKeyEvent: _onKey,
       onFocusChange: (bool focused) => setState(() => _focused = focused),
       child: GestureDetector(
@@ -614,6 +852,7 @@ class _NextSeasonCard extends StatelessWidget {
                       icon: Icons.play_arrow_rounded,
                       label: l10n.playerPlay,
                       onSelect: onPlay,
+                      autofocus: true,
                     ),
                   ],
                 ],

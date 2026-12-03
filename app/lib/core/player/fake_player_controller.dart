@@ -8,12 +8,15 @@ import 'package:flutter/widgets.dart';
 import 'player_controller.dart';
 
 /// Records every call and lets a test push snapshots by hand.
-class FakePlayerController implements PlayerController {
+class FakePlayerController
+    implements PlayerController, MobileMediaCapabilities {
   FakePlayerController({PlayerSnapshot initial = const PlayerSnapshot()})
-      : _current = initial;
+    : _current = initial;
 
   final StreamController<PlayerSnapshot> _snapshots =
       StreamController<PlayerSnapshot>.broadcast();
+  final StreamController<PlayerRemoteCommand> _remoteCommands =
+      StreamController<PlayerRemoteCommand>.broadcast();
 
   PlayerSnapshot _current;
 
@@ -30,16 +33,35 @@ class FakePlayerController implements PlayerController {
   int pauseCount = 0;
   int disposeCount = 0;
 
+  // Mobile media capability recordings.
+  @override
+  bool muted = false;
+  bool autoPip = false;
+  int enterPipCount = 0;
+  int clearNowPlayingCount = 0;
+  final List<Map<String, Object?>> nowPlayingUpdates = <Map<String, Object?>>[];
+
   @override
   Stream<PlayerSnapshot> get snapshots => _snapshots.stream;
 
   @override
   PlayerSnapshot get current => _current;
 
+  @override
+  Stream<PlayerRemoteCommand> get remoteCommands => _remoteCommands.stream;
+
+  @override
+  bool get supportsPip => false;
+
   /// Pushes a snapshot to the UI, exactly like a real backend would.
   void emit(PlayerSnapshot snapshot) {
     _current = snapshot;
     if (!_snapshots.isClosed) _snapshots.add(snapshot);
+  }
+
+  /// Simulates a Control Center / Lock Screen transport command.
+  void emitRemoteCommand(PlayerRemoteCommand command) {
+    if (!_remoteCommands.isClosed) _remoteCommands.add(command);
   }
 
   @override
@@ -84,13 +106,50 @@ class FakePlayerController implements PlayerController {
   Future<void> setAspectMode(AspectMode mode) async => aspectModes.add(mode);
 
   @override
-  Widget buildVideoSurface(BuildContext context) => const SizedBox.expand(
-        key: ValueKey<String>('fake-video-surface'),
-      );
+  Future<void> setMuted(bool value) async => muted = value;
+
+  @override
+  Future<void> setAutoPip(bool enabled) async => autoPip = enabled;
+
+  @override
+  Future<void> enterPip() async => enterPipCount += 1;
+
+  @override
+  Future<void> updateNowPlaying({
+    required String title,
+    required String subtitle,
+    String? artworkLocalUrl,
+    required Duration duration,
+    required Duration position,
+    required double rate,
+    required bool playing,
+    required bool hasNext,
+    required bool hasPrev,
+  }) async {
+    nowPlayingUpdates.add(<String, Object?>{
+      'title': title,
+      'subtitle': subtitle,
+      'artworkLocalUrl': artworkLocalUrl,
+      'duration': duration,
+      'position': position,
+      'rate': rate,
+      'playing': playing,
+      'hasNext': hasNext,
+      'hasPrev': hasPrev,
+    });
+  }
+
+  @override
+  Future<void> clearNowPlaying() async => clearNowPlayingCount += 1;
+
+  @override
+  Widget buildVideoSurface(BuildContext context) =>
+      const SizedBox.expand(key: ValueKey<String>('fake-video-surface'));
 
   @override
   Future<void> dispose() async {
     disposeCount += 1;
     await _snapshots.close();
+    await _remoteCommands.close();
   }
 }

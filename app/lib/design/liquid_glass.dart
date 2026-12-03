@@ -3,6 +3,7 @@
 
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -40,10 +41,7 @@ class LiquidGlassSurface extends ConsumerWidget {
         settings.glassFidelity == GlassFidelity.highContrast;
 
     final clear = variant == GlassVariant.clear;
-    final content = Padding(
-      padding: padding ?? EdgeInsets.zero,
-      child: child,
-    );
+    final content = Padding(padding: padding ?? EdgeInsets.zero, child: child);
 
     if (highContrast) {
       return DecoratedBox(
@@ -57,7 +55,13 @@ class LiquidGlassSurface extends ConsumerWidget {
     }
 
     final videoPlaying = ref.watch(videoPlayingProvider);
-    if (settings.glassFidelity == GlassFidelity.frostedLite || videoPlaying) {
+    // Android 7 Skia/GLES needs the cheap fallback while video decodes; Apple
+    // Metal on iPhone renders genuine Liquid Glass blur at 60-120 fps.
+    final isIos = !kIsWeb && defaultTargetPlatform == TargetPlatform.iOS;
+    final suppressBlurForVideo =
+        videoPlaying && (kIsWeb || defaultTargetPlatform != TargetPlatform.iOS);
+    if (settings.glassFidelity == GlassFidelity.frostedLite ||
+        suppressBlurForVideo) {
       return DecoratedBox(
         decoration: BoxDecoration(
           color: (clear ? RedfruitTokens.mediaHudFill : tokens.glassFillRegular)
@@ -65,7 +69,11 @@ class LiquidGlassSurface extends ConsumerWidget {
           borderRadius: borderRadius,
           border: Border.all(color: tokens.glassBorder, width: 1),
           boxShadow: const <BoxShadow>[
-            BoxShadow(color: Color(0x33000000), blurRadius: 18, offset: Offset(0, 8)),
+            BoxShadow(
+              color: Color(0x33000000),
+              blurRadius: 18,
+              offset: Offset(0, 8),
+            ),
           ],
         ),
         child: content,
@@ -76,12 +84,14 @@ class LiquidGlassSurface extends ConsumerWidget {
       borderRadius: borderRadius,
       child: BackdropFilter(
         filter: ui.ImageFilter.blur(
-          sigmaX: clear ? 10 : 14,
-          sigmaY: clear ? 10 : 14,
+          sigmaX: isIos ? (clear ? 14 : 22) : (clear ? 10 : 14),
+          sigmaY: isIos ? (clear ? 14 : 22) : (clear ? 10 : 14),
         ),
         child: DecoratedBox(
           decoration: BoxDecoration(
-            color: clear ? RedfruitTokens.mediaHudFill : tokens.glassFillRegular,
+            color: clear
+                ? RedfruitTokens.mediaHudFill
+                : tokens.glassFillRegular,
             borderRadius: borderRadius,
             border: Border.all(color: tokens.glassBorder, width: 1),
           ),

@@ -18,7 +18,7 @@ import '../../l10n/app_localizations.dart';
 import 'diagnostics_panel.dart';
 
 /// One entry in the left rail.
-enum _Section { appearance, playback, danmaku, language, storage, diagnostics, about }
+enum _Section { appearance, playback, danmaku, language, search, storage, diagnostics, about }
 
 class SettingsScreen extends ConsumerStatefulWidget {
   const SettingsScreen({super.key});
@@ -132,6 +132,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           icon: Icons.translate_rounded,
         ),
         _railItem(
+          section: _Section.search,
+          label: l10n.settingsSearch,
+          icon: Icons.search_rounded,
+        ),
+        _railItem(
           section: _Section.storage,
           label: l10n.settingsStorageCache,
           icon: Icons.sd_storage_outlined,
@@ -179,6 +184,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         return _danmakuPane(l10n, settings);
       case _Section.language:
         return _languagePane(l10n, settings);
+      case _Section.search:
+        return _searchPane(context, l10n, settings);
       case _Section.storage:
         return const ImageCachePane();
       case _Section.diagnostics:
@@ -458,6 +465,45 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             label: l10n.settingsEnglish,
             selected: settings.localeOverride == 'en',
             onSelect: () => unawaited(controller.setLocale('en')),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _searchPane(
+    BuildContext context,
+    AppLocalizations l10n,
+    AppSettings settings,
+  ) {
+    final SettingsController controller = ref.read(settingsProvider.notifier);
+    final tokens = RedfruitTokens.of(context);
+    return SettingsCard(
+      title: l10n.settingsSearch,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          _ToggleRow(
+            toggleKey: const ValueKey<String>('settings-toggle-search-system-ime'),
+            label: l10n.settingsSearchSystemIme,
+            value: settings.searchUseSystemIme,
+            onChanged: (bool value) => unawaited(
+              controller.update((AppSettings s) => s.copyWith(
+                    searchUseSystemIme: value,
+                  )),
+            ),
+          ),
+          const SizedBox(height: 8),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 14),
+            child: Text(
+              l10n.settingsSearchSystemImeHint,
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w400,
+                color: tokens.labelTertiary,
+              ),
+            ),
           ),
         ],
       ),

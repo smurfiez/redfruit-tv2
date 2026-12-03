@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Right-edge glass drawer: comments, danmaku settings and playback settings.
+// Right-edge glass drawer: comments, danmaku settings, playback settings and
+// the franchise's related seasons.
+
+import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -7,6 +10,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/bridge.dart';
 import '../../core/focus/remote_key_handler.dart';
+import '../../core/focus/tv_focus_scope.dart';
 import '../../core/player/player_controller.dart';
 import '../../data/settings_store.dart' as store;
 import '../../design/liquid_glass.dart';
@@ -19,15 +23,29 @@ import 'player_viewmodel.dart';
 const String _minutesSuffix = 'min';
 
 /// The drawer that hosts comments, danmaku tuning and every playback setting.
+/// D-pad traversal is trapped inside via the injected [focusScopeNode].
 class PlayerDrawer extends ConsumerStatefulWidget {
   const PlayerDrawer({
     super.key,
     required this.viewModel,
     required this.tab,
+    this.focusScopeNode,
+    this.onSwitchTab,
+    this.onSelectRelated,
   });
 
   final PlayerViewModel viewModel;
   final PlayerDrawerTab tab;
+
+  /// Scope that traps focus inside the drawer while it is open.
+  final FocusScopeNode? focusScopeNode;
+
+  /// Switches drawer tabs from the tab pills; defaults to
+  /// [PlayerViewModel.openDrawer].
+  final ValueChanged<PlayerDrawerTab>? onSwitchTab;
+
+  /// Opens the chosen franchise sibling; `null` leaves the cards inert.
+  final ValueChanged<RelatedWorkDto>? onSelectRelated;
 
   @override
   ConsumerState<PlayerDrawer> createState() => _PlayerDrawerState();
@@ -40,10 +58,102 @@ class _PlayerDrawerState extends ConsumerState<PlayerDrawer> {
   bool _loading = false;
   Object? _error;
 
+  List<RelatedWorkDto> _related = const <RelatedWorkDto>[];
+  bool _relatedLoading = false;
+  Object? _relatedError;
+  String? _relatedSeriesId;
+  int _relatedGeneration = 0;
+
+  FocusScopeNode? _ownedScopeNode;
+  final FocusNode _relatedRetryNode = FocusNode(
+    debugLabel: 'player-related-retry',
+  );
+  final Map<PlayerDrawerTab, FocusNode> _tabNodes =
+      <PlayerDrawerTab, FocusNode>{
+        for (final PlayerDrawerTab tab in PlayerDrawerTab.values)
+          tab: FocusNode(debugLabel: 'player-drawer-tab-${tab.name}'),
+      };
+
+  FocusScopeNode get _scopeNode =>
+      widget.focusScopeNode ??
+      (_ownedScopeNode ??= FocusScopeNode(debugLabel: 'player-drawer-scope'));
+
   @override
   void initState() {
     super.initState();
     if (widget.tab == PlayerDrawerTab.comments) _loadComments();
+    if (widget.tab == PlayerDrawerTab.related) unawaited(_loadRelated());
+  }
+
+  @override
+  void didUpdateWidget(covariant PlayerDrawer oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.tab != oldWidget.tab) {
+      // Keep focus on the active tab pill when the tab changes underneath an
+      // open drawer.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        _tabNodes[widget.tab]?.requestFocus();
+      });
+    }
+    final episodeChanged =
+        widget.viewModel.state.episodeId != oldWidget.viewModel.state.episodeId;
+    if (widget.tab == PlayerDrawerTab.comments &&
+        (oldWidget.tab != PlayerDrawerTab.comments || episodeChanged)) {
+      _loadComments(reset: true);
+    }
+    final seriesChanged = widget.viewModel.state.seriesId != _relatedSeriesId;
+    if (widget.tab == PlayerDrawerTab.related &&
+        (oldWidget.tab != PlayerDrawerTab.related || seriesChanged)) {
+      unawaited(_loadRelated());
+    }
+  }
+
+  @override
+  void dispose() {
+    for (final FocusNode node in _tabNodes.values) {
+      node.dispose();
+    }
+    _relatedRetryNode.dispose();
+    _ownedScopeNode?.dispose();
+    super.dispose();
+  }
+
+  /// Keeps D-pad focus from escaping the right-edge drawer: when traversal in
+  /// a direction finds no node inside the drawer, the press is swallowed.
+  KeyEventResult _onScopeKey(FocusNode node, KeyEvent event) {
+    if (event is! KeyDownEvent) return KeyEventResult.ignored;
+    final TraversalDirection? direction = switch (remoteActionFor(
+      event.logicalKey,
+    )) {
+      RemoteAction.left => TraversalDirection.left,
+      RemoteAction.right => TraversalDirection.right,
+      RemoteAction.up => TraversalDirection.up,
+      RemoteAction.down => TraversalDirection.down,
+      _ => null,
+    };
+    if (direction == null) return KeyEventResult.ignored;
+    final focus = FocusManager.instance.primaryFocus;
+    if (focus == null || !focus.ancestors.contains(node)) {
+      return KeyEventResult.ignored;
+    }
+    // `focusInDirection` already moved focus on success, so the event must be
+    // consumed either way: returning `ignored` here would bubble up to the
+    // MaterialApp shortcuts and traverse a SECOND time (one press, two moves),
+    // and a `false` return (no in-drawer neighbour) must be swallowed so focus
+    // never escapes the right-edge drawer to the HUD behind it.
+    focus.focusInDirection(direction);
+    return KeyEventResult.handled;
+  }
+
+  void _switchTab(PlayerDrawerTab tab) {
+    if (tab == widget.tab) return;
+    final callback = widget.onSwitchTab;
+    if (callback != null) {
+      callback(tab);
+    } else {
+      widget.viewModel.openDrawer(tab);
+    }
   }
 
   Future<void> _loadComments({bool reset = false}) async {
@@ -57,7 +167,9 @@ class _PlayerDrawerState extends ConsumerState<PlayerDrawer> {
     if (_atEnd) return;
     setState(() => _loading = true);
     try {
-      final CommentPageDto page = await ref.read(bridgeProvider).comments(
+      final CommentPageDto page = await ref
+          .read(bridgeProvider)
+          .comments(
             seriesId: widget.viewModel.state.seriesId,
             episodeId: widget.viewModel.state.episodeId,
             cursor: _cursor,
@@ -78,9 +190,62 @@ class _PlayerDrawerState extends ConsumerState<PlayerDrawer> {
     }
   }
 
-  Future<void> _update(
-    store.AppSettings Function(store.AppSettings) change,
-  ) => ref.read(store.settingsProvider.notifier).update(change);
+  Future<void> _update(store.AppSettings Function(store.AppSettings) change) =>
+      ref.read(store.settingsProvider.notifier).update(change);
+
+  // -------------------------------------------------------------------------
+  // Related works
+  // -------------------------------------------------------------------------
+
+  /// Lazily loads the franchise siblings for the series in the player.
+  ///
+  /// Idempotent per series: the parent rebuilds on every player snapshot, so an
+  /// unguarded trigger would refetch in a loop; after a failure the retry
+  /// button is the only way back in.
+  Future<void> _loadRelated({bool force = false}) async {
+    final seriesId = widget.viewModel.state.seriesId;
+    if (!force && _relatedSeriesId == seriesId) return;
+    final generation = ++_relatedGeneration;
+    setState(() {
+      _relatedSeriesId = seriesId;
+      _relatedLoading = true;
+      _relatedError = null;
+    });
+    try {
+      final works = await ref
+          .read(bridgeProvider)
+          .relatedWorks(seriesId: seriesId);
+      if (!mounted || generation != _relatedGeneration) return;
+      final sorted = List<RelatedWorkDto>.of(works)
+        ..sort((RelatedWorkDto a, RelatedWorkDto b) {
+          final left = a.seasonNumber ?? (1 << 30);
+          final right = b.seasonNumber ?? (1 << 30);
+          return left.compareTo(right);
+        });
+      setState(() {
+        _related = sorted;
+        _relatedLoading = false;
+        _relatedError = null;
+      });
+    } catch (error) {
+      if (!mounted ||
+          generation != _relatedGeneration ||
+          widget.viewModel.state.seriesId != seriesId) {
+        return;
+      }
+      setState(() {
+        _relatedError = error;
+        _relatedLoading = false;
+      });
+      if (_related.isEmpty) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && _relatedRetryNode.canRequestFocus) {
+            _relatedRetryNode.requestFocus();
+          }
+        });
+      }
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -93,62 +258,92 @@ class _PlayerDrawerState extends ConsumerState<PlayerDrawer> {
       padding: const EdgeInsets.fromLTRB(0, 24, 24, 24),
       child: SizedBox(
         width: 460,
-        child: LiquidGlassSurface(
-          key: const ValueKey<String>('player-drawer'),
-          variant: GlassVariant.clear,
-          borderRadius: const BorderRadius.horizontal(
-            left: Radius.circular(28),
-            right: Radius.circular(28),
-          ),
-          padding: const EdgeInsets.fromLTRB(24, 20, 24, 20),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: <Widget>[
-              Row(
+        child: FocusScope(
+          node: _scopeNode,
+          autofocus: true,
+          onKeyEvent: _onScopeKey,
+          child: FocusTraversalGroup(
+            policy: ReadingOrderTraversalPolicy(),
+            child: LiquidGlassSurface(
+              key: const ValueKey<String>('player-drawer'),
+              variant: GlassVariant.clear,
+              borderRadius: const BorderRadius.horizontal(
+                left: Radius.circular(28),
+                right: Radius.circular(28),
+              ),
+              padding: const EdgeInsets.fromLTRB(24, 20, 24, 20),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: <Widget>[
+                  Row(
+                    children: <Widget>[
+                      Expanded(
+                        child: Text(
+                          switch (widget.tab) {
+                            PlayerDrawerTab.comments => l10n.playerComments,
+                            PlayerDrawerTab.danmaku =>
+                              l10n.playerDanmakuSettings,
+                            PlayerDrawerTab.settings => l10n.playerMoreSettings,
+                            PlayerDrawerTab.related =>
+                              l10n.actionRelatedSeasons,
+                          },
+                          style: TextStyle(
+                            fontSize: 20,
+                            fontWeight: FontWeight.w600,
+                            color: tokens.labelPrimary,
+                          ),
+                        ),
+                      ),
+                      _SmallButton(
+                        key: const ValueKey<String>('player-drawer-close'),
+                        icon: Icons.close_rounded,
+                        label: l10n.commonClose,
+                        onSelect: widget.viewModel.closeDrawer,
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  _TabSwitcher(
+                    tab: widget.tab,
+                    tokens: tokens,
+                    l10n: l10n,
+                    nodes: _tabNodes,
+                    onSwitch: _switchTab,
+                  ),
+                  const SizedBox(height: 16),
                   Expanded(
-                    child: Text(
-                      switch (widget.tab) {
-                        PlayerDrawerTab.comments => l10n.playerComments,
-                        PlayerDrawerTab.danmaku => l10n.playerDanmakuSettings,
-                        PlayerDrawerTab.settings => l10n.playerMoreSettings,
-                      },
-                      style: TextStyle(
-                        fontSize: 20,
-                        fontWeight: FontWeight.w600,
-                        color: tokens.labelPrimary,
+                    child: SingleChildScrollView(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: <Widget>[
+                          ...switch (widget.tab) {
+                            PlayerDrawerTab.comments => _commentsSection(
+                              l10n,
+                              tokens,
+                            ),
+                            PlayerDrawerTab.danmaku => _danmakuSection(
+                              l10n,
+                              tokens,
+                              settings,
+                            ),
+                            PlayerDrawerTab.settings => _settingsSection(
+                              l10n,
+                              tokens,
+                              settings,
+                              state,
+                            ),
+                            PlayerDrawerTab.related => _relatedSection(
+                              l10n,
+                              tokens,
+                            ),
+                          },
+                        ],
                       ),
                     ),
                   ),
-                  _SmallButton(
-                    key: const ValueKey<String>('player-drawer-close'),
-                    icon: Icons.close_rounded,
-                    label: l10n.commonClose,
-                    onSelect: widget.viewModel.closeDrawer,
-                  ),
                 ],
               ),
-              const SizedBox(height: 16),
-              Expanded(
-                child: SingleChildScrollView(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: <Widget>[
-                      ...switch (widget.tab) {
-                        PlayerDrawerTab.comments => _commentsSection(l10n, tokens),
-                        PlayerDrawerTab.danmaku => _danmakuSection(
-                            l10n,
-                            tokens,
-                            settings,
-                          ),
-                        PlayerDrawerTab.settings =>
-                          _settingsSection(l10n, tokens, settings, state),
-                      },
-                    ],
-                  ),
-                ),
-              ),
-            ],
+            ),
           ),
         ),
       ),
@@ -159,10 +354,7 @@ class _PlayerDrawerState extends ConsumerState<PlayerDrawer> {
   // Comments
   // -------------------------------------------------------------------------
 
-  List<Widget> _commentsSection(
-    AppLocalizations l10n,
-    RedfruitTokens tokens,
-  ) {
+  List<Widget> _commentsSection(AppLocalizations l10n, RedfruitTokens tokens) {
     final children = <Widget>[];
     if (_comments.isEmpty && !_loading) {
       children.add(
@@ -174,42 +366,12 @@ class _PlayerDrawerState extends ConsumerState<PlayerDrawer> {
     }
     for (final comment in _comments) {
       children.add(
-        Padding(
-          padding: const EdgeInsets.only(bottom: 14),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: <Widget>[
-              Row(
-                children: <Widget>[
-                  Expanded(
-                    child: Text(
-                      comment.userName,
-                      style: TextStyle(
-                        fontSize: 15,
-                        fontWeight: FontWeight.w600,
-                        color: tokens.labelPrimary,
-                      ),
-                    ),
-                  ),
-                  Text(
-                    '♥ ${comment.likes}',
-                    style: TextStyle(
-                      fontSize: 13,
-                      color: tokens.labelSecondary,
-                      fontFeatures: const <FontFeature>[
-                        FontFeature.tabularFigures(),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 4),
-              Text(
-                comment.text,
-                style: TextStyle(fontSize: 15, color: tokens.labelSecondary),
-              ),
-            ],
-          ),
+        _CommentCard(
+          key: ValueKey<String>('player-comment-${comment.id}'),
+          userName: comment.userName,
+          text: comment.text,
+          likes: comment.likes,
+          tokens: tokens,
         ),
       );
     }
@@ -282,8 +444,9 @@ class _PlayerDrawerState extends ConsumerState<PlayerDrawer> {
         value: settings.danmakuMaxLanes,
         options: const <int>[2, 3, 4, 5, 6],
         labelBuilder: (int value) => '$value',
-        onSelected: (int value) =>
-            _update((store.AppSettings s) => s.copyWith(danmakuMaxLanes: value)),
+        onSelected: (int value) => _update(
+          (store.AppSettings s) => s.copyWith(danmakuMaxLanes: value),
+        ),
       ),
     ];
   }
@@ -396,10 +559,272 @@ class _PlayerDrawerState extends ConsumerState<PlayerDrawer> {
       ),
     ];
   }
+
+  // -------------------------------------------------------------------------
+  // Related works
+  // -------------------------------------------------------------------------
+
+  List<Widget> _relatedSection(AppLocalizations l10n, RedfruitTokens tokens) {
+    if (_relatedLoading) {
+      return <Widget>[
+        Text(
+          l10n.commonLoading,
+          style: TextStyle(fontSize: 14, color: tokens.labelSecondary),
+        ),
+      ];
+    }
+    if (_relatedError != null) {
+      return <Widget>[
+        Text(
+          l10n.errorTitle,
+          style: TextStyle(
+            fontSize: 16,
+            fontWeight: FontWeight.w600,
+            color: tokens.labelPrimary,
+          ),
+        ),
+        const SizedBox(height: 10),
+        _SmallButton(
+          key: const ValueKey<String>('player-related-retry'),
+          focusNode: _relatedRetryNode,
+          icon: Icons.refresh_rounded,
+          label: l10n.errorRetry,
+          onSelect: () => _loadRelated(force: true),
+        ),
+      ];
+    }
+    if (_related.isEmpty) {
+      return <Widget>[
+        Text(
+          l10n.commonEmpty,
+          style: TextStyle(fontSize: 15, color: tokens.labelSecondary),
+        ),
+      ];
+    }
+    return <Widget>[
+      for (final RelatedWorkDto work in _related)
+        _RelatedCard(
+          key: ValueKey<String>('player-related-${work.series.id}'),
+          work: work,
+          onSelect: () => widget.onSelectRelated?.call(work),
+        ),
+    ];
+  }
 }
 
 /// Sleep-timer choice with no catalog entry.
 const String _episodeEndLabel = 'End of episode';
+
+/// The tab switcher at the top of the drawer: settings / danmaku / comments /
+/// related.
+class _TabSwitcher extends StatelessWidget {
+  const _TabSwitcher({
+    required this.tab,
+    required this.tokens,
+    required this.l10n,
+    required this.nodes,
+    required this.onSwitch,
+  });
+
+  final PlayerDrawerTab tab;
+  final RedfruitTokens tokens;
+  final AppLocalizations l10n;
+  final Map<PlayerDrawerTab, FocusNode> nodes;
+  final ValueChanged<PlayerDrawerTab> onSwitch;
+
+  @override
+  Widget build(BuildContext context) {
+    Widget pill(PlayerDrawerTab value, String label, String keySuffix) {
+      return _TabPill(
+        key: ValueKey<String>('player-drawer-tab-$keySuffix'),
+        focusNode: nodes[value]!,
+        label: label,
+        selected: tab == value,
+        autofocus: tab == value,
+        tokens: tokens,
+        onSelect: () => onSwitch(value),
+      );
+    }
+
+    return Wrap(
+      spacing: 8,
+      runSpacing: 8,
+      children: <Widget>[
+        pill(PlayerDrawerTab.settings, l10n.playerMoreSettings, 'settings'),
+        pill(PlayerDrawerTab.danmaku, l10n.settingsDanmaku, 'danmaku'),
+        pill(PlayerDrawerTab.comments, l10n.playerComments, 'comments'),
+        pill(PlayerDrawerTab.related, l10n.actionRelatedSeasons, 'related'),
+      ],
+    );
+  }
+}
+
+/// Tab pill with its own focus node so tab switches can re-focus it.
+class _TabPill extends StatefulWidget {
+  const _TabPill({
+    super.key,
+    required this.focusNode,
+    required this.label,
+    required this.selected,
+    required this.autofocus,
+    required this.tokens,
+    required this.onSelect,
+  });
+
+  final FocusNode focusNode;
+  final String label;
+  final bool selected;
+  final bool autofocus;
+  final RedfruitTokens tokens;
+  final VoidCallback onSelect;
+
+  @override
+  State<_TabPill> createState() => _TabPillState();
+}
+
+class _TabPillState extends State<_TabPill> {
+  bool _focused = false;
+
+  KeyEventResult _onKey(FocusNode node, KeyEvent event) {
+    if (event is! KeyDownEvent) return KeyEventResult.ignored;
+    if (remoteActionFor(event.logicalKey) == RemoteAction.activate) {
+      widget.onSelect();
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final foreground = widget.selected
+        ? widget.tokens.accentOnFill
+        : widget.tokens.labelPrimary;
+    return Focus(
+      focusNode: widget.focusNode,
+      autofocus: widget.autofocus,
+      onKeyEvent: _onKey,
+      onFocusChange: (bool focused) {
+        setState(() => _focused = focused);
+        if (focused) ensureFocusVisible(context, alignment: 0.4);
+      },
+      child: GestureDetector(
+        onTap: widget.onSelect,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+          decoration: BoxDecoration(
+            color: widget.selected
+                ? widget.tokens.accent
+                : const Color(0x22FFFFFF),
+            borderRadius: BorderRadius.circular(18),
+            border: Border.all(
+              color: _focused ? widget.tokens.focusRim : Colors.transparent,
+              width: 2,
+            ),
+          ),
+          child: Text(
+            widget.label,
+            style: TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.w600,
+              color: foreground,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// A focusable comment card so long comment lists scroll with the D-pad.
+class _CommentCard extends StatefulWidget {
+  const _CommentCard({
+    super.key,
+    required this.userName,
+    required this.text,
+    required this.likes,
+    required this.tokens,
+  });
+
+  final String userName;
+  final String text;
+  final int likes;
+  final RedfruitTokens tokens;
+
+  @override
+  State<_CommentCard> createState() => _CommentCardState();
+}
+
+class _CommentCardState extends State<_CommentCard> {
+  final FocusNode _node = FocusNode(debugLabel: 'player-comment-card');
+  bool _focused = false;
+
+  @override
+  void dispose() {
+    _node.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Focus(
+      focusNode: _node,
+      onFocusChange: (bool focused) {
+        setState(() => _focused = focused);
+        if (focused) ensureFocusVisible(context, alignment: 0.4);
+      },
+      child: Container(
+        width: double.infinity,
+        margin: const EdgeInsets.only(bottom: 14),
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          color: _focused ? const Color(0x22FFFFFF) : const Color(0x11FFFFFF),
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(
+            color: _focused ? widget.tokens.focusRim : Colors.transparent,
+            width: 2,
+          ),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            Row(
+              children: <Widget>[
+                Expanded(
+                  child: Text(
+                    widget.userName,
+                    style: TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w600,
+                      color: widget.tokens.labelPrimary,
+                    ),
+                  ),
+                ),
+                Text(
+                  '♥ ${widget.likes}',
+                  style: TextStyle(
+                    fontSize: 13,
+                    color: widget.tokens.labelSecondary,
+                    fontFeatures: const <FontFeature>[
+                      FontFeature.tabularFigures(),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 4),
+            Text(
+              widget.text,
+              style: TextStyle(
+                fontSize: 15,
+                color: widget.tokens.labelSecondary,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
 
 class _PillGroup<T> extends StatelessWidget {
   const _PillGroup({
@@ -496,12 +921,16 @@ class _PillState extends State<_Pill> {
 
   @override
   Widget build(BuildContext context) {
-    final foreground =
-        widget.selected ? widget.tokens.accentOnFill : widget.tokens.labelPrimary;
+    final foreground = widget.selected
+        ? widget.tokens.accentOnFill
+        : widget.tokens.labelPrimary;
     return Focus(
       focusNode: _node,
       onKeyEvent: _onKey,
-      onFocusChange: (bool focused) => setState(() => _focused = focused),
+      onFocusChange: (bool focused) {
+        setState(() => _focused = focused);
+        if (focused) ensureFocusVisible(context, alignment: 0.4);
+      },
       child: GestureDetector(
         onTap: widget.onSelect,
         child: Container(
@@ -572,24 +1001,19 @@ class _ToggleRow extends StatelessWidget {
   }
 }
 
-class _SmallButton extends StatefulWidget {
-  const _SmallButton({
-    super.key,
-    required this.icon,
-    required this.label,
-    required this.onSelect,
-  });
+/// One focusable franchise sibling inside the Related pane.
+class _RelatedCard extends StatefulWidget {
+  const _RelatedCard({super.key, required this.work, required this.onSelect});
 
-  final IconData icon;
-  final String label;
+  final RelatedWorkDto work;
   final VoidCallback onSelect;
 
   @override
-  State<_SmallButton> createState() => _SmallButtonState();
+  State<_RelatedCard> createState() => _RelatedCardState();
 }
 
-class _SmallButtonState extends State<_SmallButton> {
-  final FocusNode _node = FocusNode();
+class _RelatedCardState extends State<_RelatedCard> {
+  final FocusNode _node = FocusNode(debugLabel: 'player-related-card');
   bool _focused = false;
 
   @override
@@ -610,10 +1034,194 @@ class _SmallButtonState extends State<_SmallButton> {
   @override
   Widget build(BuildContext context) {
     final tokens = RedfruitTokens.of(context);
+    final l10n = AppLocalizations.of(context);
+    final RelatedWorkDto work = widget.work;
+    final int? season = work.seasonNumber;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Focus(
+        focusNode: _node,
+        onKeyEvent: _onKey,
+        onFocusChange: (bool focused) {
+          setState(() => _focused = focused);
+          if (focused) ensureFocusVisible(context, alignment: 0.4);
+        },
+        child: GestureDetector(
+          onTap: widget.onSelect,
+          child: AnimatedContainer(
+            duration: MediaQuery.disableAnimationsOf(context)
+                ? Duration.zero
+                : const Duration(milliseconds: 150),
+            padding: const EdgeInsets.all(8),
+            decoration: BoxDecoration(
+              color: _focused ? tokens.bgGrouped : Colors.transparent,
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(
+                color: _focused ? tokens.focusRim : Colors.transparent,
+                width: 2,
+              ),
+            ),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                _RelatedThumb(coverUrl: work.series.coverUrl),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      Text(
+                        work.series.title,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w500,
+                          color: tokens.labelPrimary,
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 4,
+                        children: <Widget>[
+                          if (season != null)
+                            _RelatedMetaPill(label: '$_seasonLabel $season'),
+                          if (work.series.episodeCount > 0)
+                            _RelatedMetaPill(
+                              label: l10n.detailTotalEpisodes(
+                                work.series.episodeCount,
+                              ),
+                            ),
+                          if (work.upcoming || work.series.upcoming)
+                            _RelatedMetaPill(label: l10n.detailUpcoming),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Small non-focusable status pill inside a related card.
+class _RelatedMetaPill extends StatelessWidget {
+  const _RelatedMetaPill({required this.label});
+
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = RedfruitTokens.of(context);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      decoration: BoxDecoration(
+        color: const Color(0x22FFFFFF),
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: Text(
+        label,
+        style: TextStyle(fontSize: 12, color: tokens.labelSecondary),
+      ),
+    );
+  }
+}
+
+/// Cover thumbnail of a franchise sibling, resolved through the image proxy.
+class _RelatedThumb extends ConsumerWidget {
+  const _RelatedThumb({required this.coverUrl});
+
+  final String coverUrl;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final tokens = RedfruitTokens.of(context);
+    return SizedBox(
+      width: 56,
+      height: 84,
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(8),
+        child: FutureBuilder<String>(
+          future: ref.read(bridgeProvider).imageProxyUrl(rawHttpsUrl: coverUrl),
+          builder: (BuildContext context, AsyncSnapshot<String> snapshot) {
+            final url = snapshot.data;
+            if (url == null || url.isEmpty) {
+              return ColoredBox(color: tokens.bgGrouped);
+            }
+            return Image.network(
+              url,
+              fit: BoxFit.cover,
+              cacheWidth: 168,
+              errorBuilder: (BuildContext _, Object _, StackTrace? _) =>
+                  ColoredBox(color: tokens.bgGrouped),
+            );
+          },
+        ),
+      ),
+    );
+  }
+}
+
+/// No localized "Season" key exists yet; kept here so the UI stays translatable.
+const String _seasonLabel = 'Season';
+
+class _SmallButton extends StatefulWidget {
+  const _SmallButton({
+    super.key,
+    required this.icon,
+    required this.label,
+    required this.onSelect,
+    this.focusNode,
+  });
+
+  final IconData icon;
+  final String label;
+  final VoidCallback onSelect;
+
+  /// Injected so a caller can move focus here (e.g. the related retry pill).
+  final FocusNode? focusNode;
+
+  @override
+  State<_SmallButton> createState() => _SmallButtonState();
+}
+
+class _SmallButtonState extends State<_SmallButton> {
+  FocusNode? _owned;
+  bool _focused = false;
+
+  FocusNode get _node => widget.focusNode ?? (_owned ??= FocusNode());
+
+  @override
+  void dispose() {
+    _owned?.dispose();
+    super.dispose();
+  }
+
+  KeyEventResult _onKey(FocusNode node, KeyEvent event) {
+    if (event is! KeyDownEvent) return KeyEventResult.ignored;
+    if (remoteActionFor(event.logicalKey) == RemoteAction.activate) {
+      widget.onSelect();
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = RedfruitTokens.of(context);
     return Focus(
       focusNode: _node,
       onKeyEvent: _onKey,
-      onFocusChange: (bool focused) => setState(() => _focused = focused),
+      onFocusChange: (bool focused) {
+        setState(() => _focused = focused);
+        if (focused) ensureFocusVisible(context, alignment: 0.4);
+      },
       child: GestureDetector(
         onTap: widget.onSelect,
         child: Container(

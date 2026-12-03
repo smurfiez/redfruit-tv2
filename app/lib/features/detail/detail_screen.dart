@@ -10,6 +10,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../core/bridge.dart';
+import '../../core/favorite_revision.dart';
 import '../../core/focus/remote_key_handler.dart';
 import '../../core/focus/tv_focus_scope.dart';
 import '../../core/session.dart';
@@ -41,6 +42,9 @@ class _DetailScreenState extends ConsumerState<DetailScreen> {
   final FocusNode _reserveNode = FocusNode(debugLabel: 'detail-reserve');
   final FocusNode _relatedNode = FocusNode(debugLabel: 'detail-related');
   final FocusNode _producerNode = FocusNode(debugLabel: 'detail-producer');
+  final FocusScopeNode _drawerScopeNode = FocusScopeNode(
+    debugLabel: 'detail-drawer-scope',
+  );
 
   _DetailDrawer? _drawer;
   bool _titleFocused = false;
@@ -62,6 +66,7 @@ class _DetailScreenState extends ConsumerState<DetailScreen> {
     _reserveNode.dispose();
     _relatedNode.dispose();
     _producerNode.dispose();
+    _drawerScopeNode.dispose();
     super.dispose();
   }
 
@@ -89,6 +94,17 @@ class _DetailScreenState extends ConsumerState<DetailScreen> {
 
   void _openDrawer(_DetailDrawer drawer) {
     setState(() => _drawer = drawer);
+    // Fallback entry point: the drawer's own autofocus (applied in the
+    // microtask after post-frame callbacks) normally lands on the close pill,
+    // so this request cannot steal it. It only matters when the drawer renders
+    // an empty box (no focusable child), where focus would otherwise stay on
+    // the now-excluded background.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _drawer == null) return;
+      if (!_drawerScopeNode.hasFocus) {
+        _drawerScopeNode.requestFocus();
+      }
+    });
   }
 
   void _closeDrawer() {
@@ -142,6 +158,37 @@ class _DetailScreenState extends ConsumerState<DetailScreen> {
     return KeyEventResult.ignored;
   }
 
+  /// Keeps D-pad focus from escaping the right-edge drawer: when traversal in
+  /// a direction finds no node inside the drawer, the press is swallowed, and
+  /// BACK closes the drawer (restoring the pill that opened it).
+  KeyEventResult _onDrawerScopeKey(FocusNode node, KeyEvent event) {
+    if (event is! KeyDownEvent) return KeyEventResult.ignored;
+    final action = remoteActionFor(event.logicalKey);
+    if (action == RemoteAction.back) {
+      _closeDrawer();
+      return KeyEventResult.handled;
+    }
+    final TraversalDirection? direction = switch (action) {
+      RemoteAction.left => TraversalDirection.left,
+      RemoteAction.right => TraversalDirection.right,
+      RemoteAction.up => TraversalDirection.up,
+      RemoteAction.down => TraversalDirection.down,
+      _ => null,
+    };
+    if (direction == null) return KeyEventResult.ignored;
+    final focus = FocusManager.instance.primaryFocus;
+    if (focus == null || !focus.ancestors.contains(node)) {
+      return KeyEventResult.ignored;
+    }
+    // `focusInDirection` already moved focus on success, so the event must be
+    // consumed either way: returning `ignored` here would bubble up to the
+    // MaterialApp shortcuts and traverse a SECOND time (one press, two moves),
+    // and a `false` return (no in-drawer neighbour) must be swallowed so focus
+    // never escapes the drawer to the detail body behind it.
+    focus.focusInDirection(direction);
+    return KeyEventResult.handled;
+  }
+
   // ---------------------------------------------------------------------------
   // Build
   // ---------------------------------------------------------------------------
@@ -149,29 +196,49 @@ class _DetailScreenState extends ConsumerState<DetailScreen> {
   @override
   Widget build(BuildContext context) {
     final state = ref.watch(detailControllerProvider(widget.seriesId));
+    // A favourite toggled in the player HUD (or anywhere else) refreshes the
+    // pill without reloading the whole screen.
+    ref.listen<int>(
+      favoriteRevisionProvider,
+      (int? previous, int next) =>
+          ref.read(detailControllerProvider(widget.seriesId).notifier)
+              .refreshFavorite(),
+    );
     final tokens = RedfruitTokens.of(context);
 
-    return Scaffold(
-      backgroundColor: tokens.bgBase,
-      body: Focus(
-        canRequestFocus: false,
-        skipTraversal: true,
-        onKeyEvent: _onRouteKey,
-        child: LayoutBuilder(
-          builder: (BuildContext context, BoxConstraints constraints) {
-            final baseHero = math.max(340.0, constraints.maxHeight * 0.44);
-            final heroHeight =
-                state.synopsisExpanded ? baseHero + 160 : baseHero;
-            return Stack(
-              children: <Widget>[
-                Positioned.fill(child: _buildBody(state, heroHeight)),
-                if (_drawer != null)
+    return PopScope(
+      canPop: _drawer == null,
+      onPopInvokedWithResult: (bool didPop, Object? result) {
+        if (didPop) return;
+        if (_drawer != null) _closeDrawer();
+      },
+      child: Scaffold(
+        backgroundColor: tokens.bgBase,
+        body: Focus(
+          canRequestFocus: false,
+          skipTraversal: true,
+          onKeyEvent: _onRouteKey,
+          child: LayoutBuilder(
+            builder: (BuildContext context, BoxConstraints constraints) {
+              final baseHero = math.max(340.0, constraints.maxHeight * 0.44);
+              final heroHeight =
+                  state.synopsisExpanded ? baseHero + 160 : baseHero;
+              return Stack(
+                children: <Widget>[
                   Positioned.fill(
-                    child: _buildDrawerLayer(constraints, state),
+                    child: ExcludeFocus(
+                      excluding: _drawer != null,
+                      child: _buildBody(state, heroHeight),
+                    ),
                   ),
-              ],
-            );
-          },
+                  if (_drawer != null)
+                    Positioned.fill(
+                      child: _buildDrawerLayer(constraints, state),
+                    ),
+                ],
+              );
+            },
+          ),
         ),
       ),
     );
@@ -470,22 +537,30 @@ class _DetailScreenState extends ConsumerState<DetailScreen> {
           top: 12,
           right: 12,
           bottom: 12,
-          child: SizedBox(
-            width: math.min(460.0, constraints.maxWidth - 80),
-            child: switch (drawer) {
-              _DetailDrawer.related => RelatedDrawer(
-                  seriesId: widget.seriesId,
-                  onClose: _closeDrawer,
-                ),
-              _DetailDrawer.producer => producer == null
-                  ? const SizedBox.shrink()
-                  : ProducerDrawer(
-                      producerId: producer.id,
-                      producerName: producer.name,
+          child: FocusScope(
+            node: _drawerScopeNode,
+            autofocus: true,
+            onKeyEvent: _onDrawerScopeKey,
+            child: FocusTraversalGroup(
+              policy: ReadingOrderTraversalPolicy(),
+              child: SizedBox(
+                width: math.min(460.0, constraints.maxWidth - 80),
+                child: switch (drawer) {
+                  _DetailDrawer.related => RelatedDrawer(
+                      seriesId: widget.seriesId,
                       onClose: _closeDrawer,
                     ),
-              null => const SizedBox.shrink(),
-            },
+                  _DetailDrawer.producer => producer == null
+                      ? const SizedBox.shrink()
+                      : ProducerDrawer(
+                          producerId: producer.id,
+                          producerName: producer.name,
+                          onClose: _closeDrawer,
+                        ),
+                  null => const SizedBox.shrink(),
+                },
+              ),
+            ),
           ),
         ),
       ],
@@ -663,7 +738,6 @@ class _HeroPoster extends ConsumerWidget {
                 url,
                 fit: BoxFit.cover,
                 cacheWidth: 400,
-                cacheHeight: 600,
                 errorBuilder: (BuildContext _, Object _, StackTrace? _) =>
                     const _PosterSkeleton(),
                 loadingBuilder: (

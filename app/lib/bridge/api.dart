@@ -97,6 +97,22 @@ Future<ActiveStreamDto> startStreamProxy({
   maxHeight: maxHeight,
 );
 
+Future<void> preloadStreamProxy({
+  required String videoId,
+  required int maxQuality,
+  required bool supportsHevc,
+  required int maxHeight,
+}) => RustLib.instance.api.crateApiPreloadStreamProxy(
+  videoId: videoId,
+  maxQuality: maxQuality,
+  supportsHevc: supportsHevc,
+  maxHeight: maxHeight,
+);
+
+/// Abort the running background preload (if any). Safe to call any time.
+Future<void> cancelStreamPreload() =>
+    RustLib.instance.api.crateApiCancelStreamPreload();
+
 Future<void> prewarmStreamProxy({
   required String videoId,
   required int maxQuality,

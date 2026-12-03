@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Home carousel state: paged feed, resume points, related works, live preview.
+// Home carousel state: paged feed, resume points and live preview.
 
 import 'dart:async';
 
@@ -17,9 +17,6 @@ import '../../di.dart';
 
 /// Lifecycle of the first catalog page.
 enum HomeFeedStatus { loading, ready, error }
-
-/// Lifecycle of the `relatedWorks` lookup for the focused drama.
-enum HomeRelatedStatus { idle, loading, ready, error }
 
 /// Where the user left a series, merged from Drift and the cloud.
 @immutable
@@ -53,37 +50,13 @@ class HomeResumePoint {
           other.totalEpisodes == totalEpisodes;
 
   @override
-  int get hashCode =>
-      Object.hash(episodeId, episodeIndex, positionMs, durationMs, totalEpisodes);
-}
-
-/// Related works for the focused drama, including the failure that retries it.
-@immutable
-class HomeRelatedState {
-  const HomeRelatedState({
-    this.status = HomeRelatedStatus.idle,
-    this.items = const <RelatedWorkDto>[],
-    this.seriesId,
-  });
-
-  final HomeRelatedStatus status;
-  final List<RelatedWorkDto> items;
-
-  /// Which drama the answer belongs to; stale answers are never published.
-  final String? seriesId;
-
-  bool get canRetry => status == HomeRelatedStatus.error;
-
-  @override
-  bool operator ==(Object other) =>
-      identical(this, other) ||
-      other is HomeRelatedState &&
-          other.status == status &&
-          other.seriesId == seriesId &&
-          listEquals(other.items, items);
-
-  @override
-  int get hashCode => Object.hash(status, seriesId, Object.hashAll(items));
+  int get hashCode => Object.hash(
+    episodeId,
+    episodeIndex,
+    positionMs,
+    durationMs,
+    totalEpisodes,
+  );
 }
 
 /// Everything the Home screen renders.
@@ -98,8 +71,6 @@ class HomeState {
     this.loadingMore = false,
     this.errorMessage,
     this.resume,
-    this.favorite = false,
-    this.related = const HomeRelatedState(),
     this.playerState = PlayerLifecycle.idle,
     this.hasPreview = false,
     this.previewOpened = false,
@@ -120,12 +91,7 @@ class HomeState {
   /// Resume point for the focused drama, when one exists locally or in cloud.
   final HomeResumePoint? resume;
 
-  /// Whether the focused drama is favourited.
-  final bool favorite;
-
-  final HomeRelatedState related;
-
-  /// Mirrors the preview player so the synopsis can hide while video plays.
+  /// Mirrors the preview player so the hero surface can show video.
   final PlayerLifecycle playerState;
 
   /// A stream proxy token is live for the focused drama.
@@ -153,8 +119,6 @@ class HomeState {
     bool clearError = false,
     HomeResumePoint? resume,
     bool clearResume = false,
-    bool? favorite,
-    HomeRelatedState? related,
     PlayerLifecycle? playerState,
     bool? hasPreview,
     bool? previewOpened,
@@ -168,8 +132,6 @@ class HomeState {
       loadingMore: loadingMore ?? this.loadingMore,
       errorMessage: clearError ? null : (errorMessage ?? this.errorMessage),
       resume: clearResume ? null : (resume ?? this.resume),
-      favorite: favorite ?? this.favorite,
-      related: related ?? this.related,
       playerState: playerState ?? this.playerState,
       hasPreview: hasPreview ?? this.hasPreview,
       previewOpened: previewOpened ?? this.previewOpened,
@@ -188,28 +150,24 @@ class HomeState {
           other.loadingMore == loadingMore &&
           other.errorMessage == errorMessage &&
           other.resume == resume &&
-          other.favorite == favorite &&
-          other.related == related &&
           other.playerState == playerState &&
           other.hasPreview == hasPreview &&
           other.previewOpened == previewOpened;
 
   @override
   int get hashCode => Object.hash(
-        Object.hashAll(items),
-        index,
-        status,
-        page,
-        hasMore,
-        loadingMore,
-        errorMessage,
-        resume,
-        favorite,
-        related,
-        playerState,
-        hasPreview,
-        previewOpened,
-      );
+    Object.hashAll(items),
+    index,
+    status,
+    page,
+    hasMore,
+    loadingMore,
+    errorMessage,
+    resume,
+    playerState,
+    hasPreview,
+    previewOpened,
+  );
 }
 
 /// Drives the Home carousel: catalog paging, resume, previews and history.
@@ -237,7 +195,6 @@ class HomeController extends StateNotifier<HomeState> {
 
   int _feedGeneration = 0;
   int _previewGeneration = 0;
-  int _relatedGeneration = 0;
   bool _feedInFlight = false;
   bool _disposed = false;
   bool _refDisposed = false;
@@ -250,7 +207,7 @@ class HomeController extends StateNotifier<HomeState> {
   /// How long Left/Right moves settle before kicking off `startStreamProxy`.
   static const Duration previewDebounce = Duration(milliseconds: 250);
 
-  /// How long the focused drama must stay put before loading related works.
+  /// How long the focused drama must stay put before related works/prewarm.
   static const Duration dwell = Duration(milliseconds: 400);
 
   /// How often a ready preview writes its checkpoint.
@@ -334,12 +291,7 @@ class HomeController extends StateNotifier<HomeState> {
     if (_feedInFlight) return;
     _feedInFlight = true;
     final generation = ++_feedGeneration;
-    _publish(
-      state.copyWith(
-        status: HomeFeedStatus.loading,
-        clearError: true,
-      ),
-    );
+    _publish(state.copyWith(status: HomeFeedStatus.loading, clearError: true));
     CatalogPageDto? page;
     Object? failure;
     try {
@@ -403,6 +355,43 @@ class HomeController extends StateNotifier<HomeState> {
     }
   }
 
+  /// Jumps straight to [index] (phone reels swipe, page controller callback).
+  ///
+  /// No-op when the feed is empty or the index is already focused, so a
+  /// PageView that echoes the current page never re-enters it.
+  void selectIndex(int index) {
+    if (state.items.isEmpty) return;
+    final target = index.clamp(0, state.items.length - 1);
+    if (target == state.index) return;
+    unawaited(_enterIndex(target, debouncePreview: true));
+  }
+
+  /// Re-fetches page 1 and returns to the first drama (pull-to-refresh).
+  Future<void> refreshFeed() async {
+    // A previous load that never settled must not block the new one.
+    _feedInFlight = false;
+    if (state.items.isNotEmpty && state.index != 0) {
+      _publish(state.copyWith(index: 0));
+    }
+    await _loadFirstPage();
+  }
+
+  /// Phone reels: the shared surface tap toggles the preview play state.
+  Future<void> togglePreviewPlayPause() async {
+    if (state.playerState == PlayerLifecycle.playing) {
+      await _player.pause();
+      return;
+    }
+    if (state.previewOpened) {
+      await _player.play();
+      return;
+    }
+    final stream = _activeStream;
+    if (stream != null) {
+      await _openPreview(stream.url, state.resume, _previewGeneration);
+    }
+  }
+
   /// Moves the carousel one drama to the right (no wrap-around).
   void nextDrama() => _moveBy(1);
 
@@ -456,8 +445,6 @@ class HomeController extends StateNotifier<HomeState> {
       state.copyWith(
         index: target,
         clearResume: true,
-        favorite: false,
-        related: const HomeRelatedState(),
         playerState: switchingDrama ? PlayerLifecycle.idle : state.playerState,
         hasPreview: false,
         previewOpened: false,
@@ -465,7 +452,6 @@ class HomeController extends StateNotifier<HomeState> {
     );
 
     unawaited(_maybeFetchNextPage(target));
-    unawaited(_loadFavorite(card, generation));
 
     final localResume = await _resolveLocalResume(card);
     if (_disposed || generation != _previewGeneration) return;
@@ -479,7 +465,9 @@ class HomeController extends StateNotifier<HomeState> {
     if (debouncePreview) {
       unawaited(
         _refreshCloudResume(card, localResume, generation).then((updated) {
-          if (updated != null && !_disposed && generation == _previewGeneration) {
+          if (updated != null &&
+              !_disposed &&
+              generation == _previewGeneration) {
             activeResume = updated;
           }
         }),
@@ -493,7 +481,11 @@ class HomeController extends StateNotifier<HomeState> {
     }
 
     // Initial load: check cloud resume if signed in, then start immediately.
-    final cloudResume = await _refreshCloudResume(card, localResume, generation);
+    final cloudResume = await _refreshCloudResume(
+      card,
+      localResume,
+      generation,
+    );
     if (_disposed || generation != _previewGeneration) return;
     if (cloudResume != null) activeResume = cloudResume;
     await _startPreview(card, activeResume, generation);
@@ -502,14 +494,8 @@ class HomeController extends StateNotifier<HomeState> {
   }
 
   // ---------------------------------------------------------------------------
-  // Resume + favourites
+  // Resume
   // ---------------------------------------------------------------------------
-
-  Future<void> _loadFavorite(SeriesCardDto card, int generation) async {
-    final favorite = await _resolveFavorite(card);
-    if (_disposed || generation != _previewGeneration) return;
-    _publish(state.copyWith(favorite: favorite));
-  }
 
   Future<HomeResumePoint?> _resolveLocalResume(SeriesCardDto card) async {
     var stamp = -1;
@@ -568,114 +554,37 @@ class HomeController extends StateNotifier<HomeState> {
     return best;
   }
 
-  Future<bool> _resolveFavorite(SeriesCardDto card) async {
-    try {
-      final rows = await _database.favorites();
-      if (rows.any((LocalFavorite row) => row.seriesId == card.id)) return true;
-    } catch (_) {
-      // Fall through to the cloud answer.
-    }
-    final credentials = _ref.read(sessionProvider).credentialsJson;
-    if (credentials == null) return false;
-    try {
-      final cloud = await _bridge.cloudFavorites(credentialsJson: credentials);
-      return cloud.any((SeriesCardDto item) => item.id == card.id);
-    } catch (_) {
-      return false;
-    }
-  }
-
-  /// Adds or removes the focused drama, mirroring the row into Drift.
-  Future<void> toggleFavorite() async {
-    final card = state.current;
-    if (card == null) return;
-    final add = !state.favorite;
-    final credentials = _ref.read(sessionProvider).credentialsJson;
-    try {
-      if (credentials != null) {
-        await _bridge.setCloudFavorite(
-          credentialsJson: credentials,
-          seriesId: card.id,
-          add: add,
-        );
-      }
-      if (add) {
-        await _database.addFavorite(
-          seriesId: card.id,
-          title: card.title,
-          coverUrl: card.coverUrl,
-          badge: card.badge,
-          episodeCount: card.episodeCount,
-        );
-      } else {
-        await _database.removeFavorite(card.id);
-      }
-      _publish(state.copyWith(favorite: add));
-    } catch (_) {
-      // Keep the previous state so the capsule never lies about the account.
-    }
-  }
-
   // ---------------------------------------------------------------------------
-  // Related works
+  // Preview prewarm
   // ---------------------------------------------------------------------------
 
   void _scheduleDwell(SeriesCardDto card, int generation) {
     _dwellTimer?.cancel();
-    final relatedGeneration = ++_relatedGeneration;
     _dwellTimer = Timer(dwell, () {
       if (_disposed || generation != _previewGeneration) return;
-      unawaited(_fetchRelated(card.id, relatedGeneration));
+      unawaited(_prewarmAdjacent(generation));
     });
   }
 
-  /// Re-queries related works after a retryable failure.
-  void retryRelated() {
-    final card = state.current;
-    if (card == null) return;
-    final generation = ++_relatedGeneration;
-    unawaited(_fetchRelated(card.id, generation));
-  }
-
-  Future<void> _fetchRelated(String seriesId, int generation) async {
-    _publish(
-      state.copyWith(
-        related: HomeRelatedState(
-          status: HomeRelatedStatus.loading,
-          seriesId: seriesId,
-        ),
-      ),
-    );
-    try {
-      final items = await _bridge.relatedWorks(seriesId: seriesId);
-      if (_disposed ||
-          generation != _relatedGeneration ||
-          state.current?.id != seriesId) {
-        return;
+  Future<void> _prewarmAdjacent(int generation) async {
+    final settings = _ref.read(settingsProvider);
+    final probe = await _probe();
+    if (_disposed || generation != _previewGeneration) return;
+    final candidates = <SeriesCardDto?>[state.nextDrama, state.previousDrama];
+    for (final candidate in candidates) {
+      final videoId = candidate?.firstEpisodeId;
+      if (candidate == null || videoId == null || videoId.isEmpty) continue;
+      if (_disposed || generation != _previewGeneration) return;
+      try {
+        await _bridge.prewarmStreamProxy(
+          videoId: videoId,
+          maxQuality: settings.defaultQuality,
+          supportsHevc: probe.supportsHevc,
+          maxHeight: 1080,
+        );
+      } catch (_) {
+        // Warming is speculative; failures must stay invisible.
       }
-      _publish(
-        state.copyWith(
-          related: HomeRelatedState(
-            status: HomeRelatedStatus.ready,
-            items: items,
-            seriesId: seriesId,
-          ),
-        ),
-      );
-    } catch (_) {
-      if (_disposed ||
-          generation != _relatedGeneration ||
-          state.current?.id != seriesId) {
-        return;
-      }
-      _publish(
-        state.copyWith(
-          related: HomeRelatedState(
-            status: HomeRelatedStatus.error,
-            seriesId: seriesId,
-          ),
-        ),
-      );
     }
   }
 
@@ -728,12 +637,11 @@ class HomeController extends StateNotifier<HomeState> {
     }
 
     final previous = _activeStream;
-    _activeStream =
-        stream == null ? null : (token: stream.token, url: stream.localUrl);
+    _activeStream = stream == null
+        ? null
+        : (token: stream.token, url: stream.localUrl);
     if (previous != null) unawaited(_stopStream(previous.token));
-    _publish(
-      state.copyWith(hasPreview: stream != null, previewOpened: false),
-    );
+    _publish(state.copyWith(hasPreview: stream != null, previewOpened: false));
     if (stream == null || !settings.homeAutoPlay) {
       _setPreviewTransitioning(false);
       return;
@@ -756,36 +664,6 @@ class HomeController extends StateNotifier<HomeState> {
     if (generation == _previewGeneration) {
       _setPreviewTransitioning(false);
     }
-  }
-
-  /// Opens (or re-opens) the focused drama: OK on the hero when paused,
-  /// or after the `homeAutoPlay` poster has been waiting for a press.
-  Future<void> activatePreview() async {
-    final card = state.current;
-    if (card == null) return;
-    final stream = _activeStream;
-    final generation = _previewGeneration;
-    if (stream != null) {
-      await _openPreview(stream.url, state.resume, generation);
-      return;
-    }
-    await _restartPreview();
-  }
-
-  /// Rebuilds the stream for the focused drama after a player or proxy error.
-  Future<void> _restartPreview() async {
-    final card = state.current;
-    if (card == null) return;
-    final generation = ++_previewGeneration;
-    _dwellTimer?.cancel();
-    _dwellTimer = null;
-    final previous = _activeStream;
-    _activeStream = null;
-    if (previous != null) unawaited(_stopStream(previous.token));
-    _publish(state.copyWith(hasPreview: false, previewOpened: false));
-    await _startPreview(card, state.resume, generation);
-    if (_disposed || generation != _previewGeneration) return;
-    _scheduleDwell(card, generation);
   }
 
   Future<void> _stopStream(String token) async {
@@ -943,7 +821,6 @@ class HomeController extends StateNotifier<HomeState> {
 }
 
 /// The Home screen's state; created once per screen and detached on dispose.
-final homeControllerProvider =
-    StateNotifierProvider<HomeController, HomeState>(
+final homeControllerProvider = StateNotifierProvider<HomeController, HomeState>(
   (Ref ref) => HomeController(ref),
 );

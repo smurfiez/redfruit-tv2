@@ -412,7 +412,6 @@ class _Avatar extends ConsumerWidget {
                     proxied,
                     fit: BoxFit.cover,
                     cacheWidth: 264,
-                    cacheHeight: 264,
                     errorBuilder: (_, _, _) =>
                         ColoredBox(color: tokens.bgGrouped, child: placeholder),
                   );

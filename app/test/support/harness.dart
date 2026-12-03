@@ -8,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:redfruit_tv/core/codec_probe.dart';
 import 'package:redfruit_tv/core/fake_bridge.dart';
+import 'package:redfruit_tv/core/form_factor.dart';
 import 'package:redfruit_tv/core/player/fake_player_controller.dart';
 import 'package:redfruit_tv/core/player/player_factory.dart';
 import 'package:redfruit_tv/data/database.dart';
@@ -32,13 +33,14 @@ class TestHarness {
     FakeCodecProbe? codecProbe,
     List<Override> extraOverrides = const <Override>[],
     this.locale = 'en',
-  })  : bridge = bridge ?? FakeBridge(),
-        player = player ?? FakePlayerController(),
-        database = database ?? AppDatabase.memory(),
-        secureStore = secureStore ?? InMemorySecureStore(),
-        settingsStore = SettingsStore(MapSettingsPersistence(preferences)),
-        codecProbe = codecProbe ?? FakeCodecProbe(),
-        extraOverrides = List<Override>.of(extraOverrides);
+    this.formFactor = AppFormFactor.tv,
+  }) : bridge = bridge ?? FakeBridge(),
+       player = player ?? FakePlayerController(),
+       database = database ?? AppDatabase.memory(),
+       secureStore = secureStore ?? InMemorySecureStore(),
+       settingsStore = SettingsStore(MapSettingsPersistence(preferences)),
+       codecProbe = codecProbe ?? FakeCodecProbe(),
+       extraOverrides = List<Override>.of(extraOverrides);
 
   final FakeBridge bridge;
   final FakePlayerController player;
@@ -49,18 +51,22 @@ class TestHarness {
   final List<Override> extraOverrides;
   final String locale;
 
+  /// Which shell the pumped screen believes it runs in. Defaults to [tv] so
+  /// every existing 10-foot test is unchanged.
+  final AppFormFactor formFactor;
+
   late ProviderContainer container;
 
   /// The widget rendered by the root route; [show] swaps it (and disposes the
   /// previous screen, which is how dispose-safety is tested).
-  final ValueNotifier<Widget> screenSlot =
-      ValueNotifier<Widget>(const SizedBox.shrink());
+  final ValueNotifier<Widget> screenSlot = ValueNotifier<Widget>(
+    const SizedBox.shrink(),
+  );
 
   /// Every route the screen navigated to, in order.
   final List<Uri> navigations = <Uri>[];
 
-  Uri? get lastLocation =>
-      navigations.isEmpty ? null : navigations.last;
+  Uri? get lastLocation => navigations.isEmpty ? null : navigations.last;
 
   String? get lastPath => lastLocation?.path;
 
@@ -72,14 +78,15 @@ class TestHarness {
       navigations.any((Uri uri) => uri.path == path);
 
   List<Override> get overrides => <Override>[
-        bridgeProvider.overrideWithValue(bridge),
-        playerControllerProvider.overrideWithValue(player),
-        databaseProvider.overrideWithValue(database),
-        secureStoreProvider.overrideWithValue(secureStore),
-        settingsStoreProvider.overrideWithValue(settingsStore),
-        codecProbeProvider.overrideWithValue(codecProbe),
-        ...extraOverrides,
-      ];
+    bridgeProvider.overrideWithValue(bridge),
+    playerControllerProvider.overrideWithValue(player),
+    databaseProvider.overrideWithValue(database),
+    secureStoreProvider.overrideWithValue(secureStore),
+    settingsStoreProvider.overrideWithValue(settingsStore),
+    codecProbeProvider.overrideWithValue(codecProbe),
+    formFactorProvider.overrideWithValue(formFactor),
+    ...extraOverrides,
+  ];
 
   /// Pumps [screen] and settles every animation.
   Future<void> pump(
@@ -103,10 +110,7 @@ class TestHarness {
             builder: (context, child, _) => child,
           ),
         ),
-        GoRoute(
-          path: '/:first',
-          builder: (context, state) => _capture(state),
-        ),
+        GoRoute(path: '/:first', builder: (context, state) => _capture(state)),
         GoRoute(
           path: '/:first/:second',
           builder: (context, state) => _capture(state),
@@ -138,6 +142,19 @@ class TestHarness {
       ),
     );
     if (settle) await tester.pumpAndSettle();
+  }
+
+  /// Pumps [screen] at iPhone 16 Pro logical size (393x852).
+  ///
+  /// Pair with `TestHarness(formFactor: AppFormFactor.mobile)` when the screen
+  /// reads the form factor.
+  Future<void> pumpMobile(
+    WidgetTester tester,
+    Widget screen, {
+    Size size = const Size(393, 852),
+    bool settle = true,
+  }) {
+    return pump(tester, screen, size: size, settle: settle);
   }
 
   /// Replaces the pumped screen, disposing the previous one.

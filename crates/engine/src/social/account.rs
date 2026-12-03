@@ -17,6 +17,8 @@ pub struct AccountProfile {
     pub user_id: String,
     pub biz_user_id: String,
     pub name: String,
+    #[serde(default)]
+    pub avatar_url: String,
 }
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -103,6 +105,10 @@ impl<'de> serde::Deserialize<'de> for QrStatus {
 /// Base host for the web passport (QR login lives here, not on the API host).
 pub const PASSPORT_BASE: &str = "https://hongguoduanju.com";
 
+/// Web passport application id required by `get_qrcode`, `check_qrconnect`,
+/// and `/passport/account/info/v2/`.
+pub const PASSPORT_WEB_AID: &str = "803683";
+
 /// Where the QR image/landing page for a freshly minted token can be fetched.
 const QR_PAGE: &str = "/passport/web/qrcode/";
 
@@ -117,10 +123,10 @@ pub async fn qr_begin_at(
     base: &str,
 ) -> Result<QrSession, EngineError> {
     let base = base.trim_end_matches('/');
+    let next = format!("{base}/");
     let url = format!(
-        "{}/passport/web/get_qrcode/?next={}/",
-        base,
-        urlencoding::encode(base)
+        "{base}/passport/web/get_qrcode/?aid={PASSPORT_WEB_AID}&next={}&account_sdk_source=web",
+        urlencoding::encode(&next)
     );
     let fetch = crate::scope::RequestScope::foreground()
         .sign_and_fetch_with(client, &url, None, &[])
@@ -136,56 +142,159 @@ pub fn parse_qr_begin(body: &str, base: &str) -> Result<QrSession, EngineError> 
     let pick = |keys: &[&str]| -> Option<String> {
         keys.iter()
             .find_map(|k| data.get(*k).and_then(|v| v.as_str()))
+            .filter(|s| !s.is_empty())
             .map(str::to_string)
     };
-    let token = pick(&["token", "qrcode_token", "qr_token"]).ok_or_else(|| {
-        EngineError::InvalidModel(
-            format!(
+    let token = match pick(&["token", "qrcode_token", "qr_token"]) {
+        Some(token) => token,
+        None => {
+            let error_code = data
+                .get("error_code")
+                .or_else(|| value.get("error_code"))
+                .and_then(|v| v.as_i64())
+                .unwrap_or(0);
+            if error_code != 0 {
+                let description = data
+                    .get("description")
+                    .or_else(|| value.get("description"))
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
+                return Err(EngineError::InvalidModel(if description.is_empty() {
+                    format!(
+                        "qr begin payload has no token (error_code: {error_code}, keys: {})",
+                        keys_of(data)
+                    )
+                } else {
+                    format!(
+                        "qr begin payload has no token (error_code: {error_code}, description: {description}, keys: {})",
+                        keys_of(data)
+                    )
+                }));
+            }
+            return Err(EngineError::InvalidModel(format!(
                 "qr begin payload has no token (keys: {})",
                 keys_of(data)
-            ),
-        )
-    })?;
-    let qrcode = pick(&["qrcode", "qrcode_url", "url"]).unwrap_or_default();
-    let qr_url = if qrcode.starts_with("http") {
-        qrcode
-    } else {
-        let base = base.trim_end_matches('/');
-        format!("{base}{QR_PAGE}?token={}", urlencoding::encode(&token))
+            )));
+        }
     };
-    let expires_in = data
-        .get("expires_in")
-        .or_else(|| data.get("expire_time"))
-        .and_then(|v| v.as_u64())
-        .unwrap_or(120);
+    let qr_url = ["qrcode_index_url", "qrcode_url", "url", "qrcode"]
+        .iter()
+        .filter_map(|k| data.get(*k).and_then(|v| v.as_str()))
+        .find(|s| s.starts_with("http"))
+        .map(str::to_string)
+        .unwrap_or_else(|| {
+            let base = base.trim_end_matches('/');
+            format!("{base}{QR_PAGE}?token={}", urlencoding::encode(&token))
+        });
+    let expires_at_ms = if let Some(expires_in) = data.get("expires_in").and_then(|v| v.as_u64()) {
+        now_ms().saturating_add(expires_in.saturating_mul(1000))
+    } else if let Some(expire_time) = data.get("expire_time").and_then(|v| v.as_u64()) {
+        if expire_time >= 1_000_000_000 {
+            expire_time.saturating_mul(1000)
+        } else {
+            now_ms().saturating_add(expire_time.saturating_mul(1000))
+        }
+    } else {
+        now_ms().saturating_add(120_000)
+    };
     Ok(QrSession {
         app_auth_url: format!("{}/passport/web/check_qrconnect/", base.trim_end_matches('/')),
         session_token: token,
         qr_url,
-        expires_at_ms: now_ms().saturating_add(expires_in.saturating_mul(1000)),
+        expires_at_ms,
     })
 }
 
 /// Poll a QR session against `base`.
 ///
-/// A redirect carrying session cookies means the user authorized the login; the
-/// cookies become the credentials blob the cloud endpoints consume. Pending,
-/// scanned, expired and rejected are read from the JSON status.
+/// Both an HTTP 302 redirect carrying session cookies and an HTTP 200 JSON
+/// `"confirmed"` payload (following `redirect_url` up to 5 hops) authorize the
+/// login; the merged cookies become the credentials blob the cloud endpoints
+/// consume. Pending, scanned, expired and rejected are read from the JSON
+/// status.
 pub async fn qr_poll_at(
     client: &crate::http::HttpClient,
     base: &str,
     session_token: &str,
 ) -> Result<QrStatus, EngineError> {
     let base = base.trim_end_matches('/');
+    let next = format!("{base}/");
     let url = format!(
-        "{}/passport/web/check_qrconnect/?token={}",
-        base,
-        urlencoding::encode(session_token)
+        "{base}/passport/web/check_qrconnect/?aid={PASSPORT_WEB_AID}&next={}&account_sdk_source=web&token={}",
+        urlencoding::encode(&next),
+        urlencoding::encode(session_token),
     );
     let fetch = crate::scope::RequestScope::foreground()
         .sign_and_fetch_with(client, &url, None, &[])
         .await?;
-    parse_qr_poll(&fetch.text, &fetch.set_cookies, fetch.status, fetch.location.is_some())
+    if fetch.status == 410 {
+        return Ok(QrStatus::Expired);
+    }
+
+    let mut cookies = std::collections::BTreeMap::new();
+    merge_set_cookies(&mut cookies, &fetch.set_cookies);
+
+    let json_status = extract_json_status(&fetch.text);
+    let is_confirmed = matches!(json_status.as_deref(), Some("confirmed") | Some("4"));
+    let redirect_url = if is_confirmed {
+        extract_redirect_url(&fetch.text)
+    } else {
+        None
+    };
+
+    let mut next_hop = fetch.location.clone().or(redirect_url);
+    let mut current_url = url;
+    let mut redirected = fetch.location.is_some();
+
+    for _ in 0..5 {
+        let Some(location) = next_hop.take() else {
+            break;
+        };
+        let resolved = resolve_redirect_url(&current_url, &location, base)?;
+        let cookie_str = format_cookie_map(&cookies);
+        let headers: Vec<(String, String)> = if cookie_str.is_empty() {
+            Vec::new()
+        } else {
+            vec![("Cookie".to_string(), cookie_str)]
+        };
+        match crate::scope::RequestScope::foreground()
+            .sign_and_fetch_with(client, &resolved, None, &headers)
+            .await
+        {
+            Ok(hop) => {
+                merge_set_cookies(&mut cookies, &hop.set_cookies);
+                if hop.location.is_some() {
+                    redirected = true;
+                }
+                current_url = resolved;
+                next_hop = hop.location;
+            }
+            Err(err) => {
+                if !cookies.is_empty() {
+                    break;
+                }
+                return Err(err);
+            }
+        }
+    }
+
+    let merged_cookie_header = format_cookie_map(&cookies);
+    if (redirected || is_confirmed) && !merged_cookie_header.is_empty() {
+        return Ok(QrStatus::Authorized {
+            credentials_json: serde_json::json!({ "cookie": merged_cookie_header }).to_string(),
+        });
+    }
+    if is_confirmed {
+        return Err(EngineError::InvalidModel(
+            "qr poll confirmed without session cookies".into(),
+        ));
+    }
+
+    let merged_set_cookies: Vec<String> = cookies
+        .iter()
+        .map(|(name, value)| format!("{name}={value}"))
+        .collect();
+    parse_qr_poll(&fetch.text, &merged_set_cookies, fetch.status, redirected)
 }
 
 /// Map a `check_qrconnect` response onto a [`QrStatus`].
@@ -207,24 +316,98 @@ pub fn parse_qr_poll(
     }
     let value: serde_json::Value = serde_json::from_str(body).unwrap_or_default();
     let data = value.get("data").unwrap_or(&value);
-    let token = data
-        .get("status")
+    let token = extract_json_status_from_value(&value);
+    match token.as_deref() {
+        Some("0") | Some("new") => Ok(QrStatus::Pending),
+        Some("1") | Some("scanned") => Ok(QrStatus::Scanned),
+        Some("2") | Some("expired") | Some("5") => Ok(QrStatus::Expired),
+        Some("3") | Some("rejected") | Some("refused") | Some("cancel") | Some("canceled") => {
+            Ok(QrStatus::Rejected)
+        }
+        Some("confirmed") | Some("4") => {
+            if cookies.is_empty() {
+                Err(EngineError::InvalidModel(
+                    "qr poll confirmed without session cookies".into(),
+                ))
+            } else {
+                Ok(QrStatus::Authorized {
+                    credentials_json: serde_json::json!({ "cookie": cookies }).to_string(),
+                })
+            }
+        }
+        None => {
+            let error_code = data
+                .get("error_code")
+                .or_else(|| value.get("error_code"))
+                .and_then(|v| v.as_i64())
+                .unwrap_or(0);
+            if error_code != 0 {
+                let description = data
+                    .get("description")
+                    .or_else(|| value.get("description"))
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
+                let desc_lower = description.to_ascii_lowercase();
+                if desc_lower.contains("expire")
+                    || description.contains("过期")
+                    || description.contains("超时")
+                    || description.contains("失效")
+                {
+                    return Ok(QrStatus::Expired);
+                }
+                return Err(EngineError::InvalidModel(if description.is_empty() {
+                    format!("qr poll failed (error_code: {error_code})")
+                } else {
+                    format!(
+                        "qr poll failed (error_code: {error_code}, description: {description})"
+                    )
+                }));
+            }
+            Ok(QrStatus::Pending)
+        }
+        Some(other) => Err(EngineError::InvalidModel(format!(
+            "unrecognised qr status {other}"
+        ))),
+    }
+}
+
+fn extract_json_status(body: &str) -> Option<String> {
+    let value: serde_json::Value = serde_json::from_str(body).ok()?;
+    extract_json_status_from_value(&value)
+}
+
+fn extract_json_status_from_value(value: &serde_json::Value) -> Option<String> {
+    let data = value.get("data").unwrap_or(value);
+    data.get("status")
         .or_else(|| data.get("state"))
         .or_else(|| value.get("status"))
         .and_then(|v| {
             v.as_u64()
                 .map(|n| n.to_string())
-                .or_else(|| v.as_str().map(str::to_string))
-        });
-    match token.as_deref() {
-        None | Some("0") | Some("new") => Ok(QrStatus::Pending),
-        Some("1") | Some("scanned") => Ok(QrStatus::Scanned),
-        Some("2") | Some("expired") => Ok(QrStatus::Expired),
-        Some("3") | Some("rejected") => Ok(QrStatus::Rejected),
-        Some(other) => Err(EngineError::InvalidModel(format!(
-            "unrecognised qr status {other}"
-        ))),
-    }
+                .or_else(|| v.as_str().map(|s| s.trim().to_ascii_lowercase()))
+        })
+        .filter(|s| !s.is_empty())
+}
+
+fn extract_redirect_url(body: &str) -> Option<String> {
+    let value: serde_json::Value = serde_json::from_str(body).ok()?;
+    let data = value.get("data").unwrap_or(&value);
+    data.get("redirect_url")
+        .or_else(|| value.get("redirect_url"))
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+}
+
+fn resolve_redirect_url(current_url: &str, location: &str, base: &str) -> Result<String, EngineError> {
+    let base_url = url::Url::parse(current_url)
+        .or_else(|_| url::Url::parse(base))
+        .map_err(|e| EngineError::InvalidModel(format!("invalid redirect base url: {e}")))?;
+    base_url
+        .join(location)
+        .map(|u| u.to_string())
+        .map_err(|e| EngineError::InvalidModel(format!("invalid redirect location {location}: {e}")))
 }
 
 fn keys_of(value: &serde_json::Value) -> String {
@@ -234,19 +417,34 @@ fn keys_of(value: &serde_json::Value) -> String {
         .unwrap_or_else(|| "<not an object>".into())
 }
 
-fn cookie_header(set_cookies: &[String]) -> String {
-    set_cookies
-        .iter()
-        .filter_map(|raw| {
-            let pair = raw.split(';').next()?.trim();
-            let (name, value) = pair.split_once('=')?;
-            if name.is_empty() || value.is_empty() {
-                return None;
-            }
-            Some(format!("{name}={value}"))
-        })
+fn merge_set_cookies(jar: &mut std::collections::BTreeMap<String, String>, set_cookies: &[String]) {
+    for raw in set_cookies {
+        let Some(pair) = raw.split(';').next().map(str::trim) else {
+            continue;
+        };
+        let Some((name, value)) = pair.split_once('=') else {
+            continue;
+        };
+        let name = name.trim();
+        let value = value.trim();
+        if name.is_empty() || value.is_empty() {
+            continue;
+        }
+        jar.insert(name.to_string(), value.to_string());
+    }
+}
+
+fn format_cookie_map(jar: &std::collections::BTreeMap<String, String>) -> String {
+    jar.iter()
+        .map(|(name, value)| format!("{name}={value}"))
         .collect::<Vec<_>>()
         .join("; ")
+}
+
+fn cookie_header(set_cookies: &[String]) -> String {
+    let mut jar = std::collections::BTreeMap::new();
+    merge_set_cookies(&mut jar, set_cookies);
+    format_cookie_map(&jar)
 }
 
 fn now_ms() -> u64 {
@@ -263,6 +461,72 @@ pub fn profile(body: &str) -> Result<AccountProfile, EngineError> {
         user_id: j.get("user_id").and_then(|v| v.as_str()).unwrap_or("").to_string(),
         biz_user_id: j.get("biz_user_id").and_then(|v| v.as_str()).unwrap_or("").to_string(),
         name: j.get("name").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+        avatar_url: j.get("avatar_url").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+    })
+}
+
+/// Parse a `/passport/account/info/v2/` JSON body.
+pub fn parse_passport_profile(body: &str) -> Result<AccountProfile, EngineError> {
+    let j: serde_json::Value = serde_json::from_str(body)
+        .map_err(|_| EngineError::InvalidModel("passport profile is not JSON".into()))?;
+    let data = j.get("data").unwrap_or(&j);
+    let error_code = data
+        .get("error_code")
+        .or_else(|| j.get("error_code"))
+        .and_then(|v| v.as_i64())
+        .unwrap_or(0);
+    if error_code != 0 {
+        let description = data
+            .get("description")
+            .or_else(|| j.get("description"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
+        return Err(EngineError::InvalidModel(if description.is_empty() {
+            format!("passport profile failed (error_code: {error_code})")
+        } else {
+            format!(
+                "passport profile failed (error_code: {error_code}, description: {description})"
+            )
+        }));
+    }
+    let user_id = data
+        .get("user_id_str")
+        .and_then(|v| v.as_str())
+        .map(str::to_string)
+        .or_else(|| {
+            data.get("user_id").and_then(|v| {
+                v.as_str()
+                    .map(str::to_string)
+                    .or_else(|| v.as_u64().map(|n| n.to_string()))
+            })
+        })
+        .unwrap_or_default();
+    if user_id.is_empty() || user_id == "0" {
+        return Err(EngineError::InvalidModel(
+            "passport profile has no user_id".into(),
+        ));
+    }
+    let name = data
+        .get("screen_name")
+        .or_else(|| data.get("name"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    let avatar_url = data
+        .get("avatar_url")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    let biz_user_id = data
+        .get("biz_user_id")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    Ok(AccountProfile {
+        user_id,
+        biz_user_id,
+        name,
+        avatar_url,
     })
 }
 

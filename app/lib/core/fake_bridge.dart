@@ -150,6 +150,12 @@ class FakeBridge implements Bridge {
   /// Video ids warmed through [prewarmStreamProxy].
   final List<String> prewarmedVideoIds = <String>[];
 
+  /// Video ids downloaded through [preloadStreamProxy].
+  final List<String> preloadedVideoIds = <String>[];
+
+  /// How many times [cancelStreamPreload] ran.
+  int cancelPreloadCount = 0;
+
   bool phoneInputStopped = false;
 
   int _streamSeq = 0;
@@ -424,6 +430,34 @@ class FakeBridge implements Bridge {
     },
     () {
       prewarmedVideoIds.add(videoId);
+    },
+  );
+
+  @override
+  Future<void> preloadStreamProxy({
+    required String videoId,
+    required int maxQuality,
+    required bool supportsHevc,
+    required int maxHeight,
+  }) => _record(
+    'preload_stream_proxy',
+    <String, Object?>{
+      'videoId': videoId,
+      'maxQuality': maxQuality,
+      'supportsHevc': supportsHevc,
+      'maxHeight': maxHeight,
+    },
+    () {
+      preloadedVideoIds.add(videoId);
+    },
+  );
+
+  @override
+  Future<void> cancelStreamPreload() => _record(
+    'cancel_stream_preload',
+    const <String, Object?>{},
+    () {
+      cancelPreloadCount += 1;
     },
   );
 
@@ -782,6 +816,8 @@ class FakeBridge implements Bridge {
     'resolve_stream',
     'start_stream_proxy',
     'prewarm_stream_proxy',
+    'preload_stream_proxy',
+    'cancel_stream_preload',
     'stop_stream_proxy',
     'image_proxy_url',
     'start_phone_input',

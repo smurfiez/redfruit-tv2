@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // The single playback contract shared by the exo and mpv backends.
 
+import 'dart:async';
+
 import 'package:flutter/widgets.dart';
 
 /// Playback lifecycle shared by every backend.
@@ -72,6 +74,43 @@ class PlayerSnapshot {
   String toString() =>
       'PlayerSnapshot(${state.name}, ${position.inMilliseconds}ms/'
       '${duration.inMilliseconds}ms)';
+}
+
+/// Remote transport commands delivered from iOS Control Center, Lock Screen,
+/// AirPods, or Picture-in-Picture controls.
+enum PlayerRemoteCommand {
+  play,
+  pause,
+  togglePlayPause,
+  nextEpisode,
+  previousEpisode,
+}
+
+/// Optional native mobile media controls (iOS AVPlayer / future Android phone).
+///
+/// Kept separate from [PlayerController] so TV ExoPlayer and mpv backends stay
+/// untouched; tests implement this on [FakePlayerController].
+abstract interface class MobileMediaCapabilities {
+  bool get supportsPip;
+
+  /// Current mute state of the shared native player.
+  bool get muted;
+  Stream<PlayerRemoteCommand> get remoteCommands;
+  Future<void> setMuted(bool muted);
+  Future<void> setAutoPip(bool enabled);
+  Future<void> enterPip();
+  Future<void> updateNowPlaying({
+    required String title,
+    required String subtitle,
+    String? artworkLocalUrl,
+    required Duration duration,
+    required Duration position,
+    required double rate,
+    required bool playing,
+    required bool hasNext,
+    required bool hasPrev,
+  });
+  Future<void> clearNowPlaying();
 }
 
 /// The only playback surface the UI knows about.

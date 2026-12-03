@@ -13,6 +13,7 @@ analyzer:
   exclude:
     - build/**
     - android/**
+    - ios/**
   errors:
     # This Flutter 3.50 build deprecates package:flutter/material.dart in favor
     # of material_ui; the project intentionally targets standard material APIs.

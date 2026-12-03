@@ -273,6 +273,24 @@ impl EngineApi for FakeEngine {
         )
     }
 
+    fn preload_stream_proxy(
+        &self,
+        video_id: String,
+        max_quality: i32,
+        supports_hevc: bool,
+        max_height: u32,
+    ) -> BoxFuture<'_, anyhow::Result<()>> {
+        method!(
+            self,
+            "preload_stream_proxy",
+            |video_id, max_quality, supports_hevc, max_height| ()
+        )
+    }
+
+    fn cancel_stream_preload(&self) -> BoxFuture<'_, anyhow::Result<()>> {
+        method!(self, "cancel_stream_preload", || ())
+    }
+
     fn stop_stream_proxy(&self, token: String) -> BoxFuture<'_, anyhow::Result<()>> {
         method!(self, "stop_stream_proxy", |token| ())
     }
@@ -555,6 +573,12 @@ async fn every_typed_ffi_function_dispatches_through_the_seam() {
     api::prewarm_stream_proxy("v2".into(), 720, true, 1080)
         .await
         .expect("prewarm_stream_proxy");
+    api::preload_stream_proxy("v3".into(), 720, true, 1080)
+        .await
+        .expect("preload_stream_proxy");
+    api::cancel_stream_preload()
+        .await
+        .expect("cancel_stream_preload");
     api::stop_stream_proxy("token-v1".into())
         .await
         .expect("stop_stream_proxy");
@@ -663,6 +687,8 @@ async fn every_typed_ffi_function_dispatches_through_the_seam() {
             "resolve_stream",
             "start_stream_proxy",
             "prewarm_stream_proxy",
+            "preload_stream_proxy",
+            "cancel_stream_preload",
             "stop_stream_proxy",
             "image_proxy_url",
             "start_phone_input",
@@ -727,7 +753,7 @@ async fn ping_round_trips() {
 // RealEngine: the live adapter, exercised against a local mock upstream.
 // ---------------------------------------------------------------------------
 
-use wiremock::matchers::{method as http_method, path};
+use wiremock::matchers::{header, header_exists, method as http_method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 #[tokio::test]
@@ -824,24 +850,46 @@ async fn real_engine_parses_discover_suggest_ranking_and_comments() {
         })))
         .mount(&server)
         .await;
-    Mock::given(http_method("GET"))
-        .and(path("/reading/bookapi/comment/list/v1/"))
-        .and(query_param("comment_source", "601"))
+    // Timed danmaku: the live-verified commentapi read (`08-LIVE-FIXES-LOG.md`
+    // Stage 19) — POST with the episode in the path and the `CommentSignature`
+    // header set (X-Gorgon at minimum).
+    Mock::given(http_method("POST"))
+        .and(path("/novel/commentapi/comment/list/e1/v1/"))
+        .and(header("Comment-Source", "601"))
+        .and(header_exists("x-gorgon"))
         .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
-            "common": {"group_id": "e1"},
-            "extra": {"next_query_danmaku_list_time": 9000},
-            "danmaku": [{"id": "d1", "time_ms": 1200, "content": "lol", "color": "#00ff00"}]
+            "code": 0,
+            "data": {
+                "extra": {"next_query_danmaku_list_time": 9000},
+                "data_list": [{"comment": {
+                    "comment_id": "d1",
+                    "common": {"group_id": "e1", "status": 1, "content": {"text": "lol"}},
+                    "expand": {"offset_time": 1200}
+                }}]
+            }
         })))
         .mount(&server)
         .await;
-    Mock::given(http_method("GET"))
-        .and(path("/reading/bookapi/comment/list/v1/"))
-        .and(query_param("comment_source", "4"))
+    // App comments: same path/headers, `Comment-Source: 4`.
+    Mock::given(http_method("POST"))
+        .and(path("/novel/commentapi/comment/list/e1/v1/"))
+        .and(header("Comment-Source", "4"))
+        .and(header_exists("x-gorgon"))
         .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
-            "common": {"group_id": "e1"},
-            "expand": {"book_id": "s1"},
-            "cursor": "next",
-            "comments": [{"id": "c1", "user_name": "Fan", "content": "great", "likes": 3}]
+            "code": 0,
+            "data": {
+                "common_list_info": {"cursor": "next", "has_more": true},
+                "data_list": [{"comment": {
+                    "comment_id": "c1",
+                    "common": {
+                        "group_id": "e1", "status": 1,
+                        "content": {"text": "great"},
+                        "user_info": {"base_info": {"user_name": "Fan"}}
+                    },
+                    "expand": {"book_id": "s1"},
+                    "stat": {"digg_count": 3}
+                }}]
+            }
         })))
         .mount(&server)
         .await;
@@ -896,4 +944,95 @@ async fn real_engine_diagnostics_are_offline_safe() {
     let snapshot = engine.diagnostics_snapshot().await.expect("diagnostics");
     assert_eq!(snapshot.app_version, env!("CARGO_PKG_VERSION"));
     assert_eq!(snapshot.active_streams, 0);
+}
+
+/// Cache files written by a previous launch must be visible and clearable from
+/// Settings before the first image request of this session starts the proxy
+/// (plan §4.3): `init(cache_dir)` rebinding must not blind the diagnostics to
+/// pre-existing on-disk data.
+#[tokio::test]
+async fn diagnostics_and_clear_see_preexisting_disk_cache_before_proxy_starts() {
+    let _guard = seam().await;
+    let engine = redfruit_ffi::real_engine::RealEngine::new().expect("engine");
+
+    // Seed `<cache_dir>/img_cache` the way a previous session left it.
+    let dir = tempfile::tempdir().unwrap();
+    let img_dir = dir.path().join("img_cache");
+    tokio::fs::create_dir_all(&img_dir).await.unwrap();
+    tokio::fs::write(img_dir.join("seed.bin"), vec![0u8; 128])
+        .await
+        .unwrap();
+
+    engine
+        .init(dir.path().to_string_lossy().to_string(), None)
+        .await
+        .expect("init");
+
+    // No proxy was started, so diagnostics fall back to the disk accounting…
+    let snapshot = engine.diagnostics_snapshot().await.expect("diagnostics");
+    assert_eq!(128, snapshot.cache_bytes);
+
+    // …and clear still frees the seeded bytes.
+    let freed = engine.clear_image_cache().await.expect("clear");
+    assert_eq!(128, freed);
+    let snapshot = engine.diagnostics_snapshot().await.expect("diagnostics");
+    assert_eq!(0, snapshot.cache_bytes);
+}
+
+#[tokio::test]
+async fn series_detail_cache_hits_once_and_clears_on_reset_device_identity() {
+    let _guard = seam().await;
+    let server = MockServer::start().await;
+    Mock::given(http_method("GET"))
+        .and(path("/reading/bookapi/multi-detail/v1/"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(
+            r#"{"id":"1004","title":"Live Drama","total_episodes":1,"episodes":[{"id":"e1","number":1,"title":"One"}]}"#,
+        ))
+        .mount(&server)
+        .await;
+    Mock::given(http_method("POST"))
+        .and(path("/service/2/device_register/"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(
+            r#"{"device_id":"1905892595378491","install_id":"1905892595382587","device_token":"t"}"#,
+        ))
+        .mount(&server)
+        .await;
+
+    std::env::set_var("REDFRUIT_API_BASE", server.uri());
+    std::env::set_var(
+        "REDFRUIT_DEVICE_BASE",
+        format!("{}/service/2/device_register/", server.uri()),
+    );
+
+    let engine = redfruit_ffi::real_engine::RealEngine::new().expect("engine");
+    let first = engine.series_detail("1004".into()).await.expect("first detail");
+    let second = engine
+        .series_detail("1004".into())
+        .await
+        .expect("cached detail");
+    assert_eq!(first, second);
+
+    let detail_hits = |reqs: Vec<wiremock::Request>| {
+        reqs.into_iter()
+            .filter(|req| req.url.path() == "/reading/bookapi/multi-detail/v1/")
+            .count()
+    };
+    assert_eq!(
+        1,
+        detail_hits(server.received_requests().await.expect("requests"))
+    );
+
+    engine.reset_device_identity().await.expect("reset identity");
+    let third = engine
+        .series_detail("1004".into())
+        .await
+        .expect("refetched detail");
+    assert_eq!(first, third);
+    assert_eq!(
+        2,
+        detail_hits(server.received_requests().await.expect("requests"))
+    );
+
+    std::env::remove_var("REDFRUIT_API_BASE");
+    std::env::remove_var("REDFRUIT_DEVICE_BASE");
 }

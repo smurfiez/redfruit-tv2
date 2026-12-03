@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Single-row frosted-glass player HUD with the inline episode tray.
+// Frosted-glass player HUD: timestamp + hint, scrubber, button row and the
+// inline episode tray.
+
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -31,11 +34,23 @@ class PlayerHud extends StatefulWidget {
     required this.playing,
     required this.danmakuEnabled,
     required this.trayOpen,
+    required this.favorite,
     required this.episodes,
     required this.episodeIndex,
     required this.playFocusNode,
+    required this.episodesFocusNode,
+    required this.favoriteFocusNode,
+    required this.relatedFocusNode,
+    required this.speedFocusNode,
+    required this.qualityFocusNode,
+    required this.danmakuFocusNode,
+    required this.commentsFocusNode,
+    required this.settingsFocusNode,
+    required this.trayScopeNode,
     required this.onPlayPause,
     required this.onEpisodes,
+    required this.onFavorite,
+    required this.onRelated,
     required this.onSpeed,
     required this.onQuality,
     required this.onDanmaku,
@@ -43,6 +58,7 @@ class PlayerHud extends StatefulWidget {
     required this.onSettings,
     required this.onScrub,
     required this.onSelectEpisode,
+    this.onInteraction,
   });
 
   final String title;
@@ -54,11 +70,29 @@ class PlayerHud extends StatefulWidget {
   final bool playing;
   final bool danmakuEnabled;
   final bool trayOpen;
+
+  /// `true` when the current series is in the user's favourites.
+  final bool favorite;
   final List<EpisodeRefDto> episodes;
   final int episodeIndex;
   final FocusNode playFocusNode;
+  final FocusNode episodesFocusNode;
+  final FocusNode favoriteFocusNode;
+  final FocusNode relatedFocusNode;
+  final FocusNode speedFocusNode;
+  final FocusNode qualityFocusNode;
+  final FocusNode danmakuFocusNode;
+  final FocusNode commentsFocusNode;
+  final FocusNode settingsFocusNode;
+  final FocusScopeNode trayScopeNode;
+
+  /// Called on HUD focus changes so the screen can reset the
+  /// inactivity auto-hide timer.
+  final VoidCallback? onInteraction;
   final VoidCallback onPlayPause;
   final VoidCallback onEpisodes;
+  final VoidCallback onFavorite;
+  final VoidCallback onRelated;
   final VoidCallback onSpeed;
   final VoidCallback onQuality;
   final VoidCallback onDanmaku;
@@ -120,6 +154,7 @@ class _PlayerHudState extends State<PlayerHud> {
                   child: _EpisodeTray(
                     episodes: widget.episodes,
                     episodeIndex: widget.episodeIndex,
+                    scopeNode: widget.trayScopeNode,
                     onSelect: widget.onSelectEpisode,
                   ),
                 ),
@@ -128,18 +163,11 @@ class _PlayerHudState extends State<PlayerHud> {
                 child: LiquidGlassSurface(
                   variant: GlassVariant.clear,
                   borderRadius: const BorderRadius.all(Radius.circular(26)),
-                  padding: const EdgeInsets.fromLTRB(24, 16, 24, 12),
+                  padding: const EdgeInsets.fromLTRB(24, 16, 24, 14),
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: <Widget>[
-                      _Scrubber(
-                        focusNode: _scrubFocus,
-                        position: widget.snapshot.position,
-                        duration: widget.snapshot.duration,
-                        buffered: widget.snapshot.buffered,
-                        onScrub: widget.onScrub,
-                      ),
-                      const SizedBox(height: 8),
                       Row(
                         children: <Widget>[
                           Text(
@@ -148,36 +176,69 @@ class _PlayerHudState extends State<PlayerHud> {
                           ),
                           Text(
                             ' / ${_clock(widget.snapshot.duration)}',
-                            style: _timestampStyle(
-                              tokens,
-                            ).copyWith(color: tokens.labelSecondary),
+                            style: _timestampStyle(tokens)
+                                .copyWith(color: tokens.labelSecondary),
                           ),
-                          Expanded(
-                            child: Align(
-                              alignment: Alignment.centerRight,
-                              child: FittedBox(
-                                fit: BoxFit.scaleDown,
-                                alignment: Alignment.centerRight,
-                                child: _ButtonRow(
-                                  l10n: l10n,
-                                  tokens: tokens,
-                                  playing: widget.playing,
-                                  speed: widget.speed,
-                                  danmakuEnabled: widget.danmakuEnabled,
-                                  trayOpen: widget.trayOpen,
-                                  playFocusNode: widget.playFocusNode,
-                                  onPlayPause: widget.onPlayPause,
-                                  onEpisodes: widget.onEpisodes,
-                                  onSpeed: widget.onSpeed,
-                                  onQuality: widget.onQuality,
-                                  onDanmaku: widget.onDanmaku,
-                                  onComments: widget.onComments,
-                                  onSettings: widget.onSettings,
-                                ),
+                          const Spacer(),
+                          Flexible(
+                            child: Text(
+                              l10n.playerHudHint,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              textAlign: TextAlign.right,
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: tokens.labelTertiary,
                               ),
                             ),
                           ),
                         ],
+                      ),
+                      const SizedBox(height: 8),
+                      _Scrubber(
+                        focusNode: _scrubFocus,
+                        playFocusNode: widget.playFocusNode,
+                        position: widget.snapshot.position,
+                        duration: widget.snapshot.duration,
+                        buffered: widget.snapshot.buffered,
+                        onScrub: widget.onScrub,
+                        onPlayPause: widget.onPlayPause,
+                        onInteraction: widget.onInteraction,
+                      ),
+                      const SizedBox(height: 10),
+                      // Full-width button row; FittedBox is only a safety net
+                      // for narrow viewports.
+                      FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: _ButtonRow(
+                          l10n: l10n,
+                          tokens: tokens,
+                          playing: widget.playing,
+                          speed: widget.speed,
+                          danmakuEnabled: widget.danmakuEnabled,
+                          trayOpen: widget.trayOpen,
+                          favorite: widget.favorite,
+                          scrubFocusNode: _scrubFocus,
+                          playFocusNode: widget.playFocusNode,
+                          episodesFocusNode: widget.episodesFocusNode,
+                          favoriteFocusNode: widget.favoriteFocusNode,
+                          relatedFocusNode: widget.relatedFocusNode,
+                          speedFocusNode: widget.speedFocusNode,
+                          qualityFocusNode: widget.qualityFocusNode,
+                          danmakuFocusNode: widget.danmakuFocusNode,
+                          commentsFocusNode: widget.commentsFocusNode,
+                          settingsFocusNode: widget.settingsFocusNode,
+                          onInteraction: widget.onInteraction,
+                          onPlayPause: widget.onPlayPause,
+                          onEpisodes: widget.onEpisodes,
+                          onFavorite: widget.onFavorite,
+                          onRelated: widget.onRelated,
+                          onSpeed: widget.onSpeed,
+                          onQuality: widget.onQuality,
+                          onDanmaku: widget.onDanmaku,
+                          onComments: widget.onComments,
+                          onSettings: widget.onSettings,
+                        ),
                       ),
                     ],
                   ),
@@ -192,11 +253,11 @@ class _PlayerHudState extends State<PlayerHud> {
 }
 
 TextStyle _timestampStyle(RedfruitTokens tokens) => TextStyle(
-      fontSize: 15,
-      fontWeight: FontWeight.w500,
-      color: tokens.labelPrimary,
-      fontFeatures: const <FontFeature>[FontFeature.tabularFigures()],
-    );
+  fontSize: 15,
+  fontWeight: FontWeight.w500,
+  color: tokens.labelPrimary,
+  fontFeatures: const <FontFeature>[FontFeature.tabularFigures()],
+);
 
 /// `MM:SS`, or `H:MM:SS` past the hour.
 String _clock(Duration value) {
@@ -269,7 +330,10 @@ class _TopBar extends StatelessWidget {
                 border: Border.all(color: tokens.glassBorder, width: 1),
               ),
               child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 4,
+                ),
                 child: Text(
                   qualityLabel,
                   style: const TextStyle(
@@ -288,21 +352,28 @@ class _TopBar extends StatelessWidget {
   }
 }
 
-/// Focusable timeline: LEFT/RIGHT nudge by ten seconds, OK resumes.
+/// Focusable timeline: LEFT/RIGHT nudge by ten seconds, OK resumes,
+/// DOWN drops to the play button.
 class _Scrubber extends StatefulWidget {
   const _Scrubber({
     required this.focusNode,
+    required this.playFocusNode,
     required this.position,
     required this.duration,
     required this.buffered,
     required this.onScrub,
+    required this.onPlayPause,
+    this.onInteraction,
   });
 
   final FocusNode focusNode;
+  final FocusNode playFocusNode;
   final Duration position;
   final Duration duration;
   final Duration buffered;
   final ValueChanged<Duration> onScrub;
+  final VoidCallback onPlayPause;
+  final VoidCallback? onInteraction;
 
   @override
   State<_Scrubber> createState() => _ScrubberState();
@@ -325,6 +396,12 @@ class _ScrubberState extends State<_Scrubber> {
       case RemoteAction.right:
         _nudge(10);
         return KeyEventResult.handled;
+      case RemoteAction.activate:
+        widget.onPlayPause();
+        return KeyEventResult.handled;
+      case RemoteAction.down:
+        widget.playFocusNode.requestFocus();
+        return KeyEventResult.handled;
       case _:
         return KeyEventResult.ignored;
     }
@@ -344,7 +421,13 @@ class _ScrubberState extends State<_Scrubber> {
     return Focus(
       focusNode: widget.focusNode,
       onKeyEvent: _onKey,
-      onFocusChange: (bool focused) => setState(() => _focused = focused),
+      onFocusChange: (bool focused) {
+        setState(() => _focused = focused);
+        if (focused) {
+          ensureFocusVisible(context);
+          widget.onInteraction?.call();
+        }
+      },
       child: GestureDetector(
         onTap: () => _nudge(10),
         child: Semantics(
@@ -405,6 +488,22 @@ class _ScrubberState extends State<_Scrubber> {
                           ),
                         ),
                       ),
+                      if (_focused)
+                        Positioned(
+                          left: math
+                              .max(0.0, width * progress - 6)
+                              .clamp(0.0, math.max(0.0, width - 12))
+                              .toDouble(),
+                          top: 0,
+                          child: Container(
+                            width: 12,
+                            height: 12,
+                            decoration: const BoxDecoration(
+                              color: RedfruitTokens.mediaHudLabel,
+                              shape: BoxShape.circle,
+                            ),
+                          ),
+                        ),
                     ],
                   );
                 },
@@ -425,14 +524,27 @@ class _ButtonRow extends StatelessWidget {
     required this.speed,
     required this.danmakuEnabled,
     required this.trayOpen,
+    required this.favorite,
+    required this.scrubFocusNode,
     required this.playFocusNode,
+    required this.episodesFocusNode,
+    required this.favoriteFocusNode,
+    required this.relatedFocusNode,
+    required this.speedFocusNode,
+    required this.qualityFocusNode,
+    required this.danmakuFocusNode,
+    required this.commentsFocusNode,
+    required this.settingsFocusNode,
     required this.onPlayPause,
     required this.onEpisodes,
+    required this.onFavorite,
+    required this.onRelated,
     required this.onSpeed,
     required this.onQuality,
     required this.onDanmaku,
     required this.onComments,
     required this.onSettings,
+    this.onInteraction,
   });
 
   final AppLocalizations l10n;
@@ -441,66 +553,127 @@ class _ButtonRow extends StatelessWidget {
   final double speed;
   final bool danmakuEnabled;
   final bool trayOpen;
+  final bool favorite;
+  final FocusNode scrubFocusNode;
   final FocusNode playFocusNode;
+  final FocusNode episodesFocusNode;
+  final FocusNode favoriteFocusNode;
+  final FocusNode relatedFocusNode;
+  final FocusNode speedFocusNode;
+  final FocusNode qualityFocusNode;
+  final FocusNode danmakuFocusNode;
+  final FocusNode commentsFocusNode;
+  final FocusNode settingsFocusNode;
   final VoidCallback onPlayPause;
   final VoidCallback onEpisodes;
+  final VoidCallback onFavorite;
+  final VoidCallback onRelated;
   final VoidCallback onSpeed;
   final VoidCallback onQuality;
   final VoidCallback onDanmaku;
   final VoidCallback onComments;
   final VoidCallback onSettings;
+  final VoidCallback? onInteraction;
+
+  /// `UP` from any HUD button always lands on the scrubber, never drifts off
+  /// the HUD.
+  KeyEventResult _onRowKey(FocusNode node, KeyEvent event) {
+    if (event is! KeyDownEvent) return KeyEventResult.ignored;
+    if (remoteActionFor(event.logicalKey) == RemoteAction.up) {
+      scrubFocusNode.requestFocus();
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
+  }
 
   @override
   Widget build(BuildContext context) {
-    return Row(
-      mainAxisAlignment: MainAxisAlignment.end,
-      children: <Widget>[
-        _HudButton(
-          key: const ValueKey<String>('player-hud-play'),
-          focusNode: playFocusNode,
-          icon: playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
-          label: playing ? l10n.playerPause : l10n.playerPlay,
-          onSelect: onPlayPause,
-        ),
-        _HudButton(
-          key: const ValueKey<String>('player-hud-episodes'),
-          icon: Icons.grid_view_rounded,
-          label: l10n.actionEpisodes,
-          active: trayOpen,
-          onSelect: onEpisodes,
-        ),
-        _HudButton(
-          key: const ValueKey<String>('player-hud-speed'),
-          icon: Icons.speed_rounded,
-          label: '${l10n.playerSpeed} ${_speedLabel(speed)}',
-          onSelect: onSpeed,
-        ),
-        _HudButton(
-          key: const ValueKey<String>('player-hud-quality'),
-          icon: Icons.high_quality_outlined,
-          label: l10n.playerQuality,
-          onSelect: onQuality,
-        ),
-        _HudButton(
-          key: const ValueKey<String>('player-hud-danmaku'),
-          icon: Icons.subtitles_outlined,
-          label: l10n.settingsDanmaku,
-          active: danmakuEnabled,
-          onSelect: onDanmaku,
-        ),
-        _HudButton(
-          key: const ValueKey<String>('player-hud-comments'),
-          icon: Icons.forum_outlined,
-          label: l10n.playerComments,
-          onSelect: onComments,
-        ),
-        _HudButton(
-          key: const ValueKey<String>('player-hud-settings'),
-          icon: Icons.tune_rounded,
-          label: l10n.playerMoreSettings,
-          onSelect: onSettings,
-        ),
-      ],
+    return Focus(
+      skipTraversal: true,
+      canRequestFocus: false,
+      onKeyEvent: _onRowKey,
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.start,
+        children: <Widget>[
+          _HudButton(
+            key: const ValueKey<String>('player-hud-play'),
+            focusNode: playFocusNode,
+            icon: playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
+            label: playing ? l10n.playerPause : l10n.playerPlay,
+            onSelect: onPlayPause,
+            onInteraction: onInteraction,
+          ),
+          _HudButton(
+            key: const ValueKey<String>('player-hud-episodes'),
+            focusNode: episodesFocusNode,
+            icon: Icons.grid_view_rounded,
+            label: l10n.actionEpisodes,
+            active: trayOpen,
+            onSelect: onEpisodes,
+            onInteraction: onInteraction,
+          ),
+          _HudButton(
+            key: const ValueKey<String>('player-hud-speed'),
+            focusNode: speedFocusNode,
+            icon: Icons.speed_rounded,
+            label: '${l10n.playerSpeed} ${_speedLabel(speed)}',
+            onSelect: onSpeed,
+            onInteraction: onInteraction,
+          ),
+          _HudButton(
+            key: const ValueKey<String>('player-hud-quality'),
+            focusNode: qualityFocusNode,
+            icon: Icons.high_quality_outlined,
+            label: l10n.playerQuality,
+            onSelect: onQuality,
+            onInteraction: onInteraction,
+          ),
+          _HudButton(
+            key: const ValueKey<String>('player-hud-danmaku'),
+            focusNode: danmakuFocusNode,
+            icon: Icons.subtitles_outlined,
+            label: l10n.settingsDanmaku,
+            active: danmakuEnabled,
+            onSelect: onDanmaku,
+            onInteraction: onInteraction,
+          ),
+          _HudButton(
+            key: const ValueKey<String>('player-hud-comments'),
+            focusNode: commentsFocusNode,
+            icon: Icons.forum_outlined,
+            label: l10n.playerComments,
+            onSelect: onComments,
+            onInteraction: onInteraction,
+          ),
+          _HudButton(
+            key: const ValueKey<String>('player-hud-settings'),
+            focusNode: settingsFocusNode,
+            icon: Icons.tune_rounded,
+            label: l10n.playerMoreSettings,
+            onSelect: onSettings,
+            onInteraction: onInteraction,
+          ),
+          _HudButton(
+            key: const ValueKey<String>('player-hud-favorite'),
+            focusNode: favoriteFocusNode,
+            icon: favorite
+                ? Icons.favorite_rounded
+                : Icons.favorite_border_rounded,
+            label: favorite ? l10n.homeUnfavorite : l10n.actionFavorite,
+            active: favorite,
+            onSelect: onFavorite,
+            onInteraction: onInteraction,
+          ),
+          _HudButton(
+            key: const ValueKey<String>('player-hud-related'),
+            focusNode: relatedFocusNode,
+            icon: Icons.layers_outlined,
+            label: l10n.actionRelatedSeasons,
+            onSelect: onRelated,
+            onInteraction: onInteraction,
+          ),
+        ],
+      ),
     );
   }
 }
@@ -510,7 +683,8 @@ String _speedLabel(double speed) {
   return '${text}x';
 }
 
-/// One monochrome icon + label remote target with a visible focus rim.
+/// One monochrome icon + label remote target with a high-visibility TV focus
+/// treatment: accent fill, focus rim and a slight scale-up.
 class _HudButton extends StatefulWidget {
   const _HudButton({
     super.key,
@@ -519,6 +693,7 @@ class _HudButton extends StatefulWidget {
     required this.onSelect,
     this.focusNode,
     this.active = false,
+    this.onInteraction,
   });
 
   final IconData icon;
@@ -526,6 +701,7 @@ class _HudButton extends StatefulWidget {
   final VoidCallback onSelect;
   final FocusNode? focusNode;
   final bool active;
+  final VoidCallback? onInteraction;
 
   @override
   State<_HudButton> createState() => _HudButtonState();
@@ -555,48 +731,84 @@ class _HudButtonState extends State<_HudButton> {
   @override
   Widget build(BuildContext context) {
     final tokens = RedfruitTokens.of(context);
-    final foreground = widget.active
-        ? tokens.labelPrimary
-        : RedfruitTokens.mediaHudLabel;
+    final focused = _focused;
+    final Color background;
+    final Color foreground;
+    final Color borderColor;
+    final double borderWidth;
+    if (focused) {
+      background = tokens.accent;
+      foreground = tokens.accentOnFill;
+      borderColor = tokens.focusRim;
+      borderWidth = 2.5;
+    } else if (widget.active) {
+      background = const Color(0x33FFFFFF);
+      foreground = tokens.accent;
+      borderColor = Colors.transparent;
+      borderWidth = 2;
+    } else {
+      background = Colors.transparent;
+      foreground = RedfruitTokens.mediaHudLabel;
+      borderColor = Colors.transparent;
+      borderWidth = 2;
+    }
+    final disableAnimations = MediaQuery.disableAnimationsOf(context);
 
     return Focus(
       focusNode: _node,
       onKeyEvent: _onKey,
       onFocusChange: (bool focused) {
         setState(() => _focused = focused);
-        if (focused) ensureFocusVisible(context);
+        if (focused) {
+          ensureFocusVisible(context);
+          widget.onInteraction?.call();
+        }
       },
       child: GestureDetector(
         onTap: widget.onSelect,
-        child: AnimatedContainer(
-          duration: MediaQuery.disableAnimationsOf(context)
+        child: AnimatedScale(
+          scale: focused ? 1.06 : 1.0,
+          duration: disableAnimations
               ? Duration.zero
               : const Duration(milliseconds: 140),
-          margin: const EdgeInsets.symmetric(horizontal: 3),
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-          decoration: BoxDecoration(
-            color: widget.active ? const Color(0x33FFFFFF) : Colors.transparent,
-            borderRadius: BorderRadius.circular(12),
-            border: Border.all(
-              color: _focused ? tokens.focusRim : Colors.transparent,
-              width: 2,
+          child: AnimatedContainer(
+            duration: disableAnimations
+                ? Duration.zero
+                : const Duration(milliseconds: 140),
+            margin: const EdgeInsets.symmetric(horizontal: 3),
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+            decoration: BoxDecoration(
+              color: background,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: borderColor, width: borderWidth),
             ),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: <Widget>[
-              Icon(widget.icon, size: 20, color: foreground),
-              const SizedBox(width: 6),
-              Text(
-                widget.label,
-                maxLines: 1,
-                style: TextStyle(
-                  fontSize: 14,
-                  fontWeight: FontWeight.w500,
-                  color: foreground,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                Icon(widget.icon, size: 20, color: foreground),
+                const SizedBox(width: 6),
+                Text(
+                  widget.label,
+                  maxLines: 1,
+                  style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w500,
+                    color: foreground,
+                  ),
                 ),
-              ),
-            ],
+                if (widget.active) ...<Widget>[
+                  const SizedBox(width: 6),
+                  Container(
+                    width: 6,
+                    height: 6,
+                    decoration: BoxDecoration(
+                      color: focused ? tokens.accentOnFill : tokens.accent,
+                      shape: BoxShape.circle,
+                    ),
+                  ),
+                ],
+              ],
+            ),
           ),
         ),
       ),
@@ -605,19 +817,40 @@ class _HudButtonState extends State<_HudButton> {
 }
 
 /// The inline episode tray: 20 per group, ten per row, no jump-to pill.
-class _EpisodeTray extends StatelessWidget {
+/// Autofocuses the currently playing episode so `Episodes` lands there.
+class _EpisodeTray extends StatefulWidget {
   const _EpisodeTray({
     required this.episodes,
     required this.episodeIndex,
+    required this.scopeNode,
     required this.onSelect,
   });
 
   final List<EpisodeRefDto> episodes;
   final int episodeIndex;
+  final FocusScopeNode scopeNode;
   final ValueChanged<int> onSelect;
 
   @override
+  State<_EpisodeTray> createState() => _EpisodeTrayState();
+}
+
+class _EpisodeTrayState extends State<_EpisodeTray> {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      // The current episode cell autofocuses on mount; only pull focus to the
+      // scope itself when nothing inside claimed it.
+      if (!widget.scopeNode.hasFocus) widget.scopeNode.requestFocus();
+    });
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final episodes = widget.episodes;
+    final episodeIndex = widget.episodeIndex;
     final groups = <List<int>>[];
     for (var start = 0; start < episodes.length; start += PlayerHud.groupSize) {
       final end = (start + PlayerHud.groupSize).clamp(0, episodes.length);
@@ -629,42 +862,52 @@ class _EpisodeTray extends StatelessWidget {
       variant: GlassVariant.clear,
       borderRadius: const BorderRadius.all(Radius.circular(22)),
       padding: const EdgeInsets.fromLTRB(20, 16, 20, 16),
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxHeight: 236),
-        child: ScrollConfiguration(
-          behavior: ScrollConfiguration.of(context).copyWith(
-            scrollbars: false,
-          ),
-          child: ListView.builder(
-            shrinkWrap: true,
-            itemCount: groups.length,
-            itemBuilder: (BuildContext context, int groupIndex) {
-              final indices = groups[groupIndex];
-              return Padding(
-                padding: EdgeInsets.only(
-                  bottom: groupIndex == groups.length - 1 ? 0 : 14,
-                ),
-                child: GridView.count(
-                  crossAxisCount: PlayerHud.columns,
-                  shrinkWrap: true,
-                  physics: const NeverScrollableScrollPhysics(),
-                  mainAxisSpacing: 8,
-                  crossAxisSpacing: 8,
-                  childAspectRatio: 52 / 42,
-                  children: <Widget>[
-                    for (final index in indices)
-                      _EpisodeCell(
-                        key: ValueKey<String>(
-                          'player-episode-${episodes[index].id}',
+      child: FocusScope(
+        node: widget.scopeNode,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxHeight: 236),
+          child: ScrollConfiguration(
+            behavior: ScrollConfiguration.of(context)
+                .copyWith(scrollbars: false),
+            child: ListView.builder(
+              shrinkWrap: true,
+              itemCount: groups.length,
+              itemBuilder: (BuildContext context, int groupIndex) {
+                final indices = groups[groupIndex];
+                return Padding(
+                  padding: EdgeInsets.fromLTRB(
+                    4,
+                    4,
+                    4,
+                    groupIndex == groups.length - 1 ? 4 : 14,
+                  ),
+                  child: GridView.count(
+                    crossAxisCount: PlayerHud.columns,
+                    shrinkWrap: true,
+                    clipBehavior: Clip.none,
+                    physics: const NeverScrollableScrollPhysics(),
+                    mainAxisSpacing: 8,
+                    crossAxisSpacing: 8,
+                    childAspectRatio: 52 / 42,
+                    children: <Widget>[
+                      for (final index in indices)
+                        _EpisodeCell(
+                          key: ValueKey<String>(
+                            'player-episode-${episodes[index].id}',
+                          ),
+                          number: episodes[index].number,
+                          current: index == episodeIndex,
+                          autofocus: index == episodeIndex,
+                          debugLabel:
+                              'player-episode-cell-'
+                              '${episodes[index].number}',
+                          onSelect: () => widget.onSelect(index),
                         ),
-                        number: episodes[index].number,
-                        current: index == episodeIndex,
-                        onSelect: () => onSelect(index),
-                      ),
-                  ],
-                ),
-              );
-            },
+                    ],
+                  ),
+                );
+              },
+            ),
           ),
         ),
       ),
@@ -678,18 +921,22 @@ class _EpisodeCell extends StatefulWidget {
     required this.number,
     required this.current,
     required this.onSelect,
+    this.autofocus = false,
+    this.debugLabel,
   });
 
   final int number;
   final bool current;
   final VoidCallback onSelect;
+  final bool autofocus;
+  final String? debugLabel;
 
   @override
   State<_EpisodeCell> createState() => _EpisodeCellState();
 }
 
 class _EpisodeCellState extends State<_EpisodeCell> {
-  final FocusNode _node = FocusNode();
+  late final FocusNode _node = FocusNode(debugLabel: widget.debugLabel);
   bool _focused = false;
 
   @override
@@ -710,38 +957,101 @@ class _EpisodeCellState extends State<_EpisodeCell> {
   @override
   Widget build(BuildContext context) {
     final tokens = RedfruitTokens.of(context);
-    final background = widget.current
-        ? tokens.accent
-        : const Color(0x33FFFFFF);
-    final foreground = widget.current
-        ? tokens.accentOnFill
-        : RedfruitTokens.mediaHudLabel;
+    final disableAnimations = MediaQuery.disableAnimationsOf(context);
+    final duration = disableAnimations
+        ? Duration.zero
+        : const Duration(milliseconds: 140);
+    final focused = _focused;
+    final current = widget.current;
+
+    final Color background;
+    final Color foreground;
+    final Color borderColor;
+    final double borderWidth;
+    final FontWeight fontWeight;
+    final List<BoxShadow>? shadows;
+
+    if (focused) {
+      background = tokens.accent;
+      foreground = tokens.accentOnFill;
+      borderColor = RedfruitTokens.mediaHudLabel;
+      borderWidth = 2.5;
+      fontWeight = FontWeight.w700;
+      shadows = <BoxShadow>[
+        BoxShadow(
+          color: tokens.accent.withValues(alpha: 0.55),
+          blurRadius: 12,
+          spreadRadius: 1,
+        ),
+      ];
+    } else if (current) {
+      background = tokens.accent.withValues(alpha: 0.28);
+      foreground = RedfruitTokens.mediaHudLabel;
+      borderColor = tokens.accent;
+      borderWidth = 1.5;
+      fontWeight = FontWeight.w600;
+      shadows = null;
+    } else {
+      background = const Color(0x26FFFFFF);
+      foreground = RedfruitTokens.mediaHudLabel;
+      borderColor = const Color(0x22FFFFFF);
+      borderWidth = 1;
+      fontWeight = FontWeight.w500;
+      shadows = null;
+    }
 
     return Focus(
       focusNode: _node,
+      autofocus: widget.autofocus,
       onKeyEvent: _onKey,
-      onFocusChange: (bool focused) => setState(() => _focused = focused),
+      onFocusChange: (bool focused) {
+        setState(() => _focused = focused);
+        if (focused) ensureFocusVisible(context, alignment: 0.5);
+      },
       child: GestureDetector(
         onTap: widget.onSelect,
-        child: Container(
-          width: 52,
-          height: 42,
-          alignment: Alignment.center,
-          decoration: BoxDecoration(
-            color: background,
-            borderRadius: BorderRadius.circular(10),
-            border: Border.all(
-              color: _focused ? tokens.focusRim : Colors.transparent,
-              width: 2,
+        child: AnimatedScale(
+          scale: focused ? 1.08 : 1.0,
+          duration: duration,
+          child: AnimatedContainer(
+            duration: duration,
+            width: 52,
+            height: 42,
+            decoration: BoxDecoration(
+              color: background,
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: borderColor, width: borderWidth),
+              boxShadow: shadows,
             ),
-          ),
-          child: Text(
-            '${widget.number}',
-            style: TextStyle(
-              fontSize: 15,
-              fontWeight: FontWeight.w600,
-              color: foreground,
-              fontFeatures: const <FontFeature>[FontFeature.tabularFigures()],
+            child: Stack(
+              alignment: Alignment.center,
+              children: <Widget>[
+                Center(
+                  child: Text(
+                    '${widget.number}',
+                    style: TextStyle(
+                      fontSize: 15,
+                      fontWeight: fontWeight,
+                      color: foreground,
+                      fontFeatures: const <FontFeature>[
+                        FontFeature.tabularFigures(),
+                      ],
+                    ),
+                  ),
+                ),
+                if (current)
+                  Positioned(
+                    bottom: 4,
+                    child: Container(
+                      width: 5,
+                      height: 5,
+                      decoration: BoxDecoration(
+                        color: focused ? tokens.accentOnFill : tokens.accent,
+                        shape: BoxShape.circle,
+                      ),
+                    ),
+                  ),
+              ],
             ),
           ),
         ),

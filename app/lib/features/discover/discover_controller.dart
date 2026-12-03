@@ -12,6 +12,21 @@ import '../../di.dart';
 /// Lifecycle of the current category page.
 enum DiscoverStatus { loading, ready, error }
 
+/// Fallback genre filters shown when the upstream category endpoint returns
+/// no server-defined `topics` (merged with tags extracted from loaded cards).
+const List<String> defaultDiscoverGenres = <String>[
+  '都市',
+  '重生',
+  '古代',
+  '现代',
+  '喜剧',
+  '甜宠',
+  '逆袭',
+  '大女主',
+  '悬疑',
+  '成长',
+];
+
 /// Everything the Discover screen renders.
 @immutable
 class DiscoverState {
@@ -57,7 +72,56 @@ class DiscoverState {
     return null;
   }
 
-  List<TopicChipDto> get topics => category?.topics ?? const <TopicChipDto>[];
+  /// True when the loaded category carries its own server-side topic chips.
+  bool get usesServerTopics => category?.topics.isNotEmpty ?? false;
+
+  /// Topic chips for the filters drawer.
+  ///
+  /// Server-defined topics win untouched. When upstream returns none, the
+  /// chips are derived from the loaded cards' genre tags (most frequent first)
+  /// and topped up with [defaultDiscoverGenres] so the drawer is never blank,
+  /// even before the first page arrives.
+  List<TopicChipDto> get topics {
+    final serverTopics = category?.topics;
+    if (serverTopics != null && serverTopics.isNotEmpty) return serverTopics;
+    final counts = <String, int>{};
+    final firstSeen = <String, int>{};
+    for (final item in items) {
+      for (final tag in item.tags) {
+        if (tag.isEmpty) continue;
+        if (!counts.containsKey(tag)) firstSeen[tag] = firstSeen.length;
+        counts[tag] = (counts[tag] ?? 0) + 1;
+      }
+    }
+    final dynamicTags = counts.keys.toList(growable: false)
+      ..sort((String a, String b) {
+        final byCount = counts[b]!.compareTo(counts[a]!);
+        if (byCount != 0) return byCount;
+        return firstSeen[a]!.compareTo(firstSeen[b]!);
+      });
+    final merged = <String>[...dynamicTags.take(16)];
+    for (final genre in defaultDiscoverGenres) {
+      if (!merged.contains(genre)) merged.add(genre);
+    }
+    return merged
+        .map((String tag) => TopicChipDto(id: tag, label: tag))
+        .toList(growable: false);
+  }
+
+  /// Cards the grid renders: server-filtered [items] as-is, or a client-side
+  /// genre filter over the already-loaded page when topics are local.
+  List<SeriesCardDto> get visibleItems {
+    final query = topicId;
+    if (query == null || usesServerTopics) return items;
+    return items
+        .where(
+          (SeriesCardDto card) => card.tags.any(
+            (String tag) =>
+                tag == query || tag.contains(query) || query.contains(tag),
+          ),
+        )
+        .toList(growable: false);
+  }
 
   DiscoverState copyWith({
     List<CategoryTabDto>? categories,
@@ -258,13 +322,25 @@ class DiscoverController extends StateNotifier<DiscoverState> {
     await _reload();
   }
 
-  /// Picks a topic (or `null` for all topics) and reloads from page 1.
+  /// Picks a topic (or `null` for all topics).
+  ///
+  /// Server topics re-query page 1; local genre tags filter the loaded page
+  /// client-side, pulling another page when the filter leaves the grid sparse.
   Future<void> selectTopic(String? topicId) async {
     if (state.topicId == topicId) return;
     _publish(
       state.copyWith(topicId: topicId, clearTopic: topicId == null),
     );
-    await _reload();
+    if (state.usesServerTopics) {
+      await _reload();
+      return;
+    }
+    if (topicId != null &&
+        state.visibleItems.length < 10 &&
+        state.hasMore &&
+        !state.loadingMore) {
+      unawaited(loadMore());
+    }
   }
 
   void toggleFilters() =>
@@ -312,7 +388,7 @@ class DiscoverController extends StateNotifier<DiscoverState> {
   void onCardFocused(int index, int columns) {
     if (state.status != DiscoverStatus.ready) return;
     if (!state.hasMore || state.loadingMore || state.loadMoreFailed) return;
-    if (index < state.items.length - columns * 3) return;
+    if (index < state.visibleItems.length - columns * 3) return;
     unawaited(loadMore());
   }
 

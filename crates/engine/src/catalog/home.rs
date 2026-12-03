@@ -117,7 +117,8 @@ static POSITIVE_ID: LazyLock<regex::Regex> =
 ///
 /// Mirrors `ContentRepository.card`: a `video_data` wrapper is unwrapped, the
 /// episode count falls back to `series_episode_info.episode_cnt`, tags fall back
-/// to `category_list`, and `episode_right_text` overrides the generated badge.
+/// to `category_list` and then to the `category_schema` genre list, and
+/// `episode_right_text` overrides the generated badge.
 pub fn card_from(v: &Value) -> SeriesCard {
     let o = v
         .get("video_data")
@@ -131,7 +132,7 @@ pub fn card_from(v: &Value) -> SeriesCard {
         })
         .unwrap_or(0)
         .max(0);
-    let tags: Vec<String> = o
+    let mut tags: Vec<String> = o
         .get("tags")
         // `tags` may arrive as a comma-joined string in the App envelope; only
         // an array is a tag list, so a string must fall through to
@@ -150,6 +151,11 @@ pub fn card_from(v: &Value) -> SeriesCard {
                 .collect()
         })
         .unwrap_or_default();
+    // The landpage envelope carries genres only inside `category_schema`, a
+    // JSON-encoded array (or, in some envelopes, a direct array).
+    if tags.is_empty() {
+        tags = tags_from_category_schema(o);
+    }
     let id = text("series_id");
     let id = if id.is_empty() {
         text_of(o, &["book_id", "id"])
@@ -533,6 +539,43 @@ fn trial_vid(row: &Value) -> Option<String> {
         .iter()
         .find(|video| int_of(video, &["vid_index"]) == Some(1))
         .and_then(|video| text_of(video, &["vid"]))
+}
+
+/// Genre tags from `category_schema`: an array of `{"name": "..."}` objects,
+/// either already decoded or embedded as a JSON string. Trimmed, deduplicated
+/// in order and capped at six entries.
+fn tags_from_category_schema(o: &Value) -> Vec<String> {
+    let parsed;
+    let arr = match o.get("category_schema") {
+        Some(Value::Array(items)) => items,
+        Some(Value::String(raw)) => {
+            let trimmed = raw.trim();
+            if trimmed.is_empty() {
+                return Vec::new();
+            }
+            match serde_json::from_str::<Value>(trimmed) {
+                Ok(Value::Array(items)) => {
+                    parsed = items;
+                    &parsed
+                }
+                _ => return Vec::new(),
+            }
+        }
+        _ => return Vec::new(),
+    };
+    let mut out: Vec<String> = Vec::new();
+    for entry in arr {
+        if let Some(name) = text_of(entry, &["name"]) {
+            let clean = name.trim().to_string();
+            if !clean.is_empty() && !out.contains(&clean) {
+                out.push(clean);
+                if out.len() >= 6 {
+                    break;
+                }
+            }
+        }
+    }
+    out
 }
 
 /// `session_id` / `version_tag` are opaque but bounded and single-line.

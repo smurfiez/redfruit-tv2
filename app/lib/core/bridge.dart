@@ -87,6 +87,19 @@ abstract class Bridge {
     required int maxHeight,
   });
 
+  /// Background-downloads [videoId] to the on-disk LRU cache so a later
+  /// `startStreamProxy` can promote it without network. Runs at most one
+  /// concurrent preload; `cancelStreamPreload` stops it.
+  Future<void> preloadStreamProxy({
+    required String videoId,
+    required int maxQuality,
+    required bool supportsHevc,
+    required int maxHeight,
+  });
+
+  /// Aborts the in-flight disk preload (if any). Completed files stay on disk.
+  Future<void> cancelStreamPreload();
+
   Future<void> stopStreamProxy({required String token});
 
   Future<String> imageProxyUrl({required String rawHttpsUrl});
@@ -275,6 +288,22 @@ class FfiBridge implements Bridge {
     supportsHevc: supportsHevc,
     maxHeight: maxHeight,
   );
+
+  @override
+  Future<void> preloadStreamProxy({
+    required String videoId,
+    required int maxQuality,
+    required bool supportsHevc,
+    required int maxHeight,
+  }) => ffi.preloadStreamProxy(
+    videoId: videoId,
+    maxQuality: maxQuality,
+    supportsHevc: supportsHevc,
+    maxHeight: maxHeight,
+  );
+
+  @override
+  Future<void> cancelStreamPreload() => ffi.cancelStreamPreload();
 
   @override
   Future<void> stopStreamProxy({required String token}) =>

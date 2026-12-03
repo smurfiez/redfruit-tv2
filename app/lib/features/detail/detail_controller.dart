@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/bridge.dart';
+import '../../core/favorite_revision.dart';
 import '../../core/session.dart';
 import '../../data/database.dart';
 import '../../di.dart';
@@ -98,12 +99,17 @@ class DetailController extends StateNotifier<DetailSnapshot> {
     required this.bridge,
     required this.database,
     required this.session,
+    this.onFavoriteChanged,
   }) : super(const DetailSnapshot());
 
   final String seriesId;
   final Bridge bridge;
   final AppDatabase database;
   final SessionController session;
+
+  /// Called after this screen persists a favourite toggle so other screens can
+  /// re-read it (see `favoriteRevisionProvider`).
+  final VoidCallback? onFavoriteChanged;
 
   int _generation = 0;
 
@@ -190,10 +196,26 @@ class DetailController extends StateNotifier<DetailSnapshot> {
       } else {
         await database.removeFavorite(seriesId);
       }
+      onFavoriteChanged?.call();
     } catch (_) {
       if (!mounted) return;
       state = state.copyWith(favorite: !next);
     }
+  }
+
+  /// Re-reads only the local favourite row, for a toggle made elsewhere (the
+  /// player HUD). No network and no full [load].
+  Future<void> refreshFavorite() async {
+    if (!mounted || state.detail == null || state.loading) return;
+    final bool favorite;
+    try {
+      final rows = await database.favorites();
+      favorite = rows.any((LocalFavorite row) => row.seriesId == seriesId);
+    } catch (_) {
+      return;
+    }
+    if (!mounted || state.detail == null || state.favorite == favorite) return;
+    state = state.copyWith(favorite: favorite);
   }
 
   /// Reserves an upcoming series; the screen sends signed-out users to /account.
@@ -293,5 +315,7 @@ final detailControllerProvider = StateNotifierProvider.autoDispose
     bridge: ref.watch(bridgeProvider),
     database: ref.watch(databaseProvider),
     session: ref.watch(sessionProvider.notifier),
+    onFavoriteChanged: () =>
+        ref.read(favoriteRevisionProvider.notifier).state++,
   );
 });

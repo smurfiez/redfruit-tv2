@@ -9,7 +9,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:redfruit_tv/core/bridge.dart';
 import 'package:redfruit_tv/core/fake_bridge.dart';
+import 'package:redfruit_tv/core/player/player_controller.dart';
 import 'package:redfruit_tv/features/detail/detail_screen.dart';
+import 'package:redfruit_tv/features/player/player_screen.dart';
 
 import 'support/harness.dart';
 
@@ -190,6 +192,140 @@ void main() {
     expect(harness.bridge.callsTo('producer_works').last.args['page'], 2);
   });
 
+  testWidgets('producer_drawer_traps_focus_and_opens_work_via_dpad',
+      (WidgetTester tester) async {
+    final harness = TestHarness();
+    // An ancestor spy proves the drawer consumes direction keys: if the trap
+    // regressed, the key would bubble past DetailScreen to this Focus.
+    final List<LogicalKeyboardKey> leakedKeys = <LogicalKeyboardKey>[];
+    harness.bridge.respond(
+      'producer_works',
+      CatalogPageDto(
+        items: const <SeriesCardDto>[
+          SeriesCardDto(
+            id: 'p1',
+            title: 'Producer Work One',
+            coverUrl: 'https://cdn.test/p1.jpg',
+            badge: 'Hot',
+            tags: <String>['drama'],
+            episodeCount: 2,
+            firstEpisodeId: 'p1-e1',
+            upcoming: false,
+          ),
+          SeriesCardDto(
+            id: 'p2',
+            title: 'Producer Work Two',
+            coverUrl: 'https://cdn.test/p2.jpg',
+            badge: '',
+            tags: <String>['drama'],
+            episodeCount: 1,
+            firstEpisodeId: 'p2-e1',
+            upcoming: false,
+          ),
+        ],
+        page: 1,
+        hasMore: false,
+      ),
+    );
+
+    await harness.pump(
+      tester,
+      Focus(
+        canRequestFocus: false,
+        skipTraversal: true,
+        onKeyEvent: (FocusNode node, KeyEvent event) {
+          if (event is KeyDownEvent) leakedKeys.add(event.logicalKey);
+          return KeyEventResult.ignored;
+        },
+        child: const DetailScreen(seriesId: 's1'),
+      ),
+    );
+
+    await tester.tap(find.byKey(const ValueKey<String>('detail-producer')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey<String>('producer-close')), findsOneWidget);
+
+    // Focus jumped into the drawer and landed on the first work row; the
+    // background DetailScreen widgets are no longer focusable.
+    expect(
+      FocusManager.instance.primaryFocus?.debugLabel,
+      'producer-work-first',
+    );
+    expect(
+      FocusManager.instance.primaryFocus?.debugLabel,
+      isNot('detail-producer'),
+    );
+
+    // LEFT/UP point at the body behind the drawer. The trap must consume them
+    // (no leak past the drawer) and keep focus on a drawer node.
+    leakedKeys.clear();
+    await harness.press(tester, LogicalKeyboardKey.arrowLeft);
+    expect(
+      FocusManager.instance.primaryFocus?.debugLabel,
+      startsWith('producer-'),
+    );
+    expect(
+      FocusManager.instance.primaryFocus?.debugLabel,
+      isNot('detail-title'),
+    );
+    expect(
+      leakedKeys,
+      isEmpty,
+      reason: 'the drawer scope must consume LEFT instead of letting it '
+          'bubble to the background',
+    );
+
+    await harness.press(tester, LogicalKeyboardKey.arrowUp);
+    expect(
+      FocusManager.instance.primaryFocus?.debugLabel,
+      startsWith('producer-'),
+    );
+    expect(
+      FocusManager.instance.primaryFocus?.debugLabel,
+      isNot('detail-title'),
+    );
+    expect(
+      leakedKeys,
+      isEmpty,
+      reason: 'the drawer scope must consume UP instead of letting it '
+          'bubble to the background',
+    );
+
+    // BACK closes the drawer and restores focus to the pill that opened it.
+    await harness.press(tester, LogicalKeyboardKey.escape);
+    expect(find.byKey(const ValueKey<String>('producer-close')), findsNothing);
+    expect(FocusManager.instance.primaryFocus?.debugLabel, 'detail-producer');
+
+    // Reopening with OK puts focus back in the drawer; OK then opens the work.
+    await harness.press(tester, LogicalKeyboardKey.select);
+    expect(
+      FocusManager.instance.primaryFocus?.debugLabel,
+      'producer-work-first',
+    );
+
+    await harness.press(tester, LogicalKeyboardKey.select);
+    expect(harness.lastPath, '/detail/p1');
+  });
+
+  testWidgets('producer_drawer_retry_focused_on_error',
+      (WidgetTester tester) async {
+    final harness = TestHarness();
+    harness.bridge.failWith('producer_works');
+
+    await harness.pump(tester, const DetailScreen(seriesId: 's1'));
+
+    await tester.tap(find.byKey(const ValueKey<String>('detail-producer')));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const ValueKey<String>('producer-retry')), findsOneWidget);
+    // Empty + error: Retry is the target, not the close pill.
+    expect(FocusManager.instance.primaryFocus?.debugLabel, 'producer-retry');
+
+    await harness.press(tester, LogicalKeyboardKey.escape);
+    expect(find.byKey(const ValueKey<String>('producer-retry')), findsNothing);
+    expect(FocusManager.instance.primaryFocus?.debugLabel, 'detail-producer');
+  });
+
   testWidgets('menu_key_opens_full_title_dialog_and_restores_focus_on_close',
       (WidgetTester tester) async {
     final harness = TestHarness();
@@ -220,5 +356,81 @@ void main() {
       findsNothing,
     );
     expect(title.focusNode!.hasPrimaryFocus, isTrue);
+  });
+
+  testWidgets('player_favorite_toggle_refreshes_the_detail_pill_on_back', (
+    WidgetTester tester,
+  ) async {
+    final harness = TestHarness();
+    // A nested router with the real player route, so the whole
+    // Detail → Player → HUD Favorite → BACK seam runs end to end.
+    final router = GoRouter(
+      initialLocation: '/detail/s1',
+      routes: <RouteBase>[
+        GoRoute(
+          path: '/detail/:seriesId',
+          builder: (BuildContext context, GoRouterState state) =>
+              DetailScreen(seriesId: state.pathParameters['seriesId']!),
+        ),
+        GoRoute(
+          path: '/player/:seriesId/:episodeId',
+          builder: (BuildContext context, GoRouterState state) => PlayerScreen(
+            seriesId: state.pathParameters['seriesId']!,
+            episodeId: state.pathParameters['episodeId']!,
+          ),
+        ),
+      ],
+    );
+    addTearDown(router.dispose);
+    await harness.pump(
+      tester,
+      Router(
+        routerDelegate: router.routerDelegate,
+        routeInformationParser: router.routeInformationParser,
+        routeInformationProvider: router.routeInformationProvider,
+        backButtonDispatcher: router.backButtonDispatcher,
+      ),
+    );
+
+    // The pill starts on "Favorite".
+    expect(find.text('Favorite'), findsOneWidget);
+
+    // Detail → Player.
+    await tester.tap(find.byKey(const ValueKey<String>('detail-primary')));
+    await tester.pumpAndSettle();
+    harness.player.emit(
+      const PlayerSnapshot(
+        state: PlayerLifecycle.playing,
+        position: Duration(seconds: 8),
+        duration: Duration(seconds: 60),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // HUD Favorite: the write lands in Drift and in the revision signal.
+    await harness.press(tester, LogicalKeyboardKey.contextMenu);
+    await tester.tap(
+      find.byKey(const ValueKey<String>('player-hud-favorite')),
+    );
+    await tester.pumpAndSettle();
+    expect(await harness.database.favorites(), isNotEmpty);
+
+    // BACK peels the HUD, then leaves the player for the detail route, which
+    // re-read only the favourite row.
+    await harness.press(tester, LogicalKeyboardKey.escape);
+    expect(
+      find.byKey(const ValueKey<String>('player-hud')),
+      findsNothing,
+      reason: 'the first BACK hides the HUD',
+    );
+    await harness.press(tester, LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey<String>('player-hud')),
+      findsNothing,
+    );
+    expect(find.byKey(const ValueKey<String>('detail-favorite')), findsOneWidget);
+    expect(find.text('Remove Favorite'), findsOneWidget);
+    expect(find.text('Favorite'), findsNothing);
   });
 }

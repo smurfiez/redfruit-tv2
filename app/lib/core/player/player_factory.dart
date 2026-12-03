@@ -6,6 +6,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'av_player_controller.dart';
 import 'exo_player_controller.dart';
 import 'mpv_player_controller.dart';
 import 'player_controller.dart';
@@ -16,10 +17,16 @@ const String playerBackend =
 
 /// Builds the configured backend.
 ///
-/// Media3 ExoPlayer is the primary path shipped in the `exo` flavor; the
-/// bundled libmpv backend serves every non-Android surface (desktop previews
-/// and the `mpv` flavor) so a picture is never a dead placeholder.
+/// iOS always uses the native `AVPlayer` backend: it is the only one that can
+/// drive Picture-in-Picture, the Lock Screen and Control Center. Media3
+/// ExoPlayer is the primary path shipped in the `exo` flavor; the bundled
+/// libmpv backend serves the `mpv` flavor on Android.
 PlayerController createPlayerController() {
+  // Checked before backend validation: iOS has no libmpv build and
+  // `PLAYER_BACKEND` is an Android-only switch.
+  if (!kIsWeb && defaultTargetPlatform == TargetPlatform.iOS) {
+    return AvPlayerController();
+  }
   if (playerBackend != 'exo' && playerBackend != 'mpv') {
     throw ArgumentError.value(
       playerBackend,

@@ -134,6 +134,24 @@ pub async fn start_stream_proxy(
         .await
 }
 
+pub async fn preload_stream_proxy(
+    video_id: String,
+    max_quality: i32,
+    supports_hevc: bool,
+    max_height: u32,
+) -> anyhow::Result<()> {
+    ensure_engine();
+    engine()
+        .preload_stream_proxy(video_id, max_quality, supports_hevc, max_height)
+        .await
+}
+
+/// Abort the running background preload (if any). Safe to call any time.
+pub async fn cancel_stream_preload() -> anyhow::Result<()> {
+    ensure_engine();
+    engine().cancel_stream_preload().await
+}
+
 pub async fn prewarm_stream_proxy(
     video_id: String,
     max_quality: i32,

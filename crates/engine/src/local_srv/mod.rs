@@ -5,6 +5,7 @@
 pub mod image_proxy;
 pub mod phone_input;
 pub mod stream_proxy;
+pub mod video_cache;
 
 pub use image_proxy::{fetch_image, ImageCache, Image};
 pub use phone_input::{
@@ -12,3 +13,7 @@ pub use phone_input::{
     SSDP_DESCRIPTION,
 };
 pub use stream_proxy::{router as stream_router, StreamSlots, StreamState};
+pub use video_cache::{
+    CachedVideoMeta, DiskBacking, ProgressiveWriter, VideoCache, MAX_CACHED_VIDEO_BYTES,
+    VIDEO_CACHE_LIMIT_BYTES,
+};

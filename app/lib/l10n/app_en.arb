@@ -149,6 +149,9 @@
   "libraryResumeBadge": "Resume",
   "libraryEmpty": "Nothing here yet",
   "settingsLanguage": "Language",
+  "settingsSearch": "Search",
+  "settingsSearchSystemIme": "Use Built-in Keyboard (IME)",
+  "settingsSearchSystemImeHint": "Use the TV's system keyboard instead of the on-screen A–Z pad so you can type Chinese or use voice input.",
   "settingsStorageCache": "Storage & Cache",
   "settingsAbout": "About",
   "settingsFollowSystem": "Follow System",
@@ -165,5 +168,43 @@
   "diagnosticsHealthProbe": "Run Health Probe",
   "diagnosticsLogs": "Logs",
   "diagnosticsNotDetected": "Not detected",
-  "aboutVersion": "Version"
+  "aboutVersion": "Version",
+  "backPressAgainToExit": "Press Back again to exit",
+  "playerHudHint": "←/→ Seek  ·  ↑/↓ Episode  ·  OK Controls  ·  Back Close",
+  "playerEpisodeBanner": "Ep {current} / {total}",
+  "@playerEpisodeBanner": {
+    "placeholders": {
+      "current": {"type": "int"},
+      "total": {"type": "int"}
+    }
+  },
+  "mobilePip": "Picture in Picture",
+  "mobileAutoPip": "Auto Picture in Picture",
+  "mobileAutoPipHint": "Automatically start PiP when swiping Home during playback",
+  "mobileSpeedBoostBadge": "2.0× Speed",
+  "mobileMute": "Mute",
+  "mobileUnmute": "Unmute",
+  "mobileDetails": "Details",
+  "mobileOpenAuthApp": "Open in Hongguo App",
+  "mobileSaveQr": "Save QR to Photos",
+  "mobileCopyAuthLink": "Copy Auth Link",
+  "mobileQrSaved": "QR code saved to Photos",
+  "mobileLinkCopied": "Link copied",
+  "mobileAccountLogoutConfirm": "Your local favorites and watch history on this device will not be deleted.",
+  "mobileClearSearchHistory": "Clear History",
+  "mobileDelete": "Delete",
+  "mobileSwipeNextHint": "Swipe up for next episode",
+  "mobileDiagnosticsOsVersion": "OS Version",
+  "mobileEpisodeShort": "Ep {n}",
+  "@mobileEpisodeShort": {
+    "placeholders": {
+      "n": {"type": "int"}
+    }
+  },
+  "mobileSeason": "Season",
+  "mobileGlass": "Glass",
+  "mobileHomeAutoplay": "Home Autoplay",
+  "mobileQualityAuto": "Auto",
+  "mobilePlayerShowControls": "Show controls",
+  "mobilePlayerHideControls": "Hide controls"
 }

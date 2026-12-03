@@ -52,6 +52,8 @@ engine_api_methods! {
     producer_works(producer_id: String, producer_name: String, page: i32) -> CatalogPageDto;
     resolve_stream(video_id: String, supports_hevc: bool, max_height: u32, speculative: bool) -> StreamLadderDto;
     start_stream_proxy(video_id: String, max_quality: i32, supports_hevc: bool, max_height: u32) -> ActiveStreamDto;
+    preload_stream_proxy(video_id: String, max_quality: i32, supports_hevc: bool, max_height: u32) -> ();
+    cancel_stream_preload() -> ();
     prewarm_stream_proxy(video_id: String, max_quality: i32, supports_hevc: bool, max_height: u32) -> ();
     stop_stream_proxy(token: String) -> ();
     image_proxy_url(raw_https_url: String) -> String;
@@ -103,9 +105,11 @@ pub fn ensure_engine() {
         if REGISTERED.load(Ordering::SeqCst) {
             return;
         }
-        match crate::real_engine::RealEngine::new() {
+        match crate::real_engine::RealEngine::new_shared() {
             Ok(real) => {
-                *slot().write().expect("engine lock poisoned") = Arc::new(real);
+                // `Arc<RealEngine>` coerces into the object-safe seam type; the
+                // shared handle inside the engine is what the preload task owns.
+                *slot().write().expect("engine lock poisoned") = real;
                 REGISTERED.store(true, Ordering::SeqCst);
             }
             Err(error) => eprintln!("redfruit: falling back to the placeholder engine ({error})"),

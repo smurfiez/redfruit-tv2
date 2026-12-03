@@ -222,6 +222,10 @@ class _ImageCachePaneState extends ConsumerState<ImageCachePane> {
   Future<void> _clear() async {
     try {
       await ref.read(bridgeProvider).clearImageCache();
+      // Drop Flutter's in-memory decoded image cache too, so removed
+      // posters do not survive in RAM after the disk cache is cleared.
+      PaintingBinding.instance.imageCache.clear();
+      PaintingBinding.instance.imageCache.clearLiveImages();
     } catch (_) {
       if (!mounted) return;
       setState(() => _failed = true);
@@ -243,7 +247,7 @@ class _ImageCachePaneState extends ConsumerState<ImageCachePane> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
           SettingsInfoRow(
-            label: l10n.diagnosticsImageCache,
+            label: l10n.diagnosticsCacheSize,
             value: _failed
                 ? l10n.diagnosticsNotDetected
                 : '${formatCacheMb(_cacheBytes ?? 0)} MB',
@@ -334,6 +338,9 @@ class _DiagnosticsPanelState extends ConsumerState<DiagnosticsPanel> {
     var failed = false;
     try {
       cleared = await ref.read(bridgeProvider).clearImageCache();
+      // Also clear Flutter's in-memory decoded image cache.
+      PaintingBinding.instance.imageCache.clear();
+      PaintingBinding.instance.imageCache.clearLiveImages();
     } catch (_) {
       failed = true;
     }
@@ -439,7 +446,7 @@ class _DiagnosticsPanelState extends ConsumerState<DiagnosticsPanel> {
                           : (_deviceId ?? l10n.diagnosticsNotDetected),
                     ),
                     SettingsInfoRow(
-                      label: l10n.diagnosticsImageCache,
+                      label: l10n.diagnosticsCacheSize,
                       value: '${formatCacheMb(_cacheBytes)} MB',
                     ),
                   ],

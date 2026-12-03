@@ -213,4 +213,35 @@ void main() {
       );
     },
   );
+
+  testWidgets(
+    'settings_search_system_ime_toggle_persists',
+    (WidgetTester tester) async {
+      final h = TestHarness();
+      await h.pump(tester, const SettingsScreen());
+
+      await tester.tap(
+        find.byKey(const ValueKey<String>('settings-section-search')),
+      );
+      await tester.pumpAndSettle();
+
+      final Finder toggle = find.byKey(
+        const ValueKey<String>('settings-toggle-search-system-ime'),
+      );
+      expect(toggle, findsOneWidget);
+      expect(h.settingsStore.load().searchUseSystemIme, isFalse);
+
+      await tester.tap(toggle);
+      await tester.pumpAndSettle();
+      expect(h.container.read(settingsProvider).searchUseSystemIme, isTrue);
+      expect(h.settingsStore.load().searchUseSystemIme, isTrue);
+
+      await tester.tap(toggle);
+      await tester.pumpAndSettle();
+      expect(h.container.read(settingsProvider).searchUseSystemIme, isFalse);
+      expect(h.settingsStore.load().searchUseSystemIme, isFalse);
+
+      await h.show(tester, const SizedBox.shrink());
+    },
+  );
 }

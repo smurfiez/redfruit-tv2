@@ -10,6 +10,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../core/bridge.dart';
 import '../../core/focus/remote_key_handler.dart';
+import '../../data/settings_store.dart';
 import '../../design/theme_tokens.dart';
 import '../../design/tv_focus_card.dart';
 import '../../l10n/app_localizations.dart';
@@ -36,6 +37,10 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
   /// The card that receives focus after a successful submit.
   final FocusNode _firstResult = FocusNode(debugLabel: 'search-first-result');
 
+  final TextEditingController _imeController = TextEditingController();
+  late final FocusNode _imeFocusNode;
+  bool _imeFocused = false;
+
   /// Bumped on every keystroke so a late response never steals focus.
   int _typingEpoch = 0;
 
@@ -46,9 +51,81 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
       ref.read(searchControllerProvider.notifier);
 
   @override
+  void initState() {
+    super.initState();
+    _imeFocusNode = FocusNode(
+      debugLabel: 'search-ime-field',
+      onKeyEvent: _onImeKey,
+    )..addListener(_onImeFocusChanged);
+    final String initialQuery = ref.read(searchControllerProvider).query;
+    if (initialQuery.isNotEmpty) {
+      _imeController.value = TextEditingValue(
+        text: initialQuery,
+        selection: TextSelection.collapsed(offset: initialQuery.length),
+      );
+    }
+  }
+
+  @override
   void dispose() {
+    _imeFocusNode
+      ..removeListener(_onImeFocusChanged)
+      ..dispose();
+    _imeController.dispose();
     _firstResult.dispose();
     super.dispose();
+  }
+
+  void _onImeFocusChanged() {
+    if (!mounted) return;
+    if (_imeFocused != _imeFocusNode.hasFocus) {
+      setState(() => _imeFocused = _imeFocusNode.hasFocus);
+    }
+  }
+
+  KeyEventResult _onImeKey(FocusNode node, KeyEvent event) {
+    if (event is! KeyDownEvent) return KeyEventResult.ignored;
+    if (event.logicalKey == LogicalKeyboardKey.space) {
+      return KeyEventResult.ignored;
+    }
+    final RemoteAction? action = remoteActionFor(
+      event.logicalKey,
+      textInput: true,
+    );
+    if (action == RemoteAction.activate) {
+      if (event.logicalKey == LogicalKeyboardKey.select ||
+          event.logicalKey == LogicalKeyboardKey.gameButtonA ||
+          ref.read(searchControllerProvider).query.trim().isEmpty) {
+        unawaited(SystemChannels.textInput.invokeMethod<void>('TextInput.show'));
+        return KeyEventResult.handled;
+      }
+      return KeyEventResult.ignored;
+    }
+    if (action == RemoteAction.down) {
+      return node.focusInDirection(TraversalDirection.down)
+          ? KeyEventResult.handled
+          : KeyEventResult.ignored;
+    }
+    if (action == RemoteAction.up) {
+      return node.focusInDirection(TraversalDirection.up)
+          ? KeyEventResult.handled
+          : KeyEventResult.ignored;
+    }
+    if (action == RemoteAction.right &&
+        _imeController.selection.isCollapsed &&
+        _imeController.selection.extentOffset >= _imeController.text.length) {
+      return node.focusInDirection(TraversalDirection.right)
+          ? KeyEventResult.handled
+          : KeyEventResult.ignored;
+    }
+    if (action == RemoteAction.left &&
+        _imeController.selection.isCollapsed &&
+        _imeController.selection.baseOffset <= 0) {
+      return node.focusInDirection(TraversalDirection.left)
+          ? KeyEventResult.handled
+          : KeyEventResult.ignored;
+    }
+    return KeyEventResult.ignored;
   }
 
   void _onChar(String char) {
@@ -83,14 +160,22 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
   /// Moves focus to the first poster, but never while the user keeps typing and
   /// never after they deliberately focused something else.
   void _focusFirstResult(int epoch) {
-    WidgetsBinding.instance.addPostFrameCallback((_) {
+    void attempt() {
       if (!mounted) return;
       if (_typingEpoch != epoch || _userMovedFocus) return;
       final SearchState state = ref.read(searchControllerProvider);
       if (state.loading || state.error != null || state.results.isEmpty) return;
       if (_firstResult.context == null) return;
       _firstResult.requestFocus();
-    });
+    }
+
+    if (_firstResult.context != null) {
+      attempt();
+      return;
+    }
+    WidgetsBinding.instance
+      ..addPostFrameCallback((_) => attempt())
+      ..ensureVisualUpdate();
   }
 
   @override
@@ -98,6 +183,21 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
     final RedfruitTokens tokens = RedfruitTokens.of(context);
     final AppLocalizations l10n = AppLocalizations.of(context);
     final SearchState state = ref.watch(searchControllerProvider);
+    final bool useSystemIme = ref.watch(
+      settingsProvider.select((AppSettings s) => s.searchUseSystemIme),
+    );
+
+    ref.listen<String>(
+      searchControllerProvider.select((SearchState s) => s.query),
+      (String? previous, String next) {
+        if (_imeController.text != next) {
+          _imeController.value = TextEditingValue(
+            text: next,
+            selection: TextSelection.collapsed(offset: next.length),
+          );
+        }
+      },
+    );
 
     return Scaffold(
       backgroundColor: tokens.bgBase,
@@ -107,7 +207,15 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: <Widget>[
-              Expanded(flex: 38, child: _inputColumn(l10n, tokens, state)),
+              Expanded(
+                flex: 38,
+                child: _inputColumn(
+                  l10n,
+                  tokens,
+                  state,
+                  useSystemIme: useSystemIme,
+                ),
+              ),
               const SizedBox(width: 20),
               Expanded(flex: 62, child: _resultColumn(l10n, tokens, state)),
             ],
@@ -124,8 +232,9 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
   Widget _inputColumn(
     AppLocalizations l10n,
     RedfruitTokens tokens,
-    SearchState state,
-  ) {
+    SearchState state, {
+    required bool useSystemIme,
+  }) {
     return Focus(
       // A passive scope: it exists only to observe whether focus is still in
       // the typing column, so a submit never yanks the remote away from the
@@ -135,14 +244,22 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
-          _searchBox(l10n, tokens, state),
+          _searchBox(l10n, tokens, state, useSystemIme: useSystemIme),
           const SizedBox(height: 14),
-          TvKeyboard(
-            onChar: _onChar,
-            onBackspace: _onBackspace,
-            onClear: _onClear,
-            onSubmit: () => unawaited(_submit()),
-          ),
+          if (useSystemIme)
+            _PillButton(
+              key: const ValueKey<String>('search-ime-submit'),
+              label: l10n.navSearch,
+              accent: true,
+              onSelect: () => unawaited(_submit()),
+            )
+          else
+            TvKeyboard(
+              onChar: _onChar,
+              onBackspace: _onBackspace,
+              onClear: _onClear,
+              onSubmit: () => unawaited(_submit()),
+            ),
           const Spacer(),
           PhoneInputCard(onQuery: _onPhoneAnswer),
         ],
@@ -153,33 +270,73 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
   Widget _searchBox(
     AppLocalizations l10n,
     RedfruitTokens tokens,
-    SearchState state,
-  ) {
+    SearchState state, {
+    required bool useSystemIme,
+  }) {
     final bool empty = state.query.isEmpty;
+    final bool focused = useSystemIme && _imeFocused;
     return Container(
       height: 56,
       padding: const EdgeInsets.only(left: 16, right: 8),
       decoration: BoxDecoration(
         color: tokens.bgElevated,
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: tokens.separator),
+        border: Border.all(
+          color: focused ? tokens.focusRim : tokens.separator,
+          width: focused ? 2 : 1,
+        ),
       ),
       child: Row(
         children: <Widget>[
           Icon(Icons.search_rounded, size: 20, color: tokens.labelSecondary),
           const SizedBox(width: 10),
           Expanded(
-            child: Text(
-              empty ? l10n.searchPlaceholder : state.query,
-              key: const ValueKey<String>('search-query'),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontSize: 18,
-                fontWeight: FontWeight.w500,
-                color: empty ? tokens.labelTertiary : tokens.labelPrimary,
-              ),
-            ),
+            child: useSystemIme
+                ? TextField(
+                    key: const ValueKey<String>('search-query'),
+                    controller: _imeController,
+                    focusNode: _imeFocusNode,
+                    autofocus: true,
+                    maxLines: 1,
+                    textInputAction: TextInputAction.search,
+                    cursorColor: tokens.accent,
+                    style: TextStyle(
+                      fontSize: 18,
+                      fontWeight: FontWeight.w500,
+                      color: tokens.labelPrimary,
+                    ),
+                    decoration: InputDecoration(
+                      border: InputBorder.none,
+                      isDense: true,
+                      contentPadding: EdgeInsets.zero,
+                      hintText: l10n.searchPlaceholder,
+                      hintStyle: TextStyle(
+                        fontSize: 18,
+                        fontWeight: FontWeight.w500,
+                        color: tokens.labelTertiary,
+                      ),
+                    ),
+                    onChanged: (String value) {
+                      if (value == ref.read(searchControllerProvider).query) {
+                        return;
+                      }
+                      _typingEpoch++;
+                      _controller.setQuery(value);
+                    },
+                    onEditingComplete: _imeController.clearComposing,
+                    onSubmitted: (_) => unawaited(_submit()),
+                  )
+                : Text(
+                    empty ? l10n.searchPlaceholder : state.query,
+                    key: const ValueKey<String>('search-query'),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 18,
+                      fontWeight: FontWeight.w500,
+                      color: empty ? tokens.labelTertiary : tokens.labelPrimary,
+                    ),
+                  ),
           ),
           _PillButton(
             key: const ValueKey<String>('search-clear'),

@@ -39,7 +39,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 402873057;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 1265183433;
 
 // Section: executor
 
@@ -75,6 +75,41 @@ fn wire__crate__api__account_profile_impl(
                 transform_result_sse::<_, flutter_rust_bridge::for_generated::anyhow::Error>(
                     (move || async move {
                         let output_ok = crate::api::account_profile(api_credentials_json).await?;
+                        std::result::Result::Ok(output_ok)
+                    })()
+                    .await,
+                )
+            }
+        },
+    )
+}
+fn wire__crate__api__cancel_stream_preload_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec, _, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "cancel_stream_preload",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            deserializer.end();
+            move |context| async move {
+                transform_result_sse::<_, flutter_rust_bridge::for_generated::anyhow::Error>(
+                    (move || async move {
+                        let output_ok = crate::api::cancel_stream_preload().await?;
                         std::result::Result::Ok(output_ok)
                     })()
                     .await,
@@ -554,6 +589,51 @@ fn wire__crate__api__poll_phone_input_impl(
                 transform_result_sse::<_, flutter_rust_bridge::for_generated::anyhow::Error>(
                     (move || async move {
                         let output_ok = crate::api::poll_phone_input(api_token).await?;
+                        std::result::Result::Ok(output_ok)
+                    })()
+                    .await,
+                )
+            }
+        },
+    )
+}
+fn wire__crate__api__preload_stream_proxy_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec, _, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "preload_stream_proxy",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_video_id = <String>::sse_decode(&mut deserializer);
+            let api_max_quality = <i32>::sse_decode(&mut deserializer);
+            let api_supports_hevc = <bool>::sse_decode(&mut deserializer);
+            let api_max_height = <u32>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| async move {
+                transform_result_sse::<_, flutter_rust_bridge::for_generated::anyhow::Error>(
+                    (move || async move {
+                        let output_ok = crate::api::preload_stream_proxy(
+                            api_video_id,
+                            api_max_quality,
+                            api_supports_hevc,
+                            api_max_height,
+                        )
+                        .await?;
                         std::result::Result::Ok(output_ok)
                     })()
                     .await,
@@ -2001,39 +2081,41 @@ fn pde_ffi_dispatcher_primary_impl(
     // Codec=Pde (Serialization + dispatch), see doc to use other codecs
     match func_id {
         1 => wire__crate__api__account_profile_impl(port, ptr, rust_vec_len, data_len),
-        2 => wire__crate__api__clear_image_cache_impl(port, ptr, rust_vec_len, data_len),
-        3 => wire__crate__api__cloud_favorites_impl(port, ptr, rust_vec_len, data_len),
-        4 => wire__crate__api__cloud_history_impl(port, ptr, rust_vec_len, data_len),
-        5 => wire__crate__api__cloud_reservations_impl(port, ptr, rust_vec_len, data_len),
-        6 => wire__crate__api__comments_impl(port, ptr, rust_vec_len, data_len),
-        7 => wire__crate__api__diagnostics_snapshot_impl(port, ptr, rust_vec_len, data_len),
-        8 => wire__crate__api__discover_categories_impl(port, ptr, rust_vec_len, data_len),
-        9 => wire__crate__api__discover_feed_impl(port, ptr, rust_vec_len, data_len),
-        10 => wire__crate__api__home_feed_impl(port, ptr, rust_vec_len, data_len),
-        11 => wire__crate__api__image_proxy_url_impl(port, ptr, rust_vec_len, data_len),
-        12 => wire__crate__api__init_impl(port, ptr, rust_vec_len, data_len),
-        13 => wire__crate__api__ping_impl(port, ptr, rust_vec_len, data_len),
-        14 => wire__crate__api__poll_phone_input_impl(port, ptr, rust_vec_len, data_len),
-        15 => wire__crate__api__prewarm_stream_proxy_impl(port, ptr, rust_vec_len, data_len),
-        16 => wire__crate__api__producer_works_impl(port, ptr, rust_vec_len, data_len),
-        17 => wire__crate__api__qr_begin_impl(port, ptr, rust_vec_len, data_len),
-        18 => wire__crate__api__qr_poll_impl(port, ptr, rust_vec_len, data_len),
-        19 => wire__crate__api__ranking_impl(port, ptr, rust_vec_len, data_len),
-        20 => wire__crate__api__ranking_boards_impl(port, ptr, rust_vec_len, data_len),
-        21 => wire__crate__api__related_works_impl(port, ptr, rust_vec_len, data_len),
-        22 => wire__crate__api__reserve_upcoming_impl(port, ptr, rust_vec_len, data_len),
-        23 => wire__crate__api__reset_device_identity_impl(port, ptr, rust_vec_len, data_len),
-        24 => wire__crate__api__resolve_stream_impl(port, ptr, rust_vec_len, data_len),
-        25 => wire__crate__api__search_impl(port, ptr, rust_vec_len, data_len),
-        26 => wire__crate__api__series_detail_impl(port, ptr, rust_vec_len, data_len),
-        27 => wire__crate__api__set_cloud_favorite_impl(port, ptr, rust_vec_len, data_len),
-        28 => wire__crate__api__start_phone_input_impl(port, ptr, rust_vec_len, data_len),
-        29 => wire__crate__api__start_stream_proxy_impl(port, ptr, rust_vec_len, data_len),
-        30 => wire__crate__api__stop_phone_input_impl(port, ptr, rust_vec_len, data_len),
-        31 => wire__crate__api__stop_stream_proxy_impl(port, ptr, rust_vec_len, data_len),
-        32 => wire__crate__api__suggest_impl(port, ptr, rust_vec_len, data_len),
-        33 => wire__crate__api__timed_danmaku_impl(port, ptr, rust_vec_len, data_len),
-        34 => wire__crate__api__upload_cloud_progress_impl(port, ptr, rust_vec_len, data_len),
+        2 => wire__crate__api__cancel_stream_preload_impl(port, ptr, rust_vec_len, data_len),
+        3 => wire__crate__api__clear_image_cache_impl(port, ptr, rust_vec_len, data_len),
+        4 => wire__crate__api__cloud_favorites_impl(port, ptr, rust_vec_len, data_len),
+        5 => wire__crate__api__cloud_history_impl(port, ptr, rust_vec_len, data_len),
+        6 => wire__crate__api__cloud_reservations_impl(port, ptr, rust_vec_len, data_len),
+        7 => wire__crate__api__comments_impl(port, ptr, rust_vec_len, data_len),
+        8 => wire__crate__api__diagnostics_snapshot_impl(port, ptr, rust_vec_len, data_len),
+        9 => wire__crate__api__discover_categories_impl(port, ptr, rust_vec_len, data_len),
+        10 => wire__crate__api__discover_feed_impl(port, ptr, rust_vec_len, data_len),
+        11 => wire__crate__api__home_feed_impl(port, ptr, rust_vec_len, data_len),
+        12 => wire__crate__api__image_proxy_url_impl(port, ptr, rust_vec_len, data_len),
+        13 => wire__crate__api__init_impl(port, ptr, rust_vec_len, data_len),
+        14 => wire__crate__api__ping_impl(port, ptr, rust_vec_len, data_len),
+        15 => wire__crate__api__poll_phone_input_impl(port, ptr, rust_vec_len, data_len),
+        16 => wire__crate__api__preload_stream_proxy_impl(port, ptr, rust_vec_len, data_len),
+        17 => wire__crate__api__prewarm_stream_proxy_impl(port, ptr, rust_vec_len, data_len),
+        18 => wire__crate__api__producer_works_impl(port, ptr, rust_vec_len, data_len),
+        19 => wire__crate__api__qr_begin_impl(port, ptr, rust_vec_len, data_len),
+        20 => wire__crate__api__qr_poll_impl(port, ptr, rust_vec_len, data_len),
+        21 => wire__crate__api__ranking_impl(port, ptr, rust_vec_len, data_len),
+        22 => wire__crate__api__ranking_boards_impl(port, ptr, rust_vec_len, data_len),
+        23 => wire__crate__api__related_works_impl(port, ptr, rust_vec_len, data_len),
+        24 => wire__crate__api__reserve_upcoming_impl(port, ptr, rust_vec_len, data_len),
+        25 => wire__crate__api__reset_device_identity_impl(port, ptr, rust_vec_len, data_len),
+        26 => wire__crate__api__resolve_stream_impl(port, ptr, rust_vec_len, data_len),
+        27 => wire__crate__api__search_impl(port, ptr, rust_vec_len, data_len),
+        28 => wire__crate__api__series_detail_impl(port, ptr, rust_vec_len, data_len),
+        29 => wire__crate__api__set_cloud_favorite_impl(port, ptr, rust_vec_len, data_len),
+        30 => wire__crate__api__start_phone_input_impl(port, ptr, rust_vec_len, data_len),
+        31 => wire__crate__api__start_stream_proxy_impl(port, ptr, rust_vec_len, data_len),
+        32 => wire__crate__api__stop_phone_input_impl(port, ptr, rust_vec_len, data_len),
+        33 => wire__crate__api__stop_stream_proxy_impl(port, ptr, rust_vec_len, data_len),
+        34 => wire__crate__api__suggest_impl(port, ptr, rust_vec_len, data_len),
+        35 => wire__crate__api__timed_danmaku_impl(port, ptr, rust_vec_len, data_len),
+        36 => wire__crate__api__upload_cloud_progress_impl(port, ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }

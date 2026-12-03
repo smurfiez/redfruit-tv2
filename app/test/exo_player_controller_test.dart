@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:redfruit_tv/core/bridge.dart';
 import 'package:redfruit_tv/core/fake_bridge.dart';
 import 'package:redfruit_tv/core/player/exo_player_controller.dart';
 import 'package:redfruit_tv/core/player/fake_player_controller.dart';
@@ -124,18 +125,9 @@ void main() {
       await controller.open('http://127.0.0.1:9000/stream.mp4');
       await tester.pump();
 
-      // Texture mounts with 16x9 fallback before videoSize is reported.
-      final texture = tester.widget<Texture>(find.byType(Texture));
-      expect(texture.textureId, 77);
-      expect(texture.filterQuality, FilterQuality.low);
-
-      final rotatedInitial = tester.widget<RotatedBox>(find.byType(RotatedBox));
-      expect(rotatedInitial.quarterTurns, 0);
-      final sizedInitial = tester.widget<SizedBox>(
-        find.ancestor(of: find.byType(Texture), matching: find.byType(SizedBox)).first,
-      );
-      expect(sizedInitial.width, 16.0);
-      expect(sizedInitial.height, 9.0);
+      // Cold start with textureId != null and 0x0 videoSize does NOT mount a
+      // stretched 16x9 Texture before onVideoSizeChanged reports dimensions.
+      expect(find.byType(Texture), findsNothing);
 
       // Emit a snapshot with non-square pixelRatio & video dimensions.
       await emitPlatformEvent(<String, Object?>{
@@ -150,6 +142,10 @@ void main() {
         'droppedFrames': 0,
       });
       await tester.pump();
+
+      final texture = tester.widget<Texture>(find.byType(Texture));
+      expect(texture.textureId, 77);
+      expect(texture.filterQuality, FilterQuality.low);
 
       final sizedVideo = tester.widget<SizedBox>(
         find.ancestor(of: find.byType(Texture), matching: find.byType(SizedBox)).first,
@@ -272,4 +268,128 @@ void main() {
     await tester.pump();
     expect(find.byType(BackdropFilter), findsOneWidget);
   });
+
+  testWidgets(
+    'preserves_non_zero_video_size_when_buffering_reports_zero_size',
+    (WidgetTester tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      installChannelMocks(returnedTextureId: 88);
+
+      final controller = ExoPlayerController();
+      addTearDown(() async {
+        debugDefaultTargetPlatformOverride = null;
+        await controller.dispose();
+      });
+
+      await tester.pumpWidget(
+        Directionality(
+          textDirection: TextDirection.ltr,
+          child: SizedBox(
+            width: 1280,
+            height: 720,
+            child: Builder(builder: controller.buildVideoSurface),
+          ),
+        ),
+      );
+
+      await controller.open('http://127.0.0.1:9000/ep1.mp4');
+      await tester.pump();
+      expect(find.byType(Texture), findsNothing);
+
+      // First episode reports portrait 1080x1920.
+      await emitPlatformEvent(<String, Object?>{
+        'state': 'playing',
+        'positionMs': 500,
+        'durationMs': 60000,
+        'bufferedMs': 5000,
+        'width': 1080,
+        'height': 1920,
+        'pixelRatio': 1.0,
+        'textureId': 88,
+      });
+      await tester.pump();
+
+      final sizedPlaying = tester.widget<SizedBox>(
+        find
+            .ancestor(of: find.byType(Texture), matching: find.byType(SizedBox))
+            .first,
+      );
+      expect(sizedPlaying.width, 1080.0);
+      expect(sizedPlaying.height, 1920.0);
+
+      // Episode switch emits buffering with 0x0; surface keeps 1080x1920.
+      await emitPlatformEvent(<String, Object?>{
+        'state': 'buffering',
+        'positionMs': 0,
+        'durationMs': 0,
+        'bufferedMs': 0,
+        'width': 0,
+        'height': 0,
+        'pixelRatio': 1.0,
+        'textureId': 88,
+      });
+      await tester.pump();
+
+      expect(find.byType(Texture), findsOneWidget);
+      final sizedBuffering = tester.widget<SizedBox>(
+        find
+            .ancestor(of: find.byType(Texture), matching: find.byType(SizedBox))
+            .first,
+      );
+      expect(sizedBuffering.width, 1080.0);
+      expect(sizedBuffering.height, 1920.0);
+    },
+  );
+
+  testWidgets(
+    'home_hero_and_neighbour_posters_decode_with_cache_width_only',
+    (WidgetTester tester) async {
+      final bridge = FakeBridge();
+      const card = SeriesCardDto(
+        id: 's1',
+        title: 'Drama 1',
+        coverUrl: 'https://cdn.test/poster.jpg',
+        badge: '10 ep',
+        tags: <String>[],
+        episodeCount: 10,
+        firstEpisodeId: 'ep-1',
+        upcoming: false,
+      );
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [bridgeProvider.overrideWithValue(bridge)],
+          child: MaterialApp(
+            theme: RedfruitTokens.themeData(AppThemePreset.midnight),
+            home: const Scaffold(
+              body: Column(
+                children: <Widget>[
+                  HomeHeroCard(
+                    card: card,
+                    width: 640,
+                    height: 360,
+                  ),
+                  HomeHeroNeighbour(
+                    card: card,
+                    width: 320,
+                    height: 180,
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      final images = tester.widgetList<Image>(find.byType(Image)).toList();
+      expect(images, hasLength(2));
+      for (final image in images) {
+        expect(image.image, isA<ResizeImage>());
+        final resized = image.image as ResizeImage;
+        expect(resized.width, isNotNull);
+        expect(resized.height, isNull);
+      }
+    },
+  );
 }

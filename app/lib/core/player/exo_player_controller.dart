@@ -137,11 +137,14 @@ class ExoPlayerController implements PlayerController {
       intOf('width').toDouble(),
       intOf('height').toDouble(),
     );
+    final bool hasValidSize = videoSize.width > 0 && videoSize.height > 0;
     final textureRaw = map['textureId'];
     final ratioRaw = map['pixelRatio'];
     _updateSurface(
       textureId: textureRaw is num ? textureRaw.toInt() : null,
-      videoSize: videoSize,
+      // Preserve the last known non-zero size across STATE_BUFFERING episode
+      // transitions so the outgoing SurfaceTexture frame is never stretched.
+      videoSize: hasValidSize ? videoSize : null,
       pixelRatio: (ratioRaw is num && ratioRaw > 0) ? ratioRaw.toDouble() : null,
     );
     _emit(
@@ -256,13 +259,11 @@ class ExoPlayerController implements PlayerController {
           valueListenable: _surface,
           builder: (BuildContext context, _ExoSurfaceState surface, _) {
             final int? id = surface.textureId;
-            if (id == null) return const SizedBox.expand();
             final bool hasSize =
                 surface.videoSize.width > 0 && surface.videoSize.height > 0;
-            final double w = hasSize
-                ? surface.videoSize.width * surface.pixelRatio
-                : 16.0;
-            final double h = hasSize ? surface.videoSize.height : 9.0;
+            if (id == null || !hasSize) return const SizedBox.expand();
+            final double w = surface.videoSize.width * surface.pixelRatio;
+            final double h = surface.videoSize.height;
             final BoxFit fit = switch (surface.aspect) {
               AspectMode.fit => BoxFit.contain,
               AspectMode.zoom => BoxFit.cover,

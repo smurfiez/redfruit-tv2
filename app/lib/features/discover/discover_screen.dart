@@ -74,9 +74,7 @@ class _DiscoverScreenState extends ConsumerState<DiscoverScreen> {
 
   FocusNode _categoryNode(int index) {
     while (_categoryNodes.length <= index) {
-      _categoryNodes.add(
-        FocusNode(debugLabel: 'discover-category-$index'),
-      );
+      _categoryNodes.add(FocusNode(debugLabel: 'discover-category-$index'));
     }
     return _categoryNodes[index];
   }
@@ -130,7 +128,8 @@ class _DiscoverScreenState extends ConsumerState<DiscoverScreen> {
                           'discover-category-${state.categories[index].id}',
                         ),
                         label: state.categories[index].label,
-                        selected: state.categories[index].id == state.categoryId,
+                        selected:
+                            state.categories[index].id == state.categoryId,
                         autofocus:
                             state.categories[index].id == state.categoryId,
                         focusNode: _categoryNode(index),
@@ -211,7 +210,12 @@ class _DiscoverScreenState extends ConsumerState<DiscoverScreen> {
     DiscoverState state,
     AppLocalizations l10n,
   ) {
-    if (state.items.isEmpty) {
+    final cards = state.visibleItems;
+    // A local genre filter can leave zero visible cards while the feed still
+    // has pages: that is a pagination state, not an empty catalog, so only show
+    // the empty text when nothing more can arrive.
+    final exhausted = cards.isEmpty && !state.hasMore;
+    if (state.items.isEmpty || exhausted) {
       if (state.status == DiscoverStatus.loading) {
         return Center(
           child: Text(
@@ -252,25 +256,25 @@ class _DiscoverScreenState extends ConsumerState<DiscoverScreen> {
         final columns = constraints.maxWidth >= 1080 ? 5 : 4;
         const double spacing = 6;
         const double sidePadding = 18;
-        final available =
-            math.max(constraints.maxWidth - sidePadding * 2, 120.0);
+        final available = math.max(
+          constraints.maxWidth - sidePadding * 2,
+          120.0,
+        );
         final cellWidth = (available - spacing * (columns - 1)) / columns;
         final cellHeight = cellWidth / 0.72;
         // AppleTvFocusCard reserves 10 px of breathing room on every side.
         final cardWidth = math.max(cellWidth - 20, 40.0);
         final cardHeight = math.max(cellHeight - 20, 40.0);
-        final showLoadMore = state.loadMoreFailed;
-        final itemCount = state.items.length + (showLoadMore ? 1 : 0);
+        // A filtered page that matched nothing still needs a way to reach the
+        // next page, so the tile doubles as that affordance.
+        final showLoadMore =
+            state.loadMoreFailed || (cards.isEmpty && state.hasMore);
+        final itemCount = cards.length + (showLoadMore ? 1 : 0);
 
         return GridView.builder(
           key: const ValueKey<String>('discover-grid'),
           controller: _gridScrollController,
-          padding: const EdgeInsets.fromLTRB(
-            sidePadding,
-            6,
-            sidePadding,
-            24,
-          ),
+          padding: const EdgeInsets.fromLTRB(sidePadding, 6, sidePadding, 24),
           gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
             crossAxisCount: columns,
             mainAxisSpacing: spacing,
@@ -279,7 +283,7 @@ class _DiscoverScreenState extends ConsumerState<DiscoverScreen> {
           ),
           itemCount: itemCount,
           itemBuilder: (context, index) {
-            if (index >= state.items.length) {
+            if (index >= cards.length) {
               return _LoadMoreCard(
                 key: const ValueKey<String>('discover-load-more'),
                 width: cardWidth,
@@ -287,17 +291,17 @@ class _DiscoverScreenState extends ConsumerState<DiscoverScreen> {
                 label: state.loadMoreFailed
                     ? l10n.errorRetry
                     : state.loadingMore
-                        ? l10n.commonLoading
-                        : l10n.commonLoadMore,
+                    ? l10n.commonLoading
+                    : l10n.commonLoadMore,
                 busy: state.loadingMore,
                 onSelect: state.loadingMore
                     ? null
                     : () => state.loadMoreFailed
-                        ? _controller.retry()
-                        : _controller.loadMore(),
+                          ? _controller.retry()
+                          : _controller.loadMore(),
               );
             }
-            final card = state.items[index];
+            final card = cards[index];
             return AppleTvFocusCard(
               key: ValueKey<String>('discover-card-${card.id}'),
               width: cardWidth,
@@ -373,6 +377,13 @@ class _TvChipState extends State<_TvChip> {
       case RemoteAction.down:
       case RemoteAction.back:
       case RemoteAction.menu:
+      case RemoteAction.playPause:
+      case RemoteAction.play:
+      case RemoteAction.pause:
+      case RemoteAction.fastForward:
+      case RemoteAction.rewind:
+      case RemoteAction.nextTrack:
+      case RemoteAction.prevTrack:
         return KeyEventResult.ignored;
     }
   }
@@ -413,8 +424,8 @@ class _TvChipState extends State<_TvChip> {
                 color: _focused
                     ? tokens.focusRim
                     : widget.selected
-                        ? tokens.accent
-                        : tokens.glassBorder,
+                    ? tokens.accent
+                    : tokens.glassBorder,
                 width: 2,
               ),
             ),

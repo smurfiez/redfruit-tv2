@@ -151,6 +151,7 @@ void main() {
       expect(settings.danmakuOpacity, 0.8);
       expect(settings.danmakuFontScale, 1.0);
       expect(settings.danmakuMaxLanes, 4);
+      expect(settings.searchUseSystemIme, isFalse);
     });
 
     test('save/load round-trips every field', () async {
@@ -172,6 +173,7 @@ void main() {
         danmakuOpacity: 0.4,
         danmakuFontScale: 1.3,
         danmakuMaxLanes: 6,
+        searchUseSystemIme: true,
       );
       await store.save(saved);
       expect(store.load(), saved);

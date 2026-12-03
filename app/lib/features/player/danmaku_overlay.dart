@@ -58,15 +58,24 @@ class _DanmakuOverlayState extends ConsumerState<DanmakuOverlay>
   static const double _staleMs = 400;
 
   late final Ticker _ticker = createTicker(_onTick);
-  final ValueNotifier<int> _repaint = ValueNotifier<int>(0);
+
+  /// Single repaint clock: every tick updates the value, which drives the
+  /// painter's repaint without rebuilding the widget subtree.
+  final ValueNotifier<double> _clockMs = ValueNotifier<double>(0);
   final Map<String, TextPainter> textCache = <String, TextPainter>{};
 
   List<DanmakuDto> _items = const <DanmakuDto>[];
-  double _clockMs = 0;
   double _baseMs = 0;
   Duration _elapsedAtSync = Duration.zero;
   Duration _lastElapsed = Duration.zero;
   int? _requestedStart;
+
+  /// Windows already fetched for the current episode, keyed by `startMs`.
+  final Set<int> _fetchedWindows = <int>{};
+
+  /// Cursor of the next window to fetch, in milliseconds. `null` until the
+  /// first window has been answered; reset when the episode changes.
+  int? _nextStartMs;
   bool _atEnd = false;
   bool _fetching = false;
 
@@ -84,7 +93,9 @@ class _DanmakuOverlayState extends ConsumerState<DanmakuOverlay>
         oldWidget.seriesId != widget.seriesId) {
       _items = const <DanmakuDto>[];
       _requestedStart = null;
+      _nextStartMs = null;
       _atEnd = false;
+      _fetchedWindows.clear();
       textCache.clear();
     }
     if (oldWidget.position != widget.position ||
@@ -98,7 +109,7 @@ class _DanmakuOverlayState extends ConsumerState<DanmakuOverlay>
   @override
   void dispose() {
     _ticker.dispose();
-    _repaint.dispose();
+    _clockMs.dispose();
     textCache.clear();
     super.dispose();
   }
@@ -114,10 +125,30 @@ class _DanmakuOverlayState extends ConsumerState<DanmakuOverlay>
     if (durationMs <= 0) return;
     final posMs = widget.position.inMilliseconds;
     if (posMs < 0) return;
-    final start = (posMs ~/ DanmakuOverlay.windowMs) * DanmakuOverlay.windowMs;
+    // Seek support: when playback jumps outside the already-fetched range,
+    // snap the cursor back to the window containing the new position — only if
+    // that window has not already been fetched.
+    final posWindow = (posMs ~/ DanmakuOverlay.windowMs) * DanmakuOverlay.windowMs;
+    if (_nextStartMs != null &&
+        (posMs >= _nextStartMs! ||
+            posWindow < _nextStartMs! - DanmakuOverlay.windowMs)) {
+      if (!_fetchedWindows.contains(posWindow)) {
+        _nextStartMs = posWindow;
+        _requestedStart = null;
+        _atEnd = posMs >= durationMs;
+      }
+    }
+    if (_atEnd) return;
+    final start = _nextStartMs ?? posWindow;
+    // Prefetch the next window only once playback is within 5 seconds of it
+    // (the initial load, where `_nextStartMs` is still null, always fetches).
+    if (_nextStartMs != null && posMs + 5000 < start) return;
     // Never ask for a window that starts at the very end of the episode.
-    if (start >= durationMs) return;
-    if (start == _requestedStart) return;
+    if (start >= durationMs) {
+      _atEnd = true;
+      return;
+    }
+    if (_fetchedWindows.contains(start) || start == _requestedStart) return;
     _requestedStart = start;
     _fetching = true;
     try {
@@ -126,19 +157,24 @@ class _DanmakuOverlayState extends ConsumerState<DanmakuOverlay>
                 seriesId: widget.seriesId,
                 episodeId: widget.episodeId,
                 startMs: start,
-                durationMs: math.min(
-                  DanmakuOverlay.windowMs,
-                  durationMs - start,
-                ),
+                // The FULL episode duration: Rust rejects windows where
+                // `start_ms >= duration_ms` and marks `at_end` against it.
+                durationMs: durationMs,
               );
       if (!mounted) return;
+      _fetchedWindows.add(start);
       final seen = _items.map((DanmakuDto item) => item.id).toSet();
+      final cursor = int.tryParse(window.nextCursor ?? '');
+      final next = cursor != null && cursor > start
+          ? cursor
+          : start + DanmakuOverlay.windowMs;
       setState(() {
         _items = <DanmakuDto>[
           ..._items,
           ...window.items.where((DanmakuDto item) => seen.add(item.id)),
         ];
-        _atEnd = window.atEnd;
+        _nextStartMs = next;
+        _atEnd = window.atEnd || next >= durationMs;
         _fetching = false;
       });
       _syncClock();
@@ -158,8 +194,7 @@ class _DanmakuOverlayState extends ConsumerState<DanmakuOverlay>
 
   void _syncClock() {
     _baseMs = widget.position.inMilliseconds.toDouble();
-    _clockMs = _baseMs;
-    _repaint.value++;
+    _clockMs.value = _baseMs;
     if (!widget.playing || _items.isEmpty) {
       if (_ticker.isActive) _ticker.stop();
       return;
@@ -176,13 +211,13 @@ class _DanmakuOverlayState extends ConsumerState<DanmakuOverlay>
   void _onTick(Duration elapsed) {
     _lastElapsed = elapsed;
     final delta = elapsed - _elapsedAtSync;
-    _clockMs = _baseMs + delta.inMicroseconds / 1000.0;
-    _repaint.value++;
     if (delta.inMilliseconds > _staleMs) {
       // The player stopped reporting: freeze instead of inventing motion.
-      _clockMs = _baseMs + _staleMs;
+      _clockMs.value = _baseMs + _staleMs;
       _ticker.stop();
+      return;
     }
+    _clockMs.value = _baseMs + delta.inMicroseconds / 1000.0;
   }
 
   @override
@@ -201,7 +236,6 @@ class _DanmakuOverlayState extends ConsumerState<DanmakuOverlay>
               maxLanes: widget.maxLanes,
               travelMs: travelMs,
               textCache: textCache,
-              repaint: _repaint,
             ),
             child: const SizedBox.expand(),
           ),
@@ -215,17 +249,19 @@ class _DanmakuOverlayState extends ConsumerState<DanmakuOverlay>
 class DanmakuPainter extends CustomPainter {
   DanmakuPainter({
     required this.items,
-    required this.clockMs,
+    required ValueNotifier<double> clockMs,
     required this.opacity,
     required this.fontScale,
     required this.maxLanes,
     required this.travelMs,
     required this.textCache,
-    super.repaint,
-  });
+  }) : clockMs = clockMs, super(repaint: clockMs);
 
   final List<DanmakuDto> items;
-  final double clockMs;
+
+  /// Live playback clock in milliseconds; the painter repaints whenever the
+  /// value changes, so ticks render without a widget rebuild.
+  final ValueNotifier<double> clockMs;
   final double opacity;
   final double fontScale;
   final int maxLanes;
@@ -235,12 +271,15 @@ class DanmakuPainter extends CustomPainter {
   final Map<String, TextPainter> textCache;
 
   /// Bullets currently inside their lane, in newest-first order.
-  List<DanmakuDto> get visible => items
-      .where(
-        (DanmakuDto item) =>
-            clockMs >= item.atMs && clockMs <= item.atMs + travelMs,
-      )
-      .toList(growable: false);
+  List<DanmakuDto> get visible {
+    final nowMs = clockMs.value;
+    return items
+        .where(
+          (DanmakuDto item) =>
+              nowMs >= item.atMs && nowMs <= item.atMs + travelMs,
+        )
+        .toList(growable: false);
+  }
 
   TextPainter _layout(DanmakuDto item) {
     final key = '${item.id}|${fontScale.toStringAsFixed(2)}';
@@ -253,6 +292,9 @@ class DanmakuPainter extends CustomPainter {
           fontSize: 16 * fontScale,
           fontWeight: FontWeight.w600,
           color: _colour(item.color),
+          shadows: const <Shadow>[
+            Shadow(color: Color(0xCC000000), blurRadius: 3, offset: Offset(1, 1)),
+          ],
         ),
       ),
       textDirection: TextDirection.ltr,
@@ -274,6 +316,8 @@ class DanmakuPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     if (items.isEmpty || size.width <= 0 || size.height <= 0) return;
+    final nowMs = clockMs.value;
+    if (nowMs < 0) return;
     final lanes = maxLanes < 1 ? 1 : maxLanes;
     final laneHeight = 18 * fontScale + 10;
     final topPadding = 24.0;
@@ -284,7 +328,14 @@ class DanmakuPainter extends CustomPainter {
     for (final item in sorted) {
       final startMs = item.atMs.toDouble();
       final endMs = startMs + travelMs;
-      if (clockMs > endMs) continue;
+      if (nowMs > endMs) continue;
+      // Layout first: how long a bullet blocks its lane depends on its width.
+      final painter = _layout(item);
+      // A bullet at `v = (screen + text) / travelMs` clears the right edge
+      // (plus a small gap) after this many milliseconds — well before the
+      // full travel time is over, so the lane frees up early.
+      final speed = (size.width + painter.width) / travelMs;
+      final clearMs = (painter.width + 36.0) / speed;
       var lane = -1;
       for (var index = 0; index < lanes; index++) {
         if (laneFreeAt[index] <= startMs) {
@@ -293,10 +344,11 @@ class DanmakuPainter extends CustomPainter {
         }
       }
       if (lane < 0) continue;
-      laneFreeAt[lane] = endMs;
-      if (clockMs < startMs) continue;
-      final painter = _layout(item);
-      final progress = ((clockMs - startMs) / travelMs).clamp(0.0, 1.0);
+      // Keep the floor so a much narrower bullet cannot overtake its
+      // predecessor in the same lane.
+      laneFreeAt[lane] = math.max(startMs + clearMs, startMs + 1200);
+      if (nowMs < startMs) continue;
+      final progress = ((nowMs - startMs) / travelMs).clamp(0.0, 1.0);
       final x = size.width - progress * (size.width + painter.width);
       final y = topPadding + lane * laneHeight;
       if (y + painter.height > size.height) continue;

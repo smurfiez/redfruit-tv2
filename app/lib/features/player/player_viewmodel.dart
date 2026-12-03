@@ -19,7 +19,7 @@ import '../../data/database.dart';
 import '../../data/settings_store.dart' as store;
 
 /// Which right-edge drawer pane is open.
-enum PlayerDrawerTab { comments, danmaku, settings }
+enum PlayerDrawerTab { comments, danmaku, settings, related }
 
 /// Sleep-timer choices offered by the drawer.
 enum SleepTimerOption { off, minutes15, minutes30, minutes60, endOfEpisode }
@@ -47,6 +47,9 @@ class PlayerViewState {
     this.seekBadgeForward,
     this.sleepTimer = SleepTimerOption.off,
     this.nextSeason,
+    this.episodeBannerVisible = false,
+    this.favorite = false,
+    this.temporarySpeed,
   });
 
   final String seriesId;
@@ -82,6 +85,20 @@ class PlayerViewState {
   /// Next season that exists but is not playable yet.
   final RelatedWorkDto? nextSeason;
 
+  /// Brief top pill shown after switching episodes with the HUD away.
+  final bool episodeBannerVisible;
+
+  /// Whether the current series is in the user's favourites (local or cloud).
+  final bool favorite;
+
+  /// Long-press 2× boost rate; `null` means "use the persisted [speed]".
+  ///
+  /// Never written back to settings — a boost is transient by design.
+  final double? temporarySpeed;
+
+  /// The rate the player is actually running at.
+  double get effectiveSpeed => temporarySpeed ?? speed;
+
   List<EpisodeRefDto> get episodes =>
       detail?.episodes ?? const <EpisodeRefDto>[];
 
@@ -107,8 +124,7 @@ class PlayerViewState {
   String? get errorMessage => fatalError ?? snapshot.errorMessage;
 
   /// The hairline is only ever drawn over live playback with the HUD away.
-  bool get showsProgressStrip =>
-      !hudVisible && !hasError && snapshot.isActive;
+  bool get showsProgressStrip => !hudVisible && !hasError && snapshot.isActive;
 
   PlayerViewState copyWith({
     String? seriesId,
@@ -134,6 +150,10 @@ class PlayerViewState {
     SleepTimerOption? sleepTimer,
     RelatedWorkDto? nextSeason,
     bool clearNextSeason = false,
+    bool? episodeBannerVisible,
+    bool? favorite,
+    double? temporarySpeed,
+    bool clearTemporarySpeed = false,
   }) {
     return PlayerViewState(
       seriesId: seriesId ?? this.seriesId,
@@ -152,10 +172,16 @@ class PlayerViewState {
       hudVisible: hudVisible ?? this.hudVisible,
       trayOpen: trayOpen ?? this.trayOpen,
       drawerTab: clearDrawer ? null : (drawerTab ?? this.drawerTab),
-      seekBadgeForward:
-          clearSeekBadge ? null : (seekBadgeForward ?? this.seekBadgeForward),
+      seekBadgeForward: clearSeekBadge
+          ? null
+          : (seekBadgeForward ?? this.seekBadgeForward),
       sleepTimer: sleepTimer ?? this.sleepTimer,
       nextSeason: clearNextSeason ? null : (nextSeason ?? this.nextSeason),
+      episodeBannerVisible: episodeBannerVisible ?? this.episodeBannerVisible,
+      favorite: favorite ?? this.favorite,
+      temporarySpeed: clearTemporarySpeed
+          ? null
+          : (temporarySpeed ?? this.temporarySpeed),
     );
   }
 }
@@ -173,16 +199,17 @@ class PlayerViewModel extends ChangeNotifier {
     required String seriesId,
     required String episodeId,
     this.startAt,
-  })  : _seriesId = seriesId,
-        _episodeId = episodeId,
-        _state = PlayerViewState(
-          seriesId: seriesId,
-          episodeId: episodeId,
-          quality: settings.defaultQuality,
-          speed: settings.defaultSpeed,
-          rotation: settings.rotationDegrees,
-          aspect: _aspectFromSettings(settings.aspectMode),
-        );
+    this.credentialsProvider,
+  }) : _seriesId = seriesId,
+       _episodeId = episodeId,
+       _state = PlayerViewState(
+         seriesId: seriesId,
+         episodeId: episodeId,
+         quality: settings.defaultQuality,
+         speed: settings.defaultSpeed,
+         rotation: settings.rotationDegrees,
+         aspect: _aspectFromSettings(settings.aspectMode),
+       );
 
   /// How long one frame of seek feedback stays on screen.
   static const Duration seekBadgeDuration = Duration(milliseconds: 1200);
@@ -190,8 +217,14 @@ class PlayerViewModel extends ChangeNotifier {
   /// The HUD slides away this long after playback resumes.
   static const Duration hudAutoHideDelay = Duration(milliseconds: 300);
 
-  /// The next episode's proxy is warmed after this much continuous playback.
-  static const Duration prewarmDelay = Duration(seconds: 5);
+  /// The HUD auto-hides after this much D-pad inactivity while playing.
+  static const Duration hudInactivityDelay = Duration(seconds: 5);
+
+  /// How long the episode-switch banner stays on screen.
+  static const Duration episodeBannerDuration = Duration(seconds: 2);
+
+  /// The next episode is disk-preloaded after this much continuous playback.
+  static const Duration prewarmDelay = Duration(seconds: 3);
 
   static const Duration _progressInterval = Duration(seconds: 5);
 
@@ -206,13 +239,18 @@ class PlayerViewModel extends ChangeNotifier {
   /// Persists a settings change made from the drawer.
   final Future<void> Function(
     store.AppSettings Function(store.AppSettings) change,
-  ) persistSettings;
+  )
+  persistSettings;
 
   /// Live settings copy, refreshed by [applySettings] on every change.
   store.AppSettings settings;
 
   /// User-supplied resume point for the first episode.
   final Duration? startAt;
+
+  /// Signed-in credentials getter; `null` when signed out. Injected by the
+  /// screen so this class stays decoupled from Riverpod.
+  final String? Function()? credentialsProvider;
 
   PlayerViewState _state;
   PlayerViewState get state => _state;
@@ -222,10 +260,12 @@ class PlayerViewModel extends ChangeNotifier {
 
   StreamSubscription<PlayerSnapshot>? _subscription;
   String? _streamToken;
+  int _streamGeneration = 0;
   bool _supportsHevc = false;
   bool _disposed = false;
   bool _retried = false;
   bool _prewarmed = false;
+  CodecProbeResult? _probeResult;
   bool _completionHandled = false;
   bool _autoPlayIntent = true;
   bool? _wakelockOn;
@@ -235,6 +275,8 @@ class PlayerViewModel extends ChangeNotifier {
   Timer? _sleepTimer;
   Timer? _seekBadgeTimer;
   Timer? _hudHideTimer;
+  Timer? _hudInactivityTimer;
+  Timer? _episodeBannerTimer;
 
   int _frameWindowMs = 0;
   int _frameWindowDropped = 0;
@@ -273,6 +315,7 @@ class PlayerViewModel extends ChangeNotifier {
         episodeId: _episodeId,
       );
       _notify();
+      unawaited(_loadFavorite());
       await _startStream(startAt: startAt ?? Duration.zero, autoPlay: true);
     } catch (error) {
       await _fail(error, retry: false);
@@ -283,14 +326,32 @@ class PlayerViewModel extends ChangeNotifier {
   // Startup and streams
   // -------------------------------------------------------------------------
 
+  /// Cached platform scan so episode switches never re-run the Android
+  /// `MediaCodecList` platform-channel probe (mirrors `HomeController._probe`).
+  Future<CodecProbeResult> _probe() async {
+    final cached = _probeResult;
+    if (cached != null) return cached;
+    CodecProbeResult result;
+    try {
+      result = await codecProbe.probe();
+    } catch (error) {
+      debugPrint('redfruit: codec probe failed — $error');
+      result = CodecProbeResult.unavailable;
+    }
+    _probeResult = result;
+    return result;
+  }
+
   Future<void> _startStream({
     required Duration startAt,
     required bool autoPlay,
   }) async {
+    final generation = ++_streamGeneration;
+    _completionHandled = true;
     _autoPlayIntent = autoPlay;
     final oldToken = _streamToken;
-    final probe = await codecProbe.probe();
-    if (_disposed) return;
+    final probe = await _probe();
+    if (_disposed || generation != _streamGeneration) return;
     _supportsHevc = probe.supportsHevc;
     _state = _state.copyWith(codecLabel: _supportsHevc ? 'HEVC' : 'AVC');
     _notify();
@@ -301,7 +362,10 @@ class PlayerViewModel extends ChangeNotifier {
         supportsHevc: _supportsHevc,
         maxHeight: 1080,
       );
-      if (_disposed) return;
+      if (_disposed || generation != _streamGeneration) {
+        await _stopProxy(stream.token);
+        return;
+      }
       _streamToken = stream.token;
       _state = _state.copyWith(
         qualityLabel: stream.quality,
@@ -309,13 +373,23 @@ class PlayerViewModel extends ChangeNotifier {
         clearFatalError: true,
       );
       _notify();
-      await player.setSpeed(_state.speed);
-      await player.setRotationDegrees(_state.rotation);
-      await player.setAspectMode(_state.aspect);
       await player.open(stream.localUrl, startAt: startAt, autoPlay: autoPlay);
-      if (autoPlay) await player.play();
+      if (_disposed || generation != _streamGeneration) return;
+      await player.setSpeed(_state.speed);
+      if (_disposed || generation != _streamGeneration) return;
+      await player.setRotationDegrees(_state.rotation);
+      if (_disposed || generation != _streamGeneration) return;
+      await player.setAspectMode(_state.aspect);
+      if (_disposed || generation != _streamGeneration) return;
+      if (autoPlay) {
+        await player.play();
+        if (_disposed || generation != _streamGeneration) return;
+      }
+      _completionHandled = false;
     } catch (error) {
-      await _fail(error);
+      if (!_disposed && generation == _streamGeneration) {
+        await _fail(error);
+      }
     } finally {
       if (oldToken != null && oldToken != _streamToken) {
         await _stopProxy(oldToken);
@@ -337,15 +411,17 @@ class PlayerViewModel extends ChangeNotifier {
     if (list.isEmpty) return;
     final clamped = index.clamp(0, list.length - 1);
     final episode = list[clamped];
+    _completionHandled = true;
     if (episode.id != _episodeId) {
       final token = _streamToken;
       _streamToken = null;
-      if (token != null) await _stopProxy(token);
+      // Teardown runs out of band: `SLOT_LIMIT = 2` safely holds both slots
+      // during the brief overlap, so the next proxy starts immediately.
+      if (token != null) unawaited(_stopProxy(token));
     }
     _episodeId = episode.id;
     _prewarmed = false;
     _retried = false;
-    _completionHandled = false;
     _frameWindowMs = 0;
     _frameWindowDropped = 0;
     _prewarmTimer?.cancel();
@@ -395,6 +471,16 @@ class PlayerViewModel extends ChangeNotifier {
     _notify();
     unawaited(_setWakelock(snapshot.state == PlayerLifecycle.playing));
     _syncPlaybackTimers(snapshot);
+    if (snapshot.state == PlayerLifecycle.playing &&
+        previous.state != PlayerLifecycle.playing) {
+      bumpHudInactivity();
+    }
+    if (previous.state == PlayerLifecycle.playing &&
+        snapshot.state != PlayerLifecycle.playing) {
+      // Inactivity auto-hide only applies to live playback.
+      _hudInactivityTimer?.cancel();
+      _hudInactivityTimer = null;
+    }
     if (snapshot.state == PlayerLifecycle.paused &&
         previous.state == PlayerLifecycle.playing) {
       unawaited(saveProgress());
@@ -419,6 +505,7 @@ class PlayerViewModel extends ChangeNotifier {
       );
       if (!_prewarmed) {
         _prewarmTimer ??= Timer(prewarmDelay, () {
+          if (_disposed) return;
           _prewarmed = true;
           unawaited(_prewarmNext());
         });
@@ -432,18 +519,28 @@ class PlayerViewModel extends ChangeNotifier {
   }
 
   Future<void> _prewarmNext() async {
+    if (_disposed) return;
     final list = _state.episodes;
     final next = _state.episodeIndex + 1;
     if (next >= list.length) return;
     try {
-      await bridge.prewarmStreamProxy(
+      await bridge.preloadStreamProxy(
         videoId: list[next].id,
         maxQuality: _state.quality,
         supportsHevc: _supportsHevc,
         maxHeight: 1080,
       );
     } catch (error) {
-      debugPrint('redfruit: prewarm_stream_proxy failed — $error');
+      debugPrint('redfruit: preload_stream_proxy failed — $error');
+    }
+  }
+
+  /// Stops the in-flight background download while keeping completed files.
+  Future<void> _cancelPreload() async {
+    try {
+      await bridge.cancelStreamPreload();
+    } catch (error) {
+      debugPrint('redfruit: cancel_stream_preload failed — $error');
     }
   }
 
@@ -459,10 +556,7 @@ class PlayerViewModel extends ChangeNotifier {
       _retried = true;
       _state = _state.copyWith(loading: true);
       _notify();
-      await _startStream(
-        startAt: snapshot.position,
-        autoPlay: _autoPlayIntent,
-      );
+      await _startStream(startAt: snapshot.position, autoPlay: _autoPlayIntent);
       return;
     }
     if (_settings.autoDowngradeQuality && _canDowngrade) {
@@ -530,17 +624,18 @@ class PlayerViewModel extends ChangeNotifier {
     try {
       final related = await bridge.relatedWorks(seriesId: _seriesId);
       if (_disposed) return;
-      final candidates = related
-          .where(
-            (RelatedWorkDto work) =>
-                (work.seasonNumber ?? 0) > 1 &&
-                (work.series.firstEpisodeId ?? '').isNotEmpty,
-          )
-          .toList(growable: true)
-        ..sort(
-          (RelatedWorkDto a, RelatedWorkDto b) =>
-              (a.seasonNumber ?? 0).compareTo(b.seasonNumber ?? 0),
-        );
+      final candidates =
+          related
+              .where(
+                (RelatedWorkDto work) =>
+                    (work.seasonNumber ?? 0) > 1 &&
+                    (work.series.firstEpisodeId ?? '').isNotEmpty,
+              )
+              .toList(growable: true)
+            ..sort(
+              (RelatedWorkDto a, RelatedWorkDto b) =>
+                  (a.seasonNumber ?? 0).compareTo(b.seasonNumber ?? 0),
+            );
       if (candidates.isEmpty) return;
       final next = candidates.first;
       if (next.upcoming || next.series.upcoming) {
@@ -567,9 +662,111 @@ class PlayerViewModel extends ChangeNotifier {
       detail: detail,
       seriesId: detail.id,
       episodeIndex: index,
+      favorite: false,
     );
     _notify();
+    unawaited(_loadFavorite());
     await _loadEpisode(index);
+  }
+
+  // -------------------------------------------------------------------------
+  // Favourites
+  // -------------------------------------------------------------------------
+
+  /// Bumped for every local favourite intent so a late cloud answer can never
+  /// overwrite a toggle the user just made.
+  int _favoriteEpoch = 0;
+
+  /// `true` while a toggle is being persisted; repeated OK presses are ignored
+  /// instead of queueing duplicate writes.
+  bool _favoriteWriteInFlight = false;
+
+  /// Reads the favourite flag for the current series: Drift first, then the
+  /// cloud when this session is signed in.
+  Future<void> _loadFavorite() async {
+    final seriesId = _seriesId;
+    final epoch = _favoriteEpoch;
+    // The getter reads Riverpod state and throws once the screen is disposed,
+    // so it is read before the first await and inside a guard.
+    String? credentials;
+    try {
+      credentials = credentialsProvider?.call();
+    } catch (error) {
+      debugPrint('redfruit: favorite credentials unavailable — $error');
+    }
+    var favorite = false;
+    try {
+      final rows = await database.favorites();
+      favorite = rows.any((LocalFavorite row) => row.seriesId == seriesId);
+    } catch (error) {
+      debugPrint('redfruit: local favorite lookup failed — $error');
+    }
+    if (!_isFavoriteAnswerCurrent(seriesId, epoch)) return;
+    if (!favorite && credentials != null) {
+      try {
+        final cloud = await bridge.cloudFavorites(credentialsJson: credentials);
+        favorite = cloud.any((SeriesCardDto card) => card.id == seriesId);
+      } catch (error) {
+        debugPrint('redfruit: cloud favorite lookup failed — $error');
+      }
+      if (!_isFavoriteAnswerCurrent(seriesId, epoch)) return;
+    }
+    _state = _state.copyWith(favorite: favorite);
+    _notify();
+  }
+
+  /// `true` while a favourite answer still describes what the user sees.
+  bool _isFavoriteAnswerCurrent(String seriesId, int epoch) =>
+      !_disposed && _seriesId == seriesId && _favoriteEpoch == epoch;
+
+  /// Adds/removes the current series locally and, when signed in, in the cloud.
+  Future<void> toggleFavorite() async {
+    final detail = _state.detail;
+    if (_disposed || detail == null || _favoriteWriteInFlight) return;
+    _favoriteWriteInFlight = true;
+    // A cross-season switch can move the player to another series mid-write;
+    // write and publish against the series that was on screen when OK landed.
+    final seriesId = _seriesId;
+    final epoch = ++_favoriteEpoch;
+    bumpHudInactivity();
+    final add = !_state.favorite;
+    String? credentials;
+    try {
+      credentials = credentialsProvider?.call();
+    } catch (error) {
+      debugPrint('redfruit: favorite credentials unavailable — $error');
+    }
+    try {
+      if (credentials != null) {
+        await bridge.setCloudFavorite(
+          credentialsJson: credentials,
+          seriesId: seriesId,
+          add: add,
+        );
+      }
+      if (add) {
+        await database.addFavorite(
+          seriesId: seriesId,
+          title: detail.title,
+          coverUrl: detail.coverUrl,
+          badge: detail.totalEpisodes > 0 ? '全 ${detail.totalEpisodes} 集' : '',
+          episodeCount: detail.totalEpisodes,
+        );
+      } else {
+        await database.removeFavorite(seriesId);
+      }
+      if (!_isFavoriteAnswerCurrent(seriesId, epoch)) return;
+      _state = _state.copyWith(favorite: add);
+      _notify();
+    } catch (error) {
+      // Keep the previous state so the HUD never lies about persistence, but
+      // re-read: a cloud write may have landed while the Drift write failed.
+      debugPrint('redfruit: favorite persistence failed — $error');
+      unawaited(_loadFavorite());
+    } finally {
+      _favoriteWriteInFlight = false;
+      bumpHudInactivity();
+    }
   }
 
   // -------------------------------------------------------------------------
@@ -600,17 +797,32 @@ class PlayerViewModel extends ChangeNotifier {
     _hudHideTimer = null;
     _state = _state.copyWith(hudVisible: true);
     _notify();
+    bumpHudInactivity();
   }
 
   void hideHud() {
     _hudHideTimer?.cancel();
     _hudHideTimer = null;
+    _hudInactivityTimer?.cancel();
+    _hudInactivityTimer = null;
     _state = _state.copyWith(
       hudVisible: false,
       trayOpen: false,
       clearDrawer: true,
     );
     _notify();
+  }
+
+  /// Rearms the 5 s D-pad inactivity timer while the HUD shows over playback.
+  void bumpHudInactivity() {
+    _hudInactivityTimer?.cancel();
+    _hudInactivityTimer = null;
+    if (!_state.hudVisible || !_state.playing) return;
+    if (_state.trayOpen || _state.drawerTab != null) return;
+    _hudInactivityTimer = Timer(hudInactivityDelay, () {
+      if (_disposed) return;
+      hideHud();
+    });
   }
 
   /// Play/pause from the HUD; resuming also dismisses the HUD 300 ms later.
@@ -675,6 +887,7 @@ class PlayerViewModel extends ChangeNotifier {
   Future<void> previousEpisode() async {
     if (!_episodeDebouncer.tryAcquire()) return;
     if (_state.episodeIndex <= 0) return;
+    _flashEpisodeBanner();
     await _loadEpisode(_state.episodeIndex - 1);
   }
 
@@ -682,7 +895,23 @@ class PlayerViewModel extends ChangeNotifier {
   Future<void> nextEpisode() async {
     if (!_episodeDebouncer.tryAcquire()) return;
     if (_state.episodeIndex + 1 >= _state.episodes.length) return;
+    _flashEpisodeBanner();
     await _loadEpisode(_state.episodeIndex + 1);
+  }
+
+  /// Shows the `Ep n / total` pill for two seconds after a D-pad switch
+  /// with the HUD away.
+  void _flashEpisodeBanner() {
+    if (_state.hudVisible) return;
+    _episodeBannerTimer?.cancel();
+    _state = _state.copyWith(episodeBannerVisible: true);
+    _notify();
+    _episodeBannerTimer = Timer(episodeBannerDuration, () {
+      if (_disposed) return;
+      _episodeBannerTimer = null;
+      _state = _state.copyWith(episodeBannerVisible: false);
+      _notify();
+    });
   }
 
   Future<void> selectEpisode(int index) => _loadEpisode(index);
@@ -705,8 +934,10 @@ class PlayerViewModel extends ChangeNotifier {
   }
 
   void toggleTray() {
-    _state = _state.copyWith(trayOpen: !_state.trayOpen, clearDrawer: true);
+    final closing = _state.trayOpen;
+    _state = _state.copyWith(trayOpen: !closing, clearDrawer: true);
     _notify();
+    if (closing) bumpHudInactivity();
   }
 
   void openDrawer(PlayerDrawerTab tab) {
@@ -717,6 +948,7 @@ class PlayerViewModel extends ChangeNotifier {
   void closeDrawer() {
     _state = _state.copyWith(clearDrawer: true);
     _notify();
+    bumpHudInactivity();
   }
 
   // -------------------------------------------------------------------------
@@ -727,7 +959,8 @@ class PlayerViewModel extends ChangeNotifier {
   Future<void> switchQuality(int quality) async {
     if (quality == _state.quality) return;
     final position = _state.snapshot.position;
-    final wasPlaying = _state.snapshot.state == PlayerLifecycle.playing ||
+    final wasPlaying =
+        _state.snapshot.state == PlayerLifecycle.playing ||
         _state.snapshot.state == PlayerLifecycle.buffering ||
         _state.snapshot.state == PlayerLifecycle.loading;
     _state = _state.copyWith(
@@ -736,6 +969,12 @@ class PlayerViewModel extends ChangeNotifier {
       loading: true,
     );
     _notify();
+    // The next episode must be re-preloaded at the new rendition once playback
+    // steadies again; the old download is for the wrong quality now.
+    _prewarmed = false;
+    _prewarmTimer?.cancel();
+    _prewarmTimer = null;
+    unawaited(_cancelPreload());
     _retried = true;
     await _startStream(startAt: position, autoPlay: wasPlaying);
   }
@@ -747,6 +986,39 @@ class PlayerViewModel extends ChangeNotifier {
     await persistSettings(
       (store.AppSettings settings) => settings.copyWith(defaultSpeed: rate),
     );
+  }
+
+  /// Transient rate used by the phone long-press boost; never persisted.
+  Future<void> setTemporarySpeed(double? rate) async {
+    if (rate == null) {
+      _state = _state.copyWith(clearTemporarySpeed: true);
+      _notify();
+      await player.setSpeed(_state.speed);
+      return;
+    }
+    _state = _state.copyWith(temporarySpeed: rate, clearTemporarySpeed: false);
+    _notify();
+    await player.setSpeed(rate);
+  }
+
+  /// Control Center / Lock Screen transport (and headset) commands.
+  Future<void> handleRemoteCommand(PlayerRemoteCommand cmd) async {
+    switch (cmd) {
+      case PlayerRemoteCommand.play:
+        await play();
+      case PlayerRemoteCommand.pause:
+        await pause();
+      case PlayerRemoteCommand.togglePlayPause:
+        if (_state.playing) {
+          await pause();
+        } else {
+          await play();
+        }
+      case PlayerRemoteCommand.nextEpisode:
+        await nextEpisode();
+      case PlayerRemoteCommand.previousEpisode:
+        await previousEpisode();
+    }
   }
 
   Future<void> rotate(int degrees) async {
@@ -863,13 +1135,22 @@ class PlayerViewModel extends ChangeNotifier {
     }
   }
 
-  /// Final save, proxy teardown and screen-wake release before leaving.
+  /// Final save, proxy teardown, preload cancel, PiP hand-off and wake release.
   Future<void> exit() async {
     await saveProgress();
+    unawaited(_cancelPreload());
     final token = _streamToken;
     _streamToken = null;
     if (token != null) await _stopProxy(token);
     await player.pause();
+    // Leaving the player must never leave a floating PiP window or a stale
+    // Now Playing card behind it.
+    final backend = player;
+    if (backend is MobileMediaCapabilities) {
+      final caps = backend as MobileMediaCapabilities;
+      unawaited(caps.setAutoPip(false));
+      unawaited(caps.clearNowPlaying());
+    }
     await _setWakelock(false);
   }
 
@@ -894,16 +1175,21 @@ class PlayerViewModel extends ChangeNotifier {
     _disposed = true;
     unawaited(_subscription?.cancel());
     _subscription = null;
+    unawaited(_cancelPreload());
     _progressTimer?.cancel();
     _prewarmTimer?.cancel();
     _sleepTimer?.cancel();
     _seekBadgeTimer?.cancel();
     _hudHideTimer?.cancel();
+    _hudInactivityTimer?.cancel();
+    _episodeBannerTimer?.cancel();
     _progressTimer = null;
     _prewarmTimer = null;
     _sleepTimer = null;
     _seekBadgeTimer = null;
     _hudHideTimer = null;
+    _hudInactivityTimer = null;
+    _episodeBannerTimer = null;
     unawaited(_setWakelock(false));
     super.dispose();
   }

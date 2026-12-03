@@ -271,8 +271,10 @@ class RankingController extends StateNotifier<RankingState> {
   }
 }
 
-/// One controller per ranking screen; disposed with the screen.
+/// One controller per ranking screen. Kept alive across tab switches so
+/// returning to Rankings preserves the loaded boards and grid without
+/// refetching (matches homeControllerProvider / discoverControllerProvider).
 final rankingControllerProvider =
-    StateNotifierProvider.autoDispose<RankingController, RankingState>(
+    StateNotifierProvider<RankingController, RankingState>(
       (ref) => RankingController(ref.watch(bridgeProvider)),
     );

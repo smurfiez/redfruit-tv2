@@ -124,6 +124,12 @@ class AccountController extends ChangeNotifier {
       _notify();
       return;
     }
+    if (state.contains('reject')) {
+      _phase = QrLoginPhase.failed;
+      _cancelTimer();
+      _notify();
+      return;
+    }
     if (state.startsWith('author')) {
       await _completeSignIn(status.credentialsJson);
       return;

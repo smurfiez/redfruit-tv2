@@ -824,6 +824,24 @@ abstract class AppLocalizations {
   /// **'语言'**
   String get settingsLanguage;
 
+  /// No description provided for @settingsSearch.
+  ///
+  /// In zh, this message translates to:
+  /// **'搜索'**
+  String get settingsSearch;
+
+  /// No description provided for @settingsSearchSystemIme.
+  ///
+  /// In zh, this message translates to:
+  /// **'使用系统输入法'**
+  String get settingsSearchSystemIme;
+
+  /// No description provided for @settingsSearchSystemImeHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'使用电视系统输入法替代内置字母键盘，支持中文、拼音和语音输入。'**
+  String get settingsSearchSystemImeHint;
+
   /// No description provided for @settingsStorageCache.
   ///
   /// In zh, this message translates to:
@@ -925,6 +943,168 @@ abstract class AppLocalizations {
   /// In zh, this message translates to:
   /// **'版本'**
   String get aboutVersion;
+
+  /// No description provided for @backPressAgainToExit.
+  ///
+  /// In zh, this message translates to:
+  /// **'再按一次返回键退出'**
+  String get backPressAgainToExit;
+
+  /// No description provided for @playerHudHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'←/→ 快进/后退  ·  ↑/↓ 切换剧集  ·  OK 控制  ·  返回 隐藏'**
+  String get playerHudHint;
+
+  /// No description provided for @playerEpisodeBanner.
+  ///
+  /// In zh, this message translates to:
+  /// **'第 {current} / {total} 集'**
+  String playerEpisodeBanner(int current, int total);
+
+  /// No description provided for @mobilePip.
+  ///
+  /// In zh, this message translates to:
+  /// **'画中画'**
+  String get mobilePip;
+
+  /// No description provided for @mobileAutoPip.
+  ///
+  /// In zh, this message translates to:
+  /// **'退出时自动开启画中画'**
+  String get mobileAutoPip;
+
+  /// No description provided for @mobileAutoPipHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'播放时返回主屏幕自动悬浮播放'**
+  String get mobileAutoPipHint;
+
+  /// No description provided for @mobileSpeedBoostBadge.
+  ///
+  /// In zh, this message translates to:
+  /// **'2.0× 倍速播放中'**
+  String get mobileSpeedBoostBadge;
+
+  /// No description provided for @mobileMute.
+  ///
+  /// In zh, this message translates to:
+  /// **'静音'**
+  String get mobileMute;
+
+  /// No description provided for @mobileUnmute.
+  ///
+  /// In zh, this message translates to:
+  /// **'取消静音'**
+  String get mobileUnmute;
+
+  /// No description provided for @mobileDetails.
+  ///
+  /// In zh, this message translates to:
+  /// **'详情'**
+  String get mobileDetails;
+
+  /// No description provided for @mobileOpenAuthApp.
+  ///
+  /// In zh, this message translates to:
+  /// **'在红果 App 中授权登录'**
+  String get mobileOpenAuthApp;
+
+  /// No description provided for @mobileSaveQr.
+  ///
+  /// In zh, this message translates to:
+  /// **'保存二维码到相册'**
+  String get mobileSaveQr;
+
+  /// No description provided for @mobileCopyAuthLink.
+  ///
+  /// In zh, this message translates to:
+  /// **'复制授权链接'**
+  String get mobileCopyAuthLink;
+
+  /// No description provided for @mobileQrSaved.
+  ///
+  /// In zh, this message translates to:
+  /// **'二维码已保存到相册'**
+  String get mobileQrSaved;
+
+  /// No description provided for @mobileLinkCopied.
+  ///
+  /// In zh, this message translates to:
+  /// **'链接已复制'**
+  String get mobileLinkCopied;
+
+  /// No description provided for @mobileAccountLogoutConfirm.
+  ///
+  /// In zh, this message translates to:
+  /// **'退出登录不会删除本机收藏和观看历史。'**
+  String get mobileAccountLogoutConfirm;
+
+  /// No description provided for @mobileClearSearchHistory.
+  ///
+  /// In zh, this message translates to:
+  /// **'清空搜索记录'**
+  String get mobileClearSearchHistory;
+
+  /// No description provided for @mobileDelete.
+  ///
+  /// In zh, this message translates to:
+  /// **'删除'**
+  String get mobileDelete;
+
+  /// No description provided for @mobileSwipeNextHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'上滑切换下一集'**
+  String get mobileSwipeNextHint;
+
+  /// No description provided for @mobileDiagnosticsOsVersion.
+  ///
+  /// In zh, this message translates to:
+  /// **'系统版本'**
+  String get mobileDiagnosticsOsVersion;
+
+  /// No description provided for @mobileEpisodeShort.
+  ///
+  /// In zh, this message translates to:
+  /// **'第 {n} 集'**
+  String mobileEpisodeShort(int n);
+
+  /// No description provided for @mobileSeason.
+  ///
+  /// In zh, this message translates to:
+  /// **'季'**
+  String get mobileSeason;
+
+  /// No description provided for @mobileGlass.
+  ///
+  /// In zh, this message translates to:
+  /// **'玻璃'**
+  String get mobileGlass;
+
+  /// No description provided for @mobileHomeAutoplay.
+  ///
+  /// In zh, this message translates to:
+  /// **'首页自动播放'**
+  String get mobileHomeAutoplay;
+
+  /// No description provided for @mobileQualityAuto.
+  ///
+  /// In zh, this message translates to:
+  /// **'自动'**
+  String get mobileQualityAuto;
+
+  /// No description provided for @mobilePlayerShowControls.
+  ///
+  /// In zh, this message translates to:
+  /// **'显示控制栏'**
+  String get mobilePlayerShowControls;
+
+  /// No description provided for @mobilePlayerHideControls.
+  ///
+  /// In zh, this message translates to:
+  /// **'隐藏控制栏'**
+  String get mobilePlayerHideControls;
 }
 
 class _AppLocalizationsDelegate

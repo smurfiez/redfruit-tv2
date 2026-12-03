@@ -1,11 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Shell that floats the glass pill navigation above every primary route.
 
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:go_router/go_router.dart';
 
 import '../core/focus/remote_key_handler.dart';
 import '../design/glass_pill_bar.dart';
+import '../design/liquid_glass.dart';
+import '../design/theme_tokens.dart';
+import '../l10n/app_localizations.dart';
 
 /// Lets screens inside `ShellRoute` move focus up to [GlassPillNavBar] and
 /// register their primary entry node for `DOWN` traversal from the bar.
@@ -44,10 +50,61 @@ class _AppShellState extends State<AppShell> {
   );
   FocusNode? _contentFocusNode;
 
+  DateTime? _lastBackAt;
+  bool _showExitHint = false;
+  Timer? _exitHintTimer;
+  static const Duration _exitWindow = Duration(seconds: 2);
+
   @override
   void dispose() {
+    _exitHintTimer?.cancel();
     _contentScopeNode.dispose();
     super.dispose();
+  }
+
+  @override
+  void didUpdateWidget(AppShell oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // Navigating between tabs must never carry over an armed exit window:
+    // returning to /home from another tab starts a fresh double-back cycle.
+    if (oldWidget.currentPath != widget.currentPath) {
+      _lastBackAt = null;
+      _resetExitHint();
+    }
+  }
+
+  void _resetExitHint() {
+    _exitHintTimer?.cancel();
+    _exitHintTimer = null;
+    if (_showExitHint && mounted) {
+      setState(() => _showExitHint = false);
+    } else {
+      _showExitHint = false;
+    }
+  }
+
+  void _handleShellBack() {
+    if (widget.currentPath != '/home') {
+      _resetExitHint();
+      context.go('/home');
+      return;
+    }
+    final now = DateTime.now();
+    if (_lastBackAt != null && now.difference(_lastBackAt!) < _exitWindow) {
+      _resetExitHint();
+      SystemNavigator.pop();
+      return;
+    }
+    _lastBackAt = now;
+    _exitHintTimer?.cancel();
+    setState(() => _showExitHint = true);
+    _exitHintTimer = Timer(_exitWindow, () {
+      if (!mounted) return;
+      setState(() {
+        _showExitHint = false;
+        _lastBackAt = null;
+      });
+    });
   }
 
   void _focusNavBar() {
@@ -89,42 +146,99 @@ class _AppShellState extends State<AppShell> {
     return KeyEventResult.ignored;
   }
 
+  // Unhandled Back on the shell (children already had their chance — Flutter
+  // dispatches onKeyEvent bottom-up, so a child's Back that refocuses its own
+  // card never reaches here).
+  KeyEventResult _onShellKey(FocusNode node, KeyEvent event) {
+    if (event is! KeyDownEvent) return KeyEventResult.ignored;
+    if (remoteActionFor(event.logicalKey) != RemoteAction.back) {
+      return KeyEventResult.ignored;
+    }
+    _handleShellBack();
+    // Handled so FlutterActivity does not also fire onBackPressed/popRoute.
+    return KeyEventResult.handled;
+  }
+
   @override
   Widget build(BuildContext context) {
-    return AppShellFocus(
-      focusNavBar: _focusNavBar,
-      registerContentFocus: _registerContentFocus,
-      child: Scaffold(
-        body: Stack(
-          children: <Widget>[
-            Positioned.fill(
-              child: Padding(
-                // Reserve the floating bar's band so content never sits under it.
-                padding: const EdgeInsets.only(top: 88),
-                child: FocusScope(
-                  node: _contentScopeNode,
-                  child: Focus(
-                    skipTraversal: true,
-                    canRequestFocus: false,
-                    onKeyEvent: _onContentKey,
-                    child: widget.child,
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (bool didPop, Object? result) {
+        if (didPop) return;
+        _handleShellBack();
+      },
+      child: AppShellFocus(
+        focusNavBar: _focusNavBar,
+        registerContentFocus: _registerContentFocus,
+        child: Scaffold(
+          body: Focus(
+            skipTraversal: true,
+            canRequestFocus: false,
+            onKeyEvent: _onShellKey,
+            child: Stack(
+              children: <Widget>[
+                Positioned.fill(
+                  child: Padding(
+                    // Reserve the floating bar's band so content never sits
+                    // under it.
+                    padding: const EdgeInsets.only(top: 88),
+                    child: FocusScope(
+                      node: _contentScopeNode,
+                      child: Focus(
+                        skipTraversal: true,
+                        canRequestFocus: false,
+                        onKeyEvent: _onContentKey,
+                        child: widget.child,
+                      ),
+                    ),
                   ),
                 ),
-              ),
-            ),
-            Positioned(
-              top: 0,
-              left: 0,
-              right: 0,
-              child: RepaintBoundary(
-                child: GlassPillNavBar(
-                  currentPath: widget.currentPath,
-                  controller: _navController,
-                  onMoveDown: _focusContent,
+                Positioned(
+                  top: 0,
+                  left: 0,
+                  right: 0,
+                  child: RepaintBoundary(
+                    child: GlassPillNavBar(
+                      currentPath: widget.currentPath,
+                      controller: _navController,
+                      onMoveDown: _focusContent,
+                    ),
+                  ),
                 ),
-              ),
+                if (_showExitHint)
+                  Positioned(
+                    left: 0,
+                    right: 0,
+                    bottom: 36,
+                    child: IgnorePointer(
+                      child: ExcludeFocus(
+                        child: Center(
+                          child: LiquidGlassSurface(
+                            key: const ValueKey<String>('shell-exit-hint'),
+                            variant: GlassVariant.clear,
+                            borderRadius: const BorderRadius.all(
+                              Radius.circular(24),
+                            ),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 22,
+                              vertical: 12,
+                            ),
+                            child: Text(
+                              AppLocalizations.of(context).backPressAgainToExit,
+                              style: TextStyle(
+                                fontSize: 15,
+                                fontWeight: FontWeight.w500,
+                                color: RedfruitTokens.of(context).labelPrimary,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
             ),
-          ],
+          ),
         ),
       ),
     );

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Localhost CENC stream proxy: `/stream/{token}` served from a bounded 3 MiB
-// sliding cache, never from a fully downloaded file.
+// sliding cache, optionally fronted by a disk-backed decrypted prefix
+// (`DiskBacking`) that falls back to upstream range decryption.
 // Port of RemoteVideo.kt (hongguoTV commit 101dc55): CDN `Referer` /
 // `Accept-Encoding: identity` headers, sub-4 MiB range chunks, transient
 // 5xx/network failover to the rendition backup URL and on-the-fly AES-CTR
@@ -9,6 +10,7 @@
 use crate::crypto::media_crypto::{decrypt, Prepared};
 use crate::crypto::VIDEO_UA;
 use crate::error::EngineError;
+use crate::local_srv::video_cache::DiskBacking;
 use axum::body::Body;
 use axum::extract::{Path, State};
 use axum::http::{header, HeaderMap, HeaderValue, Method, StatusCode};
@@ -95,7 +97,11 @@ impl BoundedCache {
 /// Everything needed to serve one rendition without holding it in memory.
 ///
 /// The media itself stays upstream: only the patched clear header plus a
-/// [`CACHE_LIMIT`]-bounded window of decrypted samples is resident.
+/// [`CACHE_LIMIT`]-bounded window of decrypted samples is resident. A slot may
+/// additionally carry an optional [`DiskBacking`] whose readable prefix
+/// (`ready_bytes`) is served straight from disk, so an in-progress preload
+/// (or a fully cached episode) feeds playback without re-fetching bytes the
+/// preloader already stored.
 #[derive(Clone)]
 pub struct StreamState {
     prepared: Arc<Prepared>,
@@ -105,6 +111,7 @@ pub struct StreamState {
     total: u64,
     cache: Arc<Mutex<BoundedCache>>,
     client: reqwest::Client,
+    disk: Option<DiskBacking>,
 }
 
 impl StreamState {
@@ -141,6 +148,50 @@ impl StreamState {
             total,
             cache: Arc::new(Mutex::new(BoundedCache::new(CACHE_LIMIT))),
             client,
+            disk: None,
+        }
+    }
+
+    /// A slot backed by an in-progress disk preload that seamlessly falls back
+    /// to upstream range decryption past `disk.ready_bytes()`.
+    pub fn with_disk_backing(
+        prepared: Prepared,
+        key: Option<[u8; 16]>,
+        url: String,
+        backup_url: Option<String>,
+        total: u64,
+        client: reqwest::Client,
+        disk: DiskBacking,
+    ) -> Self {
+        Self {
+            prepared: Arc::new(prepared),
+            key: key.map(Arc::new),
+            url: Arc::from(url),
+            backup_url: backup_url.map(Arc::from),
+            total,
+            cache: Arc::new(Mutex::new(BoundedCache::new(CACHE_LIMIT))),
+            client,
+            disk: Some(disk),
+        }
+    }
+
+    /// A slot backed entirely by a completed decrypted MP4 on disk.
+    /// Never touches upstream or populates the RAM sliding cache.
+    pub fn from_disk_cache(disk: DiskBacking, total: u64) -> Self {
+        Self {
+            // The file on disk is already fully decrypted, so it carries its
+            // own clear header; no upstream metadata is needed to serve it.
+            prepared: Arc::new(Prepared {
+                header: Vec::new(),
+                samples: Vec::new(),
+            }),
+            key: None,
+            url: Arc::from(""),
+            backup_url: None,
+            total,
+            cache: Arc::new(Mutex::new(BoundedCache::new(CACHE_LIMIT))),
+            client: default_client(),
+            disk: Some(disk),
         }
     }
 
@@ -175,6 +226,27 @@ impl StreamState {
         let mut out: Vec<u8> = Vec::with_capacity(want);
         let mut position = start;
         let header_len = self.prepared.header.len() as u64;
+
+        // Disk first: the readable prefix is served straight from the cache
+        // file without touching the RAM sliding cache or upstream. A disk
+        // I/O error only breaks disk-only slots; a slot with an upstream URL
+        // recovers through the header + range fetch below.
+        if let Some(disk) = &self.disk {
+            let ready = disk.ready_bytes();
+            if position < ready {
+                let stop = end.min(ready);
+                let len = (stop - position) as usize;
+                match disk.read_at(position, len).await {
+                    Ok(bytes) => {
+                        out.extend_from_slice(&bytes);
+                        position += bytes.len() as u64;
+                    }
+                    Err(err) if self.url.is_empty() => return Err(err),
+                    Err(_) => {}
+                }
+            }
+        }
+
         if position < header_len {
             // Offsets below the prepared header length always serve the patched
             // clear header, exactly like `MediaCrypto.decrypt` does.
@@ -191,6 +263,9 @@ impl StreamState {
             }
             let take = remaining.min(RANGE_CHUNK);
             let last = position + take as u64 - 1;
+            if self.url.is_empty() {
+                return Err(EngineError::Http("cached stream truncated".into()));
+            }
             let raw = self.fetch_range(position, last).await?;
             let clear = decrypt(&raw, position as i64, self.key.as_deref(), &self.prepared)?;
             let used = clear.len().min(take);
@@ -215,6 +290,22 @@ impl StreamState {
     }
 
     // -------------------------------------------------------------- upstream
+
+    /// Fetch and decrypt one upstream chunk `[start, start + take)` without
+    /// touching the in-memory sliding cache. Reuses CDN headers and backup failover.
+    pub async fn fetch_and_decrypt_chunk(
+        &self,
+        start: u64,
+        take: usize,
+    ) -> Result<Vec<u8>, EngineError> {
+        let raw = self.fetch_range(start, start + take as u64 - 1).await?;
+        let clear = decrypt(&raw, start as i64, self.key.as_deref(), &self.prepared)?;
+        let used = clear.len().min(take);
+        if used == 0 {
+            return Err(EngineError::Http("upstream returned an empty range".into()));
+        }
+        Ok(clear[..used].to_vec())
+    }
 
     /// Fetch `start..=end_inclusive`, transparently failing over to the backup
     /// rendition when the primary answers 5xx or the network dies.

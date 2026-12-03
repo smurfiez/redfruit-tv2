@@ -102,50 +102,45 @@ void main() {
     );
   });
 
-  testWidgets('UP from Home hero escapes to GlassPillNavBar and navigates tabs', (
-    tester,
-  ) async {
-    await pumpApp(tester);
+  testWidgets(
+    'UP from Home hero escapes to GlassPillNavBar and navigates tabs',
+    (tester) async {
+      await pumpApp(tester);
 
-    // Home autofocuses the hero card.
-    expect(tester.binding.focusManager.primaryFocus?.debugLabel, 'home-hero');
+      // Home autofocuses the hero card.
+      expect(tester.binding.focusManager.primaryFocus?.debugLabel, 'home-hero');
 
-    // DOWN to Play EP, UP back to hero, UP again to GlassPillNavBar (Home tab).
-    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
-    await tester.pumpAndSettle();
-    expect(
-      tester.binding.focusManager.primaryFocus?.debugLabel,
-      'home-action-primary',
-    );
+      // DOWN on the hero is a deliberate no-op: the action capsule is gone, so a
+      // hero press opens fullscreen playback instead of moving focus.
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.pumpAndSettle();
+      expect(tester.binding.focusManager.primaryFocus?.debugLabel, 'home-hero');
 
-    await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
-    await tester.pumpAndSettle();
-    expect(tester.binding.focusManager.primaryFocus?.debugLabel, 'home-hero');
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+      await tester.pumpAndSettle();
+      final navFocus = tester.binding.focusManager.primaryFocus;
+      expect(
+        navFocus?.context?.findAncestorWidgetOfExactType<GlassPillNavBar>(),
+        isNotNull,
+      );
 
-    await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
-    await tester.pumpAndSettle();
-    final navFocus = tester.binding.focusManager.primaryFocus;
-    expect(
-      navFocus?.context?.findAncestorWidgetOfExactType<GlassPillNavBar>(),
-      isNotNull,
-    );
+      // DOWN returns directly to the Home hero card.
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.pumpAndSettle();
+      expect(tester.binding.focusManager.primaryFocus?.debugLabel, 'home-hero');
 
-    // DOWN returns directly to the Home hero card.
-    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
-    await tester.pumpAndSettle();
-    expect(tester.binding.focusManager.primaryFocus?.debugLabel, 'home-hero');
+      // UP back to nav bar, then RIGHT -> SELECT switches to Discover.
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+      await tester.pumpAndSettle();
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      await tester.pumpAndSettle();
+      await tester.sendKeyEvent(LogicalKeyboardKey.select);
+      await tester.pumpAndSettle();
 
-    // UP back to nav bar, then RIGHT -> SELECT switches to Discover.
-    await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
-    await tester.pumpAndSettle();
-    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
-    await tester.pumpAndSettle();
-    await tester.sendKeyEvent(LogicalKeyboardKey.select);
-    await tester.pumpAndSettle();
-
-    expect(find.byType(DiscoverScreen), findsOneWidget);
-    expect(find.byType(HomeScreen), findsNothing);
-  });
+      expect(find.byType(DiscoverScreen), findsOneWidget);
+      expect(find.byType(HomeScreen), findsNothing);
+    },
+  );
 
   testWidgets('locale and theme switch live', (tester) async {
     final container = await pumpApp(tester);
@@ -165,78 +160,188 @@ void main() {
     expect(Theme.of(context).brightness, Brightness.light);
   });
 
-  testWidgets('UP escapes to GlassPillNavBar across Discover, Rankings and Settings', (
+  testWidgets(
+    'UP escapes to GlassPillNavBar across Discover, Rankings and Settings',
+    (tester) async {
+      await pumpApp(tester);
+
+      // Move up to nav bar from Home hero.
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+      await tester.pumpAndSettle();
+
+      // Switch to Discover (`RIGHT` -> `SELECT`).
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      await tester.pumpAndSettle();
+      await tester.sendKeyEvent(LogicalKeyboardKey.select);
+      await tester.pumpAndSettle();
+      expect(find.byType(DiscoverScreen), findsOneWidget);
+
+      Future<void> escapeUpToNavBar() async {
+        for (var i = 0; i < 4; i++) {
+          await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+          await tester.pumpAndSettle();
+          final inNav =
+              tester.binding.focusManager.primaryFocus?.context
+                  ?.findAncestorWidgetOfExactType<GlassPillNavBar>() !=
+              null;
+          if (inNav) return;
+        }
+        fail('UP did not reach GlassPillNavBar within 4 presses');
+      }
+
+      // `DOWN` into Discover content, then `UP` back to GlassPillNavBar.
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.pumpAndSettle();
+      expect(
+        tester.binding.focusManager.primaryFocus?.context
+            ?.findAncestorWidgetOfExactType<GlassPillNavBar>(),
+        isNull,
+      );
+      await escapeUpToNavBar();
+
+      // Switch to Rankings (`RIGHT` -> `SELECT`).
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      await tester.pumpAndSettle();
+      await tester.sendKeyEvent(LogicalKeyboardKey.select);
+      await tester.pumpAndSettle();
+      expect(find.byType(RankingScreen), findsOneWidget);
+
+      // `DOWN` into Rankings, then `UP` back to GlassPillNavBar.
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.pumpAndSettle();
+      expect(
+        tester.binding.focusManager.primaryFocus?.context
+            ?.findAncestorWidgetOfExactType<GlassPillNavBar>(),
+        isNull,
+      );
+      await escapeUpToNavBar();
+
+      // Move right across Search, Library, Account to Settings (`4x RIGHT` -> `SELECT`).
+      for (var i = 0; i < 4; i++) {
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+        await tester.pumpAndSettle();
+      }
+      await tester.sendKeyEvent(LogicalKeyboardKey.select);
+      await tester.pumpAndSettle();
+      expect(find.byType(SettingsScreen), findsOneWidget);
+
+      // `DOWN` into Settings, then `UP` back to GlassPillNavBar.
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.pumpAndSettle();
+      expect(
+        tester.binding.focusManager.primaryFocus?.context
+            ?.findAncestorWidgetOfExactType<GlassPillNavBar>(),
+        isNull,
+      );
+      await escapeUpToNavBar();
+    },
+  );
+
+  /// Captures `SystemNavigator.pop()` calls on `flutter/platform` so tests can
+  /// assert whether the shell actually exits without closing the app for real.
+  List<Object?> capturePlatformPops(WidgetTester tester) {
+    final pops = <Object?>[];
+    tester.binding.defaultBinaryMessenger.setMockMessageHandler(
+      SystemChannels.platform.name,
+      (ByteData? message) async {
+        pops.add(message);
+        return null;
+      },
+    );
+    addTearDown(
+      () => tester.binding.defaultBinaryMessenger.setMockMessageHandler(
+        SystemChannels.platform.name,
+        null,
+      ),
+    );
+    return pops;
+  }
+
+  testWidgets('back on a non-home tab returns to home and does not exit', (
     tester,
   ) async {
     await pumpApp(tester);
+    final pops = capturePlatformPops(tester);
 
-    // Move up to nav bar from Home hero.
+    // Walk focus to the nav bar and switch to Discover.
     await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
     await tester.pumpAndSettle();
-
-    // Switch to Discover (`RIGHT` -> `SELECT`).
     await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
     await tester.pumpAndSettle();
     await tester.sendKeyEvent(LogicalKeyboardKey.select);
     await tester.pumpAndSettle();
     expect(find.byType(DiscoverScreen), findsOneWidget);
+    expect(find.byType(HomeScreen), findsNothing);
 
-    Future<void> escapeUpToNavBar() async {
-      for (var i = 0; i < 4; i++) {
-        await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
-        await tester.pumpAndSettle();
-        final inNav = tester.binding.focusManager.primaryFocus?.context
-                ?.findAncestorWidgetOfExactType<GlassPillNavBar>() !=
-            null;
-        if (inNav) return;
-      }
-      fail('UP did not reach GlassPillNavBar within 4 presses');
-    }
-
-    // `DOWN` into Discover content, then `UP` back to GlassPillNavBar.
-    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    // Back from Discover returns to /home instead of leaving the app.
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.pumpAndSettle();
-    expect(
-      tester.binding.focusManager.primaryFocus?.context
-          ?.findAncestorWidgetOfExactType<GlassPillNavBar>(),
-      isNull,
-    );
-    await escapeUpToNavBar();
 
-    // Switch to Rankings (`RIGHT` -> `SELECT`).
+    expect(find.byType(HomeScreen), findsOneWidget);
+    expect(find.byType(DiscoverScreen), findsNothing);
+    expect(pops, isEmpty, reason: 'Back on a non-home tab must not exit');
+  });
+
+  testWidgets('back on home shows exit hint and second back exits', (
+    tester,
+  ) async {
+    await pumpApp(tester);
+    final pops = capturePlatformPops(tester);
+
+    expect(find.byKey(const ValueKey<String>('shell-exit-hint')), findsNothing);
+
+    // First Back on /home arms the exit hint, it does not exit.
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pump();
+    expect(
+      find.byKey(const ValueKey<String>('shell-exit-hint')),
+      findsOneWidget,
+    );
+    expect(pops, isEmpty);
+
+    // Second Back within the 2s window quits the app.
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(pops, hasLength(1), reason: 'Second Back within 2s must exit');
+    expect(find.byKey(const ValueKey<String>('shell-exit-hint')), findsNothing);
+  });
+
+  testWidgets('leaving home while hint is armed resets the exit window', (
+    tester,
+  ) async {
+    await pumpApp(tester);
+    final pops = capturePlatformPops(tester);
+
+    // Arm the hint on /home.
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pump();
+    expect(
+      find.byKey(const ValueKey<String>('shell-exit-hint')),
+      findsOneWidget,
+    );
+
+    // Navigate away: UP to the nav bar, RIGHT + SELECT to Discover.
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+    await tester.pumpAndSettle();
     await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
     await tester.pumpAndSettle();
     await tester.sendKeyEvent(LogicalKeyboardKey.select);
     await tester.pumpAndSettle();
-    expect(find.byType(RankingScreen), findsOneWidget);
+    expect(find.byType(DiscoverScreen), findsOneWidget);
+    expect(find.byKey(const ValueKey<String>('shell-exit-hint')), findsNothing);
 
-    // `DOWN` into Rankings, then `UP` back to GlassPillNavBar.
-    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    // Back from Discover returns home; the old window must be cleared.
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.pumpAndSettle();
+    expect(find.byType(HomeScreen), findsOneWidget);
+
+    // Next Back re-arms the hint instead of exiting instantly.
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pump();
     expect(
-      tester.binding.focusManager.primaryFocus?.context
-          ?.findAncestorWidgetOfExactType<GlassPillNavBar>(),
-      isNull,
+      find.byKey(const ValueKey<String>('shell-exit-hint')),
+      findsOneWidget,
     );
-    await escapeUpToNavBar();
-
-    // Move right across Search, Library, Account to Settings (`4x RIGHT` -> `SELECT`).
-    for (var i = 0; i < 4; i++) {
-      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
-      await tester.pumpAndSettle();
-    }
-    await tester.sendKeyEvent(LogicalKeyboardKey.select);
-    await tester.pumpAndSettle();
-    expect(find.byType(SettingsScreen), findsOneWidget);
-
-    // `DOWN` into Settings, then `UP` back to GlassPillNavBar.
-    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
-    await tester.pumpAndSettle();
-    expect(
-      tester.binding.focusManager.primaryFocus?.context
-          ?.findAncestorWidgetOfExactType<GlassPillNavBar>(),
-      isNull,
-    );
-    await escapeUpToNavBar();
+    expect(pops, isEmpty, reason: 'Stale exit window must not quit the app');
   });
 }

@@ -8,7 +8,7 @@
 //! the loopback `wiremock` servers.
 
 use redfruit_engine::catalog::home::{
-    categories_from, cell_flow_from, discover_page, home_cell_feed, home_feed, CellFlow,
+    card_from, categories_from, cell_flow_from, discover_page, home_cell_feed, home_feed, CellFlow,
     CELL_CHANGE_PATH, TAB_PATH,
 };
 use redfruit_engine::catalog::producers::{parse_credits, producer_works, Producer};
@@ -917,4 +917,76 @@ fn discover_feed_parses_the_live_landpage_shape() {
     assert_eq!(first.title, "不轨");
     assert_eq!(first.episode_count, 39);
     assert!(!first.cover_url.is_empty());
+}
+
+#[test]
+fn discover_feed_live_parses_category_schema_tags() {
+    // The landpage envelope has no `tags` / `category_list`: genres live only
+    // inside `category_schema`, a JSON-encoded array of `{"name": ...}` rows.
+    let path = format!(
+        "{}/tests/fixtures/discover_feed_live.json",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let body = std::fs::read_to_string(&path).expect("discover feed fixture exists");
+    let page = discover_page(&body, 1).expect("landpage feed parses");
+    assert!(!page.items.is_empty());
+
+    let first = &page.items[0];
+    assert_eq!(first.title, "不轨");
+    assert!(!first.tags.is_empty());
+    for expected in ["成长", "都市爱情", "重生"] {
+        assert!(
+            first.tags.iter().any(|tag| tag == expected),
+            "first card tags {:?} miss {expected}",
+            first.tags
+        );
+    }
+
+    for card in &page.items {
+        assert!(
+            !card.tags.is_empty(),
+            "card {} ({}) parsed no genre tags",
+            card.id,
+            card.title
+        );
+    }
+}
+
+#[test]
+fn card_from_parses_category_schema_array_form_with_dedupe_and_cap() {
+    // Some envelopes send `category_schema` already decoded as an array. The
+    // parser must trim and collapse duplicates and keep at most six tags.
+    let card = card_from(&serde_json::json!({
+        "series_id": "9001",
+        "series_title": "数组形态",
+        "category_schema": [
+            {"category_id": 1, "name": "成长"},
+            {"category_id": 2, "name": " 成长 "},
+            {"category_id": 3, "name": "都市"},
+            {"category_id": 4, "name": ""},
+            {"category_id": 5, "name": "重生"},
+            {"category_id": 6, "name": "悬疑"},
+            {"category_id": 7, "name": "喜剧"},
+            {"category_id": 8, "name": "甜宠"},
+            {"category_id": 9, "name": "逆袭"}
+        ]
+    }));
+    assert_eq!(card.id, "9001");
+    assert_eq!(
+        card.tags,
+        vec!["成长", "都市", "重生", "悬疑", "喜剧", "甜宠"],
+        "array form parses, the repeated 成长 collapses and 逆袭 is over the cap"
+    );
+
+    // A blank or malformed schema stays empty instead of inventing tags.
+    let blank = card_from(&serde_json::json!({
+        "series_id": "9002",
+        "category_schema": "   ",
+    }));
+    assert!(blank.tags.is_empty());
+    let malformed = card_from(&serde_json::json!({
+        "series_id": "9003",
+        "category_schema": "{\"name\":\"成长\"}",
+    }));
+    assert!(malformed.tags.is_empty());
 }

@@ -4,13 +4,33 @@
 import 'package:flutter/services.dart';
 
 /// The semantic action a remote key maps to.
-enum RemoteAction { activate, back, menu, up, down, left, right }
+enum RemoteAction {
+  activate,
+  back,
+  menu,
+  up,
+  down,
+  left,
+  right,
+
+  /// Hardware media keys; only the player screen consumes these.
+  playPause,
+  play,
+  pause,
+  fastForward,
+  rewind,
+  nextTrack,
+  prevTrack,
+}
 
 /// Maps a raw key to a [RemoteAction], or `null` when it is not a remote key.
 ///
 /// `backspace` is Back only outside a text field, so the search box keeps its
 /// delete key.
-RemoteAction? remoteActionFor(LogicalKeyboardKey key, {bool textInput = false}) {
+RemoteAction? remoteActionFor(
+  LogicalKeyboardKey key, {
+  bool textInput = false,
+}) {
   if (key == LogicalKeyboardKey.select ||
       key == LogicalKeyboardKey.enter ||
       key == LogicalKeyboardKey.numpadEnter ||
@@ -35,6 +55,21 @@ RemoteAction? remoteActionFor(LogicalKeyboardKey key, {bool textInput = false}) 
   if (key == LogicalKeyboardKey.arrowDown) return RemoteAction.down;
   if (key == LogicalKeyboardKey.arrowLeft) return RemoteAction.left;
   if (key == LogicalKeyboardKey.arrowRight) return RemoteAction.right;
+  if (key == LogicalKeyboardKey.mediaPlayPause) return RemoteAction.playPause;
+  if (key == LogicalKeyboardKey.mediaPlay) return RemoteAction.play;
+  if (key == LogicalKeyboardKey.mediaPause) return RemoteAction.pause;
+  if (key == LogicalKeyboardKey.mediaFastForward) {
+    return RemoteAction.fastForward;
+  }
+  if (key == LogicalKeyboardKey.mediaRewind) return RemoteAction.rewind;
+  if (key == LogicalKeyboardKey.mediaTrackNext ||
+      key == LogicalKeyboardKey.channelDown) {
+    return RemoteAction.nextTrack;
+  }
+  if (key == LogicalKeyboardKey.mediaTrackPrevious ||
+      key == LogicalKeyboardKey.channelUp) {
+    return RemoteAction.prevTrack;
+  }
   return null;
 }
 

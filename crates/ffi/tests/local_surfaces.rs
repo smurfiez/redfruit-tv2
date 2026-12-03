@@ -4,10 +4,14 @@
 //! device re-registration. Every upstream is a local `wiremock`.
 
 use redfruit_engine::local_srv::image_proxy::ImageCache;
+use redfruit_engine::local_srv::video_cache::VideoCache;
 use redfruit_ffi::api;
 use redfruit_ffi::dto::{CloudProgressDto, DiagnosticsDto};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
+use std::time::Duration;
 use wiremock::matchers::{header, method, path};
-use wiremock::{Mock, MockServer, ResponseTemplate};
+use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate};
 
 static SEAM: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
@@ -177,6 +181,450 @@ async fn stream_proxy_serves_the_source_and_stops() {
     std::env::remove_var("REDFRUIT_DEVICE_BASE");
 }
 
+// ------------------------------------------------------------ stream preload
+
+/// A CDN that honours `Range` the way the real one does and counts every hit,
+/// so tests can prove a serve never touched the upstream again.
+struct RangeCdn {
+    body: Vec<u8>,
+    hits: Arc<AtomicUsize>,
+    /// Per-response stall, so tests can cancel a download mid-flight.
+    delay: Duration,
+}
+
+impl Respond for RangeCdn {
+    fn respond(&self, request: &Request) -> ResponseTemplate {
+        self.hits.fetch_add(1, Ordering::SeqCst);
+        if !self.delay.is_zero() {
+            std::thread::sleep(self.delay);
+        }
+        let range = request
+            .headers
+            .get("range")
+            .and_then(|value| value.to_str().ok())
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        let spec = range.strip_prefix("bytes=").unwrap_or("");
+        let (from, to) = spec.split_once('-').unwrap_or(("0", ""));
+        let start: usize = from.parse().unwrap_or(0);
+        let end: usize = to
+            .parse()
+            .unwrap_or_else(|_| self.body.len().saturating_sub(1));
+        let last = end.min(self.body.len().saturating_sub(1));
+        ResponseTemplate::new(206)
+            .insert_header("content-type", "video/mp4")
+            .insert_header("content-range", format!("bytes {start}-{last}/{}", self.body.len()))
+            .set_body_bytes(self.body[start..=last].to_vec())
+    }
+}
+
+/// The playback-model endpoint, counting every hit.
+struct CountingLadder {
+    body: String,
+    hits: Arc<AtomicUsize>,
+}
+
+impl Respond for CountingLadder {
+    fn respond(&self, _request: &Request) -> ResponseTemplate {
+        self.hits.fetch_add(1, Ordering::SeqCst);
+        ResponseTemplate::new(200).set_body_string(self.body.clone())
+    }
+}
+
+/// The playback-model endpoint with an artificial response delay and the
+/// instant the request arrived, so a test can prove the engine returned
+/// *while* the ladder request was still in flight (setup runs in the spawned
+/// preload task, not inline in the call).
+struct DelayedLadder {
+    body: String,
+    delay: Duration,
+    received_at: Arc<std::sync::Mutex<Option<std::time::Instant>>>,
+}
+
+impl Respond for DelayedLadder {
+    fn respond(&self, _request: &Request) -> ResponseTemplate {
+        *self.received_at.lock().expect("ladder arrival lock") = Some(std::time::Instant::now());
+        ResponseTemplate::new(200)
+            .set_body_string(self.body.clone())
+            .set_delay(self.delay)
+    }
+}
+
+fn big_plaintext(len: usize) -> Vec<u8> {
+    (0..len).map(|i| (i % 251) as u8).collect()
+}
+
+/// The disk key the engine derives for these exact decoding knobs.
+fn expected_disk_key(video_id: &str, max_quality: i32, max_height: u32) -> String {
+    let height = max_quality.min(max_height as i32).min(2160);
+    VideoCache::key(video_id, max_quality, true, height as u32)
+}
+
+/// Mount model + device-register mocks and point the engine at the mock host.
+async fn mount_playback_upstream(server: &MockServer, ladder: String) {
+    Mock::given(method("POST"))
+        .and(path("/novel/player/multi_video_model/player/v1"))
+        .respond_with(CountingLadder {
+            body: ladder,
+            hits: Arc::new(AtomicUsize::new(0)),
+        })
+        .mount(server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/service/2/device_register/"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(
+            r#"{"device_id":"1905892595378491","install_id":"1905892595382587","device_token":"t"}"#,
+        ))
+        .mount(server)
+        .await;
+    std::env::set_var("REDFRUIT_MODEL_BASE", server.uri());
+    std::env::set_var(
+        "REDFRUIT_DEVICE_BASE",
+        format!("{}/service/2/device_register/", server.uri()),
+    );
+}
+
+/// Poll until the episode is fully finalized on disk (`open_complete`).
+async fn wait_for_cached(cache_dir: &std::path::Path, key: &str, total: u64) {
+    let cache = VideoCache::new(cache_dir);
+    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    loop {
+        if let Some((_, meta)) = cache.open_complete(key).await {
+            assert_eq!(total, meta.total, "cached file length");
+            return;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "preload never finalized {key}"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+#[tokio::test]
+async fn preload_stream_proxy_caches_decrypted_episode_and_start_serves_from_disk() {
+    let _guard = seam().await;
+    let server = MockServer::start().await;
+    let plaintext = big_plaintext(1_572_864); // 1.5 MiB: probe + 3 range chunks
+    let cdn_hits = Arc::new(AtomicUsize::new(0));
+    Mock::given(method("GET"))
+        .and(path("/media.mp4"))
+        .respond_with(RangeCdn {
+            body: plaintext.clone(),
+            hits: Arc::clone(&cdn_hits),
+            delay: Duration::ZERO,
+        })
+        .mount(&server)
+        .await;
+    let ladder = ladder_json("2001", &format!("{}/media.mp4", server.uri()));
+    mount_playback_upstream(&server, ladder).await;
+    let cache_dir = temp_cache("preload");
+    init_cache(&cache_dir).await;
+
+    api::preload_stream_proxy("2001".to_string(), 1080, true, 1080)
+        .await
+        .expect("preload");
+    let total = plaintext.len() as u64;
+    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    loop {
+        let diagnostics: DiagnosticsDto = api::diagnostics_snapshot().await.expect("diagnostics");
+        if diagnostics.cache_bytes >= total {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "preload never reached the full episode size"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    wait_for_cached(&cache_dir.join("video_cache"), &expected_disk_key("2001", 1080, 1080), total)
+        .await;
+
+    // Playback for the preloaded stream must not ask the network again.
+    let cdn_before = cdn_hits.load(Ordering::SeqCst);
+    let active = api::start_stream_proxy("2001".to_string(), 1080, true, 1080)
+        .await
+        .expect("active stream");
+    assert_eq!("720P", active.quality);
+    let body = reqwest::get(active.local_url.clone())
+        .await
+        .expect("stream reachable")
+        .bytes()
+        .await
+        .expect("stream body")
+        .to_vec();
+    assert_eq!(plaintext, body, "disk-served bytes must equal the source");
+    assert_eq!(
+        cdn_before,
+        cdn_hits.load(Ordering::SeqCst),
+        "start_stream_proxy + GET must make zero CDN requests"
+    );
+    // Leave the shared engine clean for the other tests in this binary.
+    api::stop_stream_proxy(active.token)
+        .await
+        .expect("stop disk-served stream");
+
+    let freed = api::clear_image_cache().await.expect("clear");
+    assert!(freed >= total, "expected the episode bytes freed, got {freed}");
+    let diagnostics = api::diagnostics_snapshot().await.expect("diagnostics");
+    assert_eq!(0, diagnostics.cache_bytes);
+
+    std::env::remove_var("REDFRUIT_MODEL_BASE");
+    std::env::remove_var("REDFRUIT_DEVICE_BASE");
+}
+
+#[tokio::test]
+async fn preload_stream_proxy_does_not_reuse_mismatched_quality() {
+    let _guard = seam().await;
+    let server = MockServer::start().await;
+    let plaintext = big_plaintext(1_572_864);
+    let cdn_hits = Arc::new(AtomicUsize::new(0));
+    Mock::given(method("GET"))
+        .and(path("/media.mp4"))
+        .respond_with(RangeCdn {
+            body: plaintext.clone(),
+            hits: Arc::clone(&cdn_hits),
+            delay: Duration::ZERO,
+        })
+        .mount(&server)
+        .await;
+    let ladder = ladder_json("2001", &format!("{}/media.mp4", server.uri()));
+    mount_playback_upstream(&server, ladder).await;
+    let cache_dir = temp_cache("preload-quality");
+    init_cache(&cache_dir).await;
+
+    api::preload_stream_proxy("2001".to_string(), 1080, true, 1080)
+        .await
+        .expect("preload at 1080");
+    wait_for_cached(
+        &cache_dir.join("video_cache"),
+        &expected_disk_key("2001", 1080, 1080),
+        plaintext.len() as u64,
+    )
+    .await;
+
+    // Asking for a different quality must go cold: a disk hit would make zero
+    // CDN requests, and a fresh probe is proof it did not reuse the 1080 cache.
+    let cdn_before = cdn_hits.load(Ordering::SeqCst);
+    let active = api::start_stream_proxy("2001".to_string(), 720, true, 1080)
+        .await
+        .expect("active stream at 720");
+    let body = reqwest::get(active.local_url.clone())
+        .await
+        .expect("stream reachable")
+        .bytes()
+        .await
+        .expect("stream body")
+        .to_vec();
+    assert_eq!(plaintext, body);
+    assert!(
+        cdn_hits.load(Ordering::SeqCst) > cdn_before,
+        "720 must not reuse the 1080 disk cache"
+    );
+    // Leave the shared engine clean for the other tests in this binary.
+    api::stop_stream_proxy(active.token)
+        .await
+        .expect("stop 720 stream");
+
+    std::env::remove_var("REDFRUIT_MODEL_BASE");
+    std::env::remove_var("REDFRUIT_DEVICE_BASE");
+}
+
+#[tokio::test]
+async fn cancel_stream_preload_stops_in_flight_download() {
+    let _guard = seam().await;
+    let server = MockServer::start().await;
+    // 6 MiB of samples at 150 ms per chunk response: the download cannot
+    // finish before the test cancels it.
+    let plaintext = big_plaintext(6 * 1024 * 1024);
+    let cdn_hits = Arc::new(AtomicUsize::new(0));
+    Mock::given(method("GET"))
+        .and(path("/media.mp4"))
+        .respond_with(RangeCdn {
+            body: plaintext.clone(),
+            hits: Arc::clone(&cdn_hits),
+            delay: Duration::from_millis(150),
+        })
+        .mount(&server)
+        .await;
+    let ladder = ladder_json("3001", &format!("{}/media.mp4", server.uri()));
+    mount_playback_upstream(&server, ladder).await;
+    let cache_dir = temp_cache("preload-cancel");
+    init_cache(&cache_dir).await;
+
+    api::preload_stream_proxy("3001".to_string(), 1080, true, 1080)
+        .await
+        .expect("preload");
+    api::cancel_stream_preload().await.expect("cancel");
+
+    // Nothing must be finalized and no `.part`/`.tmp` file may leak.
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        let mut leaked = Vec::new();
+        if let Ok(entries) = std::fs::read_dir(cache_dir.join("video_cache")) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
+                if matches!(ext, "part" | "tmp" | "mp4" | "meta") {
+                    leaked.push(path);
+                }
+            }
+        }
+        if leaked.is_empty() {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "cancel leaked cache artifacts: {leaked:?}"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+
+    // And the cancelled downloader must stop asking the CDN for chunks.
+    let hits_after_cancel = cdn_hits.load(Ordering::SeqCst);
+    tokio::time::sleep(Duration::from_millis(700)).await;
+    assert_eq!(
+        hits_after_cancel,
+        cdn_hits.load(Ordering::SeqCst),
+        "cancelled preload must not fetch more chunks"
+    );
+
+    std::env::remove_var("REDFRUIT_MODEL_BASE");
+    std::env::remove_var("REDFRUIT_DEVICE_BASE");
+}
+
+/// Regression: a cancel issued while the preload SETUP is still in flight
+/// (delayed model endpoint) must stop the task — the entry is registered
+/// before any network await, so the cancel aborts the setup instead of being
+/// silently dropped while the download spawns anyway. A later preload for the
+/// same episode must not be blocked by the cancelled task.
+#[tokio::test]
+async fn cancel_stream_preload_stops_preload_during_setup() {
+    let _guard = seam().await;
+    let server = MockServer::start().await;
+    // 6 MiB: well beyond the probe, so reaching the chunk loop would show up
+    // as extra CDN hits.
+    let plaintext = big_plaintext(6 * 1024 * 1024);
+    let cdn_hits = Arc::new(AtomicUsize::new(0));
+    Mock::given(method("GET"))
+        .and(path("/media.mp4"))
+        .respond_with(RangeCdn {
+            body: plaintext.clone(),
+            hits: Arc::clone(&cdn_hits),
+            delay: Duration::ZERO,
+        })
+        .mount(&server)
+        .await;
+    // The model endpoint stalls long enough that the cancel lands while the
+    // setup is still inside the ladder request — the window the old inline
+    // setup left invisible to `cancel_stream_preload`.
+    let ladder = ladder_json("4001", &format!("{}/media.mp4", server.uri()));
+    let ladder_received: Arc<std::sync::Mutex<Option<std::time::Instant>>> =
+        Arc::new(std::sync::Mutex::new(None));
+    Mock::given(method("POST"))
+        .and(path("/novel/player/multi_video_model/player/v1"))
+        .respond_with(DelayedLadder {
+            body: ladder,
+            delay: Duration::from_millis(300),
+            received_at: Arc::clone(&ladder_received),
+        })
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/service/2/device_register/"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(
+            r#"{"device_id":"1905892595378491","install_id":"1905892595382587","device_token":"t"}"#,
+        ))
+        .mount(&server)
+        .await;
+    std::env::set_var("REDFRUIT_MODEL_BASE", server.uri());
+    std::env::set_var(
+        "REDFRUIT_DEVICE_BASE",
+        format!("{}/service/2/device_register/", server.uri()),
+    );
+    let cache_dir = temp_cache("preload-cancel-setup");
+    init_cache(&cache_dir).await;
+
+    api::preload_stream_proxy("4001".to_string(), 1080, true, 1080)
+        .await
+        .expect("preload");
+
+    // The call must have returned while the ladder request was still in
+    // flight: `respond()` runs at arrival and wiremock holds the response for
+    // the delay. The pre-fix inline setup only returned *after* the ladder
+    // response arrived, so this is the assertion that fails against it.
+    let arrival_deadline = std::time::Instant::now() + Duration::from_secs(2);
+    let received = loop {
+        if let Some(at) = *ladder_received.lock().expect("ladder arrival lock") {
+            break at;
+        }
+        assert!(
+            std::time::Instant::now() < arrival_deadline,
+            "the ladder request never reached the mock"
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    };
+    assert!(
+        received.elapsed() < Duration::from_millis(300),
+        "preload returned only after the ladder response arrived: setup ran inline"
+    );
+
+    api::cancel_stream_preload().await.expect("cancel");
+
+    // The CDN counter must freeze at its cancel-time level: the aborted setup
+    // may at most have had one probe request in flight, never chunk fetches.
+    let hits_after_cancel = cdn_hits.load(Ordering::SeqCst);
+    assert!(
+        hits_after_cancel <= 1,
+        "setup must not reach the chunk loop before the cancel, got {hits_after_cancel}"
+    );
+    tokio::time::sleep(Duration::from_millis(700)).await;
+    assert_eq!(
+        hits_after_cancel,
+        cdn_hits.load(Ordering::SeqCst),
+        "cancelled preload must not fetch chunks during setup"
+    );
+
+    // And nothing may be finalized nor any `.part`/`.tmp` file may leak.
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        let mut leaked = Vec::new();
+        if let Ok(entries) = std::fs::read_dir(cache_dir.join("video_cache")) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
+                if matches!(ext, "part" | "tmp" | "mp4" | "meta") {
+                    leaked.push(path);
+                }
+            }
+        }
+        if leaked.is_empty() {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "cancelled setup leaked cache artifacts: {leaked:?}"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+
+    // The cancelled task must not block a later preload of the same episode:
+    // it completes and lands in the disk cache.
+    api::preload_stream_proxy("4001".to_string(), 1080, true, 1080)
+        .await
+        .expect("re-preload after cancel");
+    wait_for_cached(
+        &cache_dir.join("video_cache"),
+        &expected_disk_key("4001", 1080, 1080),
+        plaintext.len() as u64,
+    )
+    .await;
+
+    std::env::remove_var("REDFRUIT_MODEL_BASE");
+    std::env::remove_var("REDFRUIT_DEVICE_BASE");
+}
+
 // ------------------------------------------------------------------ phone input
 
 /// The LAN URL the phone form lives at, re-targeted at loopback: the listener
@@ -297,6 +745,44 @@ async fn cloud_favorites_profile_and_progress_carry_the_cookie() {
     .expect("upload progress");
 
     std::env::remove_var("REDFRUIT_API_BASE");
+}
+
+#[tokio::test]
+async fn account_profile_falls_back_to_passport_v2_when_reading_user_info_lacks_biz_id() {
+    let _guard = seam().await;
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/reading/user/info/v1/"))
+        .and(header("cookie", "sessionid=s1"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(r#"{"user_id":"","biz_user_id":""}"#))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/passport/account/info/v2/"))
+        .and(wiremock::matchers::query_param(
+            "aid",
+            redfruit_engine::social::account::PASSPORT_WEB_AID,
+        ))
+        .and(header("cookie", "sessionid=s1"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(
+            r#"{"data":{"user_id":9876,"user_id_str":"9876","screen_name":"Passport Viewer","avatar_url":"https://p3-sign.byteimg.com/av.png"},"message":"success"}"#,
+        ))
+        .mount(&server)
+        .await;
+
+    std::env::set_var("REDFRUIT_API_BASE", server.uri());
+    std::env::set_var("REDFRUIT_PASSPORT_BASE", server.uri());
+    let credentials = serde_json::json!({ "cookie": "sessionid=s1" }).to_string();
+
+    let profile = api::account_profile(credentials)
+        .await
+        .expect("passport fallback profile");
+    assert_eq!("9876", profile.user_id);
+    assert_eq!("Passport Viewer", profile.name);
+    assert_eq!("https://p3-sign.byteimg.com/av.png", profile.avatar_url);
+
+    std::env::remove_var("REDFRUIT_API_BASE");
+    std::env::remove_var("REDFRUIT_PASSPORT_BASE");
 }
 
 #[tokio::test]

@@ -149,6 +149,9 @@
   "libraryResumeBadge": "续看",
   "libraryEmpty": "还没有内容",
   "settingsLanguage": "语言",
+  "settingsSearch": "搜索",
+  "settingsSearchSystemIme": "使用系统输入法",
+  "settingsSearchSystemImeHint": "使用电视系统输入法替代内置字母键盘，支持中文、拼音和语音输入。",
   "settingsStorageCache": "存储与缓存",
   "settingsAbout": "关于",
   "settingsFollowSystem": "跟随系统",
@@ -165,5 +168,43 @@
   "diagnosticsHealthProbe": "运行健康检查",
   "diagnosticsLogs": "日志",
   "diagnosticsNotDetected": "未检测到",
-  "aboutVersion": "版本"
+  "aboutVersion": "版本",
+  "backPressAgainToExit": "再按一次返回键退出",
+  "playerHudHint": "←/→ 快进/后退  ·  ↑/↓ 切换剧集  ·  OK 控制  ·  返回 隐藏",
+  "playerEpisodeBanner": "第 {current} / {total} 集",
+  "@playerEpisodeBanner": {
+    "placeholders": {
+      "current": {"type": "int"},
+      "total": {"type": "int"}
+    }
+  },
+  "mobilePip": "画中画",
+  "mobileAutoPip": "退出时自动开启画中画",
+  "mobileAutoPipHint": "播放时返回主屏幕自动悬浮播放",
+  "mobileSpeedBoostBadge": "2.0× 倍速播放中",
+  "mobileMute": "静音",
+  "mobileUnmute": "取消静音",
+  "mobileDetails": "详情",
+  "mobileOpenAuthApp": "在红果 App 中授权登录",
+  "mobileSaveQr": "保存二维码到相册",
+  "mobileCopyAuthLink": "复制授权链接",
+  "mobileQrSaved": "二维码已保存到相册",
+  "mobileLinkCopied": "链接已复制",
+  "mobileAccountLogoutConfirm": "退出登录不会删除本机收藏和观看历史。",
+  "mobileClearSearchHistory": "清空搜索记录",
+  "mobileDelete": "删除",
+  "mobileSwipeNextHint": "上滑切换下一集",
+  "mobileDiagnosticsOsVersion": "系统版本",
+  "mobileEpisodeShort": "第 {n} 集",
+  "@mobileEpisodeShort": {
+    "placeholders": {
+      "n": {"type": "int"}
+    }
+  },
+  "mobileSeason": "季",
+  "mobileGlass": "玻璃",
+  "mobileHomeAutoplay": "首页自动播放",
+  "mobileQualityAuto": "自动",
+  "mobilePlayerShowControls": "显示控制栏",
+  "mobilePlayerHideControls": "隐藏控制栏"
 }

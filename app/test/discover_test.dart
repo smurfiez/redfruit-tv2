@@ -57,6 +57,67 @@ class _PagedDiscoverBridge extends FakeBridge {
   }
 }
 
+/// A small feed with more pages: one 都市-tagged card on page 1 makes the
+/// client-side genre filter sparse enough to auto-paginate.
+class _SparseGenreBridge extends FakeBridge {
+  @override
+  Future<CatalogPageDto> discoverFeed({
+    required String categoryId,
+    String? topicId,
+    required int page,
+    String? cursor,
+  }) {
+    if (!failures.containsKey('discover_feed')) {
+      respond(
+        'discover_feed',
+        CatalogPageDto(
+          items: page == 1
+              ? const <SeriesCardDto>[
+                  SeriesCardDto(
+                    id: 'sparse-p1',
+                    title: '都市初页',
+                    coverUrl: 'https://cdn.test/p1.jpg',
+                    badge: '10 ep',
+                    tags: <String>['都市'],
+                    episodeCount: 10,
+                    upcoming: false,
+                  ),
+                ]
+              : const <SeriesCardDto>[
+                  SeriesCardDto(
+                    id: 'sparse-p2-urban',
+                    title: '都市次页',
+                    coverUrl: 'https://cdn.test/p2a.jpg',
+                    badge: '10 ep',
+                    tags: <String>['都市', '重生'],
+                    episodeCount: 10,
+                    upcoming: false,
+                  ),
+                  SeriesCardDto(
+                    id: 'sparse-p2-comedy',
+                    title: '喜剧次页',
+                    coverUrl: 'https://cdn.test/p2b.jpg',
+                    badge: '10 ep',
+                    tags: <String>['喜剧'],
+                    episodeCount: 10,
+                    upcoming: false,
+                  ),
+                ],
+          page: page,
+          nextCursor: page == 1 ? '1:sess' : null,
+          hasMore: page == 1,
+        ),
+      );
+    }
+    return super.discoverFeed(
+      categoryId: categoryId,
+      topicId: topicId,
+      page: page,
+      cursor: cursor,
+    );
+  }
+}
+
 void main() {
   testWidgets('discover_category_switch_resets_cursor_and_reloads', (
     tester,
@@ -175,4 +236,188 @@ void main() {
       expect(loadMoreFinder, findsNothing);
     },
   );
+
+  testWidgets(
+    'discover_empty_server_topics_shows_default_and_dynamic_tag_filters',
+    (tester) async {
+      final bridge = FakeBridge(
+        catalog: const <SeriesCardDto>[
+          SeriesCardDto(
+            id: 'urban-love',
+            title: '都市爱情剧',
+            coverUrl: 'https://cdn.test/urban.jpg',
+            badge: '20 ep',
+            tags: <String>['都市爱情', '重生'],
+            episodeCount: 20,
+            upcoming: false,
+          ),
+          SeriesCardDto(
+            id: 'comedy',
+            title: '喜剧人生',
+            coverUrl: 'https://cdn.test/comedy.jpg',
+            badge: '10 ep',
+            tags: <String>['喜剧'],
+            episodeCount: 10,
+            upcoming: false,
+          ),
+        ],
+      );
+      // A category without server topics: the drawer must derive chips from the
+      // cards' genre tags and top them up with the curated defaults.
+      bridge.respond('discover_categories', const <CategoryTabDto>[
+        CategoryTabDto(
+          id: 'cat-genre',
+          label: 'Genre',
+          topics: <TopicChipDto>[],
+        ),
+      ]);
+      final harness = TestHarness(bridge: bridge);
+      await harness.pump(tester, const DiscoverScreen());
+
+      await tester.tap(
+        find.byKey(const ValueKey<String>('discover-filters-toggle')),
+      );
+      await tester.pumpAndSettle();
+
+      // Dynamic tags from the loaded cards.
+      expect(
+        find.byKey(const ValueKey<String>('discover-topic-都市爱情')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey<String>('discover-topic-重生')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey<String>('discover-topic-喜剧')),
+        findsOneWidget,
+      );
+      // Curated defaults fill in genres the page does not mention yet.
+      for (final String genre in <String>['都市', '古代', '现代', '悬疑', '成长']) {
+        expect(
+          find.byKey(ValueKey<String>('discover-topic-$genre')),
+          findsOneWidget,
+          reason: 'default genre chip $genre missing',
+        );
+      }
+
+      // A local genre filter narrows the already-loaded page without refetching.
+      await tester.tap(find.byKey(const ValueKey<String>('discover-topic-都市')));
+      await tester.pumpAndSettle();
+
+      expect(
+        find.byKey(const ValueKey<String>('discover-card-urban-love')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey<String>('discover-card-comedy')),
+        findsNothing,
+      );
+      expect(bridge.callsTo('discover_feed'), hasLength(1));
+
+      // "All" restores every card.
+      await tester.tap(
+        find.byKey(const ValueKey<String>('discover-topic-all')),
+      );
+      await tester.pumpAndSettle();
+
+      expect(
+        find.byKey(const ValueKey<String>('discover-card-urban-love')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey<String>('discover-card-comedy')),
+        findsOneWidget,
+      );
+      expect(bridge.callsTo('discover_feed'), hasLength(1));
+    },
+  );
+
+  testWidgets('discover_sparse_genre_filter_auto_paginates_once', (
+    tester,
+  ) async {
+    final bridge = _SparseGenreBridge();
+    bridge.respond('discover_categories', const <CategoryTabDto>[
+      CategoryTabDto(id: 'cat-genre', label: 'Genre', topics: <TopicChipDto>[]),
+    ]);
+    final harness = TestHarness(bridge: bridge);
+    await harness.pump(tester, const DiscoverScreen());
+
+    expect(
+      find.byKey(const ValueKey<String>('discover-card-sparse-p1')),
+      findsOneWidget,
+    );
+    expect(bridge.callsTo('discover_feed'), hasLength(1));
+
+    await tester.tap(
+      find.byKey(const ValueKey<String>('discover-filters-toggle')),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey<String>('discover-topic-都市')));
+    await tester.pumpAndSettle();
+
+    // The sparse filter pulled exactly one extra page.
+    final calls = bridge.callsTo('discover_feed').toList();
+    expect(calls, hasLength(2));
+    expect(calls.last.args['page'], 2);
+    expect(calls.last.args['cursor'], '1:sess');
+    // Local genre chips are labels, and the controller forwards them verbatim
+    // as the topic id for subsequent pages (the engine ignores topic_id today).
+    expect(calls.last.args['topicId'], '都市');
+
+    // Only the newly appended 都市 card joins the filtered grid.
+    expect(
+      find.byKey(const ValueKey<String>('discover-card-sparse-p1')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey<String>('discover-card-sparse-p2-urban')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey<String>('discover-card-sparse-p2-comedy')),
+      findsNothing,
+    );
+  });
+
+  testWidgets('discover_unmatched_genre_filter_keeps_paging_affordance', (
+    tester,
+  ) async {
+    final bridge = _SparseGenreBridge();
+    bridge.respond('discover_categories', const <CategoryTabDto>[
+      CategoryTabDto(id: 'cat-genre', label: 'Genre', topics: <TopicChipDto>[]),
+    ]);
+    final harness = TestHarness(bridge: bridge);
+    await harness.pump(tester, const DiscoverScreen());
+
+    await tester.tap(
+      find.byKey(const ValueKey<String>('discover-filters-toggle')),
+    );
+    await tester.pumpAndSettle();
+    // Slow the next page so the intermediate "nothing matched yet" frame can
+    // be inspected: it must stay paginatable instead of dead-ending.
+    bridge.delays['discover_feed'] = const Duration(milliseconds: 100);
+
+    await tester.tap(find.byKey(const ValueKey<String>('discover-topic-甜宠')));
+    await tester.pump();
+
+    expect(
+      find.byKey(const ValueKey<String>('discover-load-more')),
+      findsOneWidget,
+      reason: 'a filtered-empty page with more pages must expose paging',
+    );
+
+    await tester.pumpAndSettle();
+
+    // Page 2 has no 甜宠 card either: only now is the grid truly empty.
+    expect(
+      find.byKey(const ValueKey<String>('discover-load-more')),
+      findsNothing,
+    );
+    expect(
+      find.byKey(const ValueKey<String>('discover-card-sparse-p1')),
+      findsNothing,
+    );
+    expect(bridge.callsTo('discover_feed'), hasLength(2));
+  });
 }

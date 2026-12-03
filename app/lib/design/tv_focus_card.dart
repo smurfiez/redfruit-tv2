@@ -274,7 +274,6 @@ class _PosterState extends ConsumerState<_Poster> {
       url,
       fit: BoxFit.cover,
       cacheWidth: 360,
-      cacheHeight: 520,
       gaplessPlayback: true,
       filterQuality: FilterQuality.low,
       errorBuilder: (context, error, stack) => const _Skeleton(),

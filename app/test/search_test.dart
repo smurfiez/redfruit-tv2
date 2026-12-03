@@ -2,12 +2,15 @@
 // Search screen: D-pad typing, debounced suggestions, phone input and states.
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:redfruit_tv/bridge/dto.dart';
 import 'package:redfruit_tv/core/fake_bridge.dart';
 import 'package:redfruit_tv/core/lan_ip.dart';
+import 'package:redfruit_tv/data/settings_store.dart';
 import 'package:redfruit_tv/features/search/search_screen.dart';
+import 'package:redfruit_tv/features/search/tv_keyboard.dart';
 
 import 'support/harness.dart';
 
@@ -146,6 +149,128 @@ void main() {
       findsOneWidget,
     );
     expect(find.text('Explore Home'), findsOneWidget);
+
+    await h.show(tester, const SizedBox.shrink());
+  });
+
+  testWidgets('system_ime_mode_types_suggests_submits_and_focuses_results', (
+    tester,
+  ) async {
+    final TestHarness h = TestHarness(
+      preferences: <String, Object>{
+        SettingsPersistence.searchUseSystemImeKey: true,
+      },
+      extraOverrides: <Override>[
+        lanIpv4Provider.overrideWith((Ref ref) async => null),
+      ],
+    );
+    await h.pump(tester, const SearchScreen());
+
+    expect(find.byType(TvKeyboard), findsNothing);
+    expect(find.byKey(const ValueKey<String>('search-key-A')), findsNothing);
+    expect(
+      find.byKey(const ValueKey<String>('search-ime-submit')),
+      findsOneWidget,
+    );
+    expect(
+      _primaryFocusInside(tester, 'search-query'),
+      isTrue,
+      reason: 'the system IME TextField must receive initial focus',
+    );
+
+    await tester.enterText(
+      find.byKey(const ValueKey<String>('search-query')),
+      'fake',
+    );
+    await h.advance(tester, const Duration(milliseconds: 300));
+
+    expect(h.bridge.callsTo('suggest').last.args['query'], 'fake');
+    expect(
+      find.byKey(const ValueKey<String>('search-suggestion-0')),
+      findsOneWidget,
+    );
+
+    await tester.testTextInput.receiveAction(TextInputAction.search);
+    await tester.pumpAndSettle();
+
+    expect(h.bridge.callCount('search'), 1);
+    expect(h.bridge.callsTo('search').last.args['query'], 'fake');
+    expect(
+      _primaryFocusInside(tester, 'search-results'),
+      isTrue,
+      reason: 'IME submit action must move focus to the first poster',
+    );
+
+    await h.show(tester, const SizedBox.shrink());
+  });
+
+  testWidgets('system_ime_mode_submit_button_and_phone_sync', (tester) async {
+    final TestHarness h = TestHarness(
+      bridge: FakeBridge(phoneInputQueue: <String?>['fake variety']),
+      preferences: <String, Object>{
+        SettingsPersistence.searchUseSystemImeKey: true,
+      },
+      extraOverrides: <Override>[
+        lanIpv4Provider.overrideWith((Ref ref) async => '192.168.1.20'),
+      ],
+    );
+    await h.pump(tester, const SearchScreen());
+
+    await tester.enterText(
+      find.byKey(const ValueKey<String>('search-query')),
+      'fake',
+    );
+    await _tapKey(tester, 'search-ime-submit');
+    await tester.pumpAndSettle();
+
+    expect(h.bridge.callsTo('search').last.args['query'], 'fake');
+    expect(_primaryFocusInside(tester, 'search-results'), isTrue);
+
+    // External phone input updates the TextField controller and submits search.
+    await h.advance(tester, const Duration(milliseconds: 1100));
+    final TextField field = tester.widget<TextField>(
+      find.byKey(const ValueKey<String>('search-query')),
+    );
+    expect(field.controller?.text, 'fake variety');
+    expect(h.bridge.callsTo('search').last.args['query'], 'fake variety');
+
+    await h.show(tester, const SizedBox.shrink());
+    expect(h.bridge.phoneInputStopped, isTrue);
+  });
+
+  testWidgets('system_ime_mode_dpad_navigates_and_reopens_ime', (tester) async {
+    final List<String> textInputMethods = <String>[];
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(SystemChannels.textInput, (call) async {
+          textInputMethods.add(call.method);
+          return null;
+        });
+    addTearDown(
+      () => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(SystemChannels.textInput, null),
+    );
+
+    final TestHarness h = TestHarness(
+      preferences: <String, Object>{
+        SettingsPersistence.searchUseSystemImeKey: true,
+      },
+      extraOverrides: <Override>[
+        lanIpv4Provider.overrideWith((Ref ref) async => null),
+      ],
+    );
+    await h.pump(tester, const SearchScreen());
+
+    textInputMethods.clear();
+    await h.press(tester, LogicalKeyboardKey.select);
+    expect(textInputMethods, contains('TextInput.show'));
+
+    // D-pad DOWN from the single-line TextField must reach the Search button.
+    await h.press(tester, LogicalKeyboardKey.arrowDown);
+    expect(
+      _primaryFocusInside(tester, 'search-ime-submit'),
+      isTrue,
+      reason: 'D-pad DOWN from the TextField must reach search-ime-submit',
+    );
 
     await h.show(tester, const SizedBox.shrink());
   });

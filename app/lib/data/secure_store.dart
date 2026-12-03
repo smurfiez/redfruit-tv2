@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Credential storage that survives Android 7's broken Keystore entries.
+// Credential storage that survives Android 7's broken Keystore entries and
+// keeps iOS keychain items bound to this device.
 
 import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -11,18 +12,25 @@ abstract class SecureStore {
   Future<void> clearCredentials();
 }
 
-/// Android implementation with the Android 7 recovery rule.
+/// Platform implementation with the Android 7 recovery rule.
 ///
 /// A corrupted Keystore entry (BadPadding / AEADBadTag / KeyStoreException) is
 /// never fatal: the credentials key is deleted and `null` is returned, leaving
 /// Drift favourites and history untouched.
-class AndroidSecureStore implements SecureStore {
-  AndroidSecureStore({FlutterSecureStorage? storage})
+///
+/// On iOS the item is written with `first_unlock_this_device` so it survives a
+/// reboot before first unlock (background refresh) but never migrates to a new
+/// device or syncs through iCloud.
+class PlatformSecureStore implements SecureStore {
+  PlatformSecureStore({FlutterSecureStorage? storage})
       : _storage = storage ??
             const FlutterSecureStorage(
               // v11 defaults to AES-GCM data keys wrapped by an RSA-OAEP
               // Keystore key — the Android 7 stack we need.
               aOptions: AndroidOptions(resetOnError: false),
+              iOptions: IOSOptions(
+                accessibility: KeychainAccessibility.first_unlock_this_device,
+              ),
             );
 
   static const String _credKey = 'redfruit_credentials_v1';
@@ -53,6 +61,11 @@ class AndroidSecureStore implements SecureStore {
       // The entry is already unreadable; nothing left to clean.
     }
   }
+}
+
+/// Historical Android name; kept so existing references compile unchanged.
+class AndroidSecureStore extends PlatformSecureStore {
+  AndroidSecureStore({super.storage});
 }
 
 /// In-memory store for tests.

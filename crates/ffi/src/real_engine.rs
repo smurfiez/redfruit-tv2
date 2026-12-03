@@ -7,6 +7,7 @@
 //! than returning fabricated or empty data.
 
 use std::collections::{BTreeMap, VecDeque};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, RwLock};
 
 use anyhow::{bail, Context};
@@ -18,13 +19,18 @@ use redfruit_engine::catalog::ranking::{rank_selector_from, ranking_page};
 use redfruit_engine::catalog::suggest::suggest_from;
 use redfruit_engine::catalog::vendor;
 use redfruit_engine::catalog::{detail_merge, home_feed, search_feed, CatalogHosts};
-use redfruit_engine::crypto::media_crypto::{prepare, Prepared};
+use redfruit_engine::crypto::media_crypto::{decrypt, prepare, Prepared};
+use redfruit_engine::crypto::VIDEO_UA;
 use redfruit_engine::error::EngineError;
 use redfruit_engine::http::{build_http_client, HttpClient};
 use redfruit_engine::identity::device::{
     parse as parse_registered, DeviceIdentity, DeviceStore, MemoryDeviceStore, Registered,
 };
 use redfruit_engine::identity::session::PlaybackDeviceSession;
+use redfruit_engine::local_srv::stream_proxy::{RANGE_CHUNK, STREAM_REFERER};
+use redfruit_engine::local_srv::video_cache::{
+    CachedVideoMeta, VideoCache, MAX_CACHED_VIDEO_BYTES,
+};
 use redfruit_engine::local_srv::{StreamSlots, StreamState};
 use redfruit_engine::playback::endpoint::{Endpoints, PRIMARY_MODEL_HOST};
 use redfruit_engine::playback::{
@@ -32,10 +38,13 @@ use redfruit_engine::playback::{
 };
 use redfruit_engine::scope::RequestScope;
 use redfruit_engine::social::account::{
-    favorites as parse_favorites, history as parse_history, profile as parse_profile, qr_begin_at,
-    qr_poll_at, reservations as parse_reservations, QrStatus,
+    favorites as parse_favorites, history as parse_history, parse_passport_profile,
+    profile as parse_profile, qr_begin_at, qr_poll_at, reservations as parse_reservations,
+    QrStatus, PASSPORT_WEB_AID,
 };
-use redfruit_engine::social::comments::{app_comments, timed_danmaku};
+use redfruit_engine::social::comments::{
+    app_comments, timed_danmaku, COMMENTAPI_DEVICE_ID, COMMENTAPI_HOST, COMMENTAPI_IID,
+};
 
 use crate::local::{stream_server, ImageProxy, PhoneInput, Server};
 
@@ -64,9 +73,61 @@ struct PrewarmedStream {
     quality: String,
 }
 
+/// Full playback-quality identity of one episode stream. Two streams are the
+/// same bytes only when the episode and every decoding knob agree, so the
+/// prewarm registry, the preload bookkeeping and the disk cache key all key on
+/// this tuple instead of the bare video id.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct StreamCacheKey {
+    video_id: String,
+    max_quality: i32,
+    supports_hevc: bool,
+    max_height: u32,
+}
+
+impl StreamCacheKey {
+    fn new(video_id: String, max_quality: i32, supports_hevc: bool, max_height: u32) -> Self {
+        Self {
+            video_id,
+            max_quality,
+            supports_hevc,
+            max_height: requested_height(max_quality, max_height),
+        }
+    }
+
+    /// The sha256 file key under `<cache_dir>/video_cache/`.
+    fn disk_key(&self) -> String {
+        VideoCache::key(
+            &self.video_id,
+            self.max_quality,
+            self.supports_hevc,
+            self.max_height,
+        )
+    }
+}
+
+/// One running background preload task and its cancellation flag.
+struct ActivePreload {
+    key: StreamCacheKey,
+    cancel: Arc<AtomicBool>,
+    task: tokio::task::JoinHandle<()>,
+}
+
 /// One resolved rendition ladder plus the instant it was fetched.
 struct CachedLadder {
     ladder: redfruit_engine::playback::StreamLadder,
+    at: std::time::Instant,
+}
+
+/// One series detail response plus the instant it was fetched.
+struct CachedDetail {
+    detail: SeriesDetailDto,
+    at: std::time::Instant,
+}
+
+/// One ranking boards response plus the instant it was fetched.
+struct CachedRankingBoards {
+    selector: RankSelectorDto,
     at: std::time::Instant,
 }
 
@@ -76,7 +137,23 @@ const LADDER_TTL: std::time::Duration = std::time::Duration::from_secs(300);
 /// Bound the ladder cache so a long session cannot grow it without limit.
 const LADDER_CACHE_LIMIT: usize = 24;
 
+/// Reuse a series detail response for this long across detail/player transitions.
+const DETAIL_TTL: std::time::Duration = std::time::Duration::from_secs(300);
+/// Bound the detail cache so browsing many titles stays bounded in memory.
+const DETAIL_CACHE_LIMIT: usize = 32;
+
+/// Reuse ranking board metadata for this long.
+const RANKING_BOARDS_TTL: std::time::Duration = std::time::Duration::from_secs(600);
+const RANKING_BOARDS_CACHE_LIMIT: usize = 16;
+
 const PREWARM_LIMIT: usize = 2;
+
+/// The live engine wrapped in its shared `Arc`, registered by
+/// [`RealEngine::new_shared`].
+///
+/// The preload task outlives the caller's future, so it needs an owned handle
+/// onto the engine instead of a borrow; `new_shared` hands it out here.
+static SHARED_ENGINE: std::sync::OnceLock<Arc<RealEngine>> = std::sync::OnceLock::new();
 
 /// The live engine: one HTTP client, one upstream base and the cached device id.
 pub struct RealEngine {
@@ -93,10 +170,19 @@ pub struct RealEngine {
     /// The max-2 slot registry behind `/stream/{token}`.
     slots: StreamSlots,
     streams: tokio::sync::Mutex<BTreeMap<String, ActiveStream>>,
-    prewarmed: tokio::sync::Mutex<VecDeque<(String, PrewarmedStream)>>,
+    prewarmed: tokio::sync::Mutex<VecDeque<(StreamCacheKey, PrewarmedStream)>>,
+    /// The running background preload, if any (one task at a time).
+    active_preload: tokio::sync::Mutex<Option<ActivePreload>>,
+    /// Persistent CDN client so connections are reused across preload chunks
+    /// (default redirect policy + 15 s connect timeout).
+    stream_client: reqwest::Client,
     /// Resolved ladders, keyed by episode id, reused instead of re-asking the
     /// vendor (whose playback-model endpoint throttles per client).
     stream_models: tokio::sync::Mutex<BTreeMap<String, CachedLadder>>,
+    /// Cached series details, keyed by `series_id`.
+    detail_cache: tokio::sync::Mutex<BTreeMap<String, CachedDetail>>,
+    /// Cached ranking board selectors, keyed by `outer`.
+    ranking_boards_cache: tokio::sync::Mutex<BTreeMap<String, CachedRankingBoards>>,
     /// Serialises model resolution so concurrent callers share one request.
     resolve_gate: tokio::sync::Mutex<()>,
     playback: tokio::sync::Mutex<Option<Arc<PlaybackDeviceSession>>>,
@@ -132,6 +218,11 @@ impl RealEngine {
     /// Build the engine. Never touches the network; `init` only records state.
     pub fn new() -> anyhow::Result<Self> {
         let client = build_http_client(REQUEST_TIMEOUT_MS).map_err(engine_error_to_anyhow)?;
+        let stream_client = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::default())
+            .connect_timeout(std::time::Duration::from_secs(15))
+            .build()
+            .map_err(|error| anyhow::anyhow!("stream client: {error}"))?;
         let base = std::env::var("REDFRUIT_API_BASE")
             .unwrap_or_else(|_| format!("https://{PRIMARY_MODEL_HOST}"));
         let model_host = std::env::var("REDFRUIT_MODEL_BASE")
@@ -153,7 +244,11 @@ impl RealEngine {
             slots: StreamSlots::new(),
             streams: tokio::sync::Mutex::new(BTreeMap::new()),
             prewarmed: tokio::sync::Mutex::new(VecDeque::new()),
+            active_preload: tokio::sync::Mutex::new(None),
+            stream_client,
             stream_models: tokio::sync::Mutex::new(BTreeMap::new()),
+            detail_cache: tokio::sync::Mutex::new(BTreeMap::new()),
+            ranking_boards_cache: tokio::sync::Mutex::new(BTreeMap::new()),
             resolve_gate: tokio::sync::Mutex::new(()),
             playback: tokio::sync::Mutex::new(None),
             phone: tokio::sync::Mutex::new(None),
@@ -162,6 +257,20 @@ impl RealEngine {
             catalog_cookie: RwLock::new(String::new()),
             guest: tokio::sync::Mutex::new(None),
         })
+    }
+
+    /// Build the engine and register it as the shared handle ([`SHARED_ENGINE`])
+    /// the preload task needs: the task outlives the caller's future, so it
+    /// cannot borrow the engine and must own an `Arc` instead.
+    pub fn new_shared() -> anyhow::Result<Arc<Self>> {
+        let engine = Arc::new(Self::new()?);
+        let _ = SHARED_ENGINE.set(Arc::clone(&engine));
+        Ok(engine)
+    }
+
+    /// The shared handle registered by [`RealEngine::new_shared`].
+    fn shared() -> Option<Arc<Self>> {
+        SHARED_ENGINE.get().cloned()
     }
 
     /// Upstream API base, re-read each call so a test or a proxy can point it
@@ -323,18 +432,6 @@ impl RealEngine {
         Ok(map)
     }
 
-    async fn get(&self, url: &str) -> anyhow::Result<String> {
-        let scope = RequestScope::foreground();
-        let body = scope
-            .sign_and_fetch(&self.client, url, None)
-            .await
-            .map_err(engine_error_to_anyhow)?;
-        if body.trim().is_empty() {
-            return Err(engine_error_to_anyhow(EngineError::EmptyResponse));
-        }
-        Ok(body)
-    }
-
     fn device_snapshot(&self) -> BTreeMap<String, String> {
         self.device.read().expect("device lock").clone()
     }
@@ -430,6 +527,55 @@ fn engine_error_to_anyhow(error: EngineError) -> anyhow::Error {
     anyhow::anyhow!(error)
 }
 
+/// A stored loopback listener is still serving when its port accepts a TCP
+/// connection (a closed port refuses instantly on 127.0.0.1).
+async fn listener_alive(url: &str) -> bool {
+    let Ok(parsed) = reqwest::Url::parse(url) else {
+        return false;
+    };
+    let Some(port) = parsed.port() else {
+        return false;
+    };
+    tokio::time::timeout(
+        std::time::Duration::from_millis(200),
+        tokio::net::TcpStream::connect(("127.0.0.1", port)),
+    )
+    .await
+    .map(|result| result.is_ok())
+    .unwrap_or(false)
+}
+
+/// A probe failure tagged with whether the rendition's backup URL is worth
+/// trying: 5xx answers and transient network errors are, deterministic
+/// rejections (4xx, malformed ranges) are not.
+#[derive(Debug)]
+struct ProbeFailure {
+    transient: bool,
+    message: String,
+}
+
+impl std::fmt::Display for ProbeFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for ProbeFailure {}
+
+fn probe_failure(transient: bool, message: impl Into<String>) -> anyhow::Error {
+    anyhow::Error::new(ProbeFailure {
+        transient,
+        message: message.into(),
+    })
+}
+
+fn is_transient_probe(error: &anyhow::Error) -> bool {
+    error
+        .chain()
+        .filter_map(|cause| cause.downcast_ref::<ProbeFailure>())
+        .any(|failure| failure.transient)
+}
+
 fn to_card(dto: redfruit_engine::catalog::SeriesCard) -> SeriesCardDto {
     SeriesCardDto {
         id: dto.id,
@@ -517,17 +663,266 @@ impl RealEngine {
         if let Some(proxy) = slot.as_ref() {
             return Ok(proxy.clone());
         }
-        let root = {
-            let configured = self.cache_dir.read().expect("cache dir lock").clone();
-            if configured.is_empty() {
-                std::env::temp_dir().join("redfruit-cache")
-            } else {
-                std::path::PathBuf::from(configured)
-            }
-        };
-        let proxy = Arc::new(ImageProxy::start(self.client.clone(), &root).await?);
+        let proxy = Arc::new(ImageProxy::start(self.client.clone(), &self.cache_root()).await?);
         *slot = Some(proxy.clone());
         Ok(proxy)
+    }
+
+    /// The directory the image proxy caches under: `<cache_dir>/img_cache`
+    /// (falling back to the temp dir when no cache dir was configured).
+    fn image_cache_dir(&self) -> std::path::PathBuf {
+        self.cache_root().join("img_cache")
+    }
+
+    /// Configured cache root, or the temp-dir fallback the proxy used before
+    /// `init()` existed (`/data/local/tmp/redfruit-cache` on Android).
+    fn cache_root(&self) -> std::path::PathBuf {
+        let configured = self.cache_dir.read().expect("cache dir lock").clone();
+        if configured.is_empty() {
+            std::env::temp_dir().join("redfruit-cache")
+        } else {
+            std::path::PathBuf::from(configured)
+        }
+    }
+
+    /// Directory the decrypted episode cache lives under.
+    fn video_cache_dir(&self) -> std::path::PathBuf {
+        self.cache_root().join("video_cache")
+    }
+
+    /// A handle onto the decrypted episode cache (cheap; opens nothing).
+    fn video_cache(&self) -> VideoCache {
+        VideoCache::new(self.video_cache_dir())
+    }
+
+    /// Abort the running background preload (if any) and drop its tracking.
+    ///
+    /// The task itself removes its `.part` artifacts when it observes the
+    /// flag; `abort()` covers the await points in between.
+    async fn cancel_active_preload(&self) {
+        if let Some(active) = self.active_preload.lock().await.take() {
+            active.cancel.store(true, Ordering::SeqCst);
+            active.task.abort();
+        }
+    }
+
+    /// Cancel the running preload only when it is for a different episode /
+    /// quality: starting playback for the preloaded stream must keep filling
+    /// the bytes ahead of the reader.
+    async fn cancel_preload_if_different(&self, key: &StreamCacheKey) {
+        let same = {
+            let slot = self.active_preload.lock().await;
+            slot.as_ref()
+                .is_some_and(|active| active.key == *key && !active.task.is_finished())
+        };
+        if !same {
+            self.cancel_active_preload().await;
+        }
+    }
+
+    /// Park a header-only prewarm when the disk cache cannot be used at all
+    /// (creation failed), so playback still gets its instant-start slot.
+    async fn park_header_only_prewarm(
+        &self,
+        key: StreamCacheKey,
+        prepared: Prepared,
+        rendition: &Rendition,
+        quality: String,
+        total: u64,
+    ) {
+        let state = StreamState::new(
+            prepared,
+            rendition.key(),
+            rendition.url.clone(),
+            rendition.backup_url.clone(),
+            total,
+        );
+        let mut prewarmed = self.prewarmed.lock().await;
+        if let Some(pos) = prewarmed.iter().position(|(entry, _)| entry == &key) {
+            prewarmed.remove(pos);
+        }
+        prewarmed.push_back((key, PrewarmedStream { state, quality }));
+        while prewarmed.len() > PREWARM_LIMIT {
+            prewarmed.pop_front();
+        }
+    }
+
+    /// The whole preload — setup (ladder → probe → writer → stream state) and
+    /// the sequential chunk loop — running as the registered `active_preload`
+    /// task.
+    ///
+    /// Running the setup inside the task is what makes cancellation cover the
+    /// whole window: `cancel_active_preload` aborts this task at any await
+    /// point (ladder request, probe, chunk fetch), so no CDN work outlives the
+    /// cancel and a competing preload can never run a second setup beside it.
+    async fn run_preload(self: Arc<Self>, key: StreamCacheKey, cancel: Arc<AtomicBool>) {
+        let video_id = key.video_id.clone();
+        let engine = Arc::clone(&self);
+        if let Err(error) = engine.preload_task(key, Arc::clone(&cancel)).await {
+            eprintln!("redfruit: preload of {video_id} failed quietly: {error:#}");
+        }
+        // Drop the slot entry if it is still ours, so a finished task never
+        // blocks a later preload. (`Arc::ptr_eq` on the cancel flag identifies
+        // this task's entry; a replacement entry carries a fresh flag.)
+        let mut slot = self.active_preload.lock().await;
+        if slot
+            .as_ref()
+            .is_some_and(|active| Arc::ptr_eq(&active.cancel, &cancel))
+        {
+            *slot = None;
+        }
+    }
+
+    /// Resolve, probe and download one episode into the disk cache.
+    ///
+    /// Every failure is swallowed: a preload that cannot run must never
+    /// surface as a player error (Dart already treats the call as
+    /// "already downloading / queued"). A dropped [`ProgressiveWriter`]
+    /// unlinks its `.part` artifacts, so abort paths need no explicit
+    /// `writer.abort()` to stay clean.
+    async fn preload_task(
+        self: Arc<Self>,
+        key: StreamCacheKey,
+        cancel: Arc<AtomicBool>,
+    ) -> anyhow::Result<()> {
+        let speculative = self.device_identity().is_some();
+        let profile = DeviceCodecProfile {
+            supports_hevc: key.supports_hevc,
+            max_height: key.max_height,
+        };
+        let ladder = self
+            .ladder(&key.video_id, profile, key.max_quality, speculative)
+            .await?;
+        let selected = select_rendition(&ladder.renditions, &profile, key.max_quality)
+            .with_context(|| format!("no playable rendition for {}", key.video_id))?;
+        let (prepared, total, initial_bytes) = self.probe_source(selected).await?;
+        let quality = marked_label(selected, &profile, key.max_quality);
+        let meta = CachedVideoMeta {
+            video_id: key.video_id.clone(),
+            total,
+            quality: quality.clone(),
+        };
+
+        // A full disk or an unusable cache dir falls back to the plain
+        // header-only prewarm instead of failing playback.
+        let (mut writer, backing) = match self.video_cache().begin_write(&key.disk_key()) {
+            Ok(pair) => pair,
+            Err(error) => {
+                eprintln!("redfruit: video cache unavailable ({error}); header-only prewarm");
+                self.park_header_only_prewarm(
+                    key.clone(),
+                    prepared,
+                    selected,
+                    quality,
+                    total,
+                )
+                .await;
+                return Ok(());
+            }
+        };
+
+        // Seed the part file with the bytes the probe already fetched: the
+        // clear header first, then the decrypted sample bytes after it.
+        let header_len = prepared.header.len() as u64;
+        let initial_len = (initial_bytes.len() as u64).min(total) as usize;
+        writer
+            .write_chunk(&prepared.header)
+            .map_err(|error| anyhow::anyhow!("video cache write failed: {error}"))?;
+        if initial_len as u64 > header_len {
+            let tail = &initial_bytes[header_len as usize..initial_len];
+            let clear = decrypt(
+                tail,
+                header_len as i64,
+                selected.key().as_ref(),
+                &prepared,
+            )
+            .map_err(engine_error_to_anyhow)?;
+            writer
+                .write_chunk(&clear)
+                .map_err(|error| anyhow::anyhow!("video cache write failed: {error}"))?;
+        }
+        if writer.written() >= total {
+            // The probe already fetched the whole file: finalize now.
+            let _ = writer.finish(&meta).await;
+            return Ok(());
+        }
+
+        let state = StreamState::with_disk_backing(
+            prepared,
+            selected.key(),
+            selected.url.clone(),
+            selected.backup_url.clone(),
+            total,
+            self.stream_client.clone(),
+            backing,
+        );
+        {
+            let mut prewarmed = self.prewarmed.lock().await;
+            if let Some(pos) = prewarmed.iter().position(|(entry_key, _)| entry_key == &key) {
+                prewarmed.remove(pos);
+            }
+            prewarmed.push_back((
+                key.clone(),
+                PrewarmedStream {
+                    state: state.clone(),
+                    quality,
+                },
+            ));
+            while prewarmed.len() > PREWARM_LIMIT {
+                prewarmed.pop_front();
+            }
+        }
+
+        // Sequential 512 KiB chunk loop, one at a time, straight to disk.
+        // The per-episode cap keeps an unusually long video from owning the
+        // whole cache; aborting unlinks the `.part` file while any promoted
+        // `StreamState` keeps reading its open descriptor.
+        let target = total.min(MAX_CACHED_VIDEO_BYTES);
+        while writer.written() < target {
+            if cancel.load(Ordering::Acquire) {
+                writer.abort();
+                return Ok(());
+            }
+            let offset = writer.written();
+            let take = ((target - offset) as usize).min(RANGE_CHUNK);
+            let chunk = match state.fetch_and_decrypt_chunk(offset, take).await {
+                Ok(chunk) => chunk,
+                Err(error) => {
+                    eprintln!("redfruit: preload fetch failed at {offset}: {error}");
+                    writer.abort();
+                    return Ok(());
+                }
+            };
+            if cancel.load(Ordering::Acquire) {
+                writer.abort();
+                return Ok(());
+            }
+            // File I/O never blocks a Tokio worker thread: the writer moves in
+            // and back out of the blocking pool.
+            let move_result = tokio::task::spawn_blocking(move || {
+                let result = writer.write_chunk(&chunk);
+                (writer, result)
+            })
+            .await;
+            match move_result {
+                Ok((returned, Ok(()))) => writer = returned,
+                Ok((writer, Err(error))) => {
+                    eprintln!("redfruit: preload write failed: {error}");
+                    writer.abort();
+                    return Ok(());
+                }
+                Err(join_error) => {
+                    eprintln!("redfruit: preload write task failed: {join_error}");
+                    return Ok(());
+                }
+            }
+        }
+        if writer.written() == total {
+            let _ = writer.finish(&meta).await;
+        } else {
+            writer.abort();
+        }
+        Ok(())
     }
 
     /// Resolve a video id to its rendition ladder with the real V5 resolver.
@@ -589,30 +984,78 @@ impl RealEngine {
                 at: std::time::Instant::now(),
             },
         );
-        while cache.len() > LADDER_CACHE_LIMIT {
-            let Some(oldest) = cache
-                .iter()
-                .min_by_key(|(_, entry)| entry.at)
-                .map(|(id, _)| id.clone())
-            else {
-                break;
-            };
-            cache.remove(&oldest);
-        }
+        evict_oldest_if_over(&mut cache, LADDER_CACHE_LIMIT, |entry| entry.at);
+    }
+
+    async fn cached_detail(&self, series_id: &str) -> Option<SeriesDetailDto> {
+        let cache = self.detail_cache.lock().await;
+        cache
+            .get(series_id)
+            .filter(|entry| entry.at.elapsed() < DETAIL_TTL)
+            .map(|entry| entry.detail.clone())
+    }
+
+    async fn store_detail(&self, series_id: &str, detail: &SeriesDetailDto) {
+        let mut cache = self.detail_cache.lock().await;
+        cache.insert(
+            series_id.to_string(),
+            CachedDetail {
+                detail: detail.clone(),
+                at: std::time::Instant::now(),
+            },
+        );
+        evict_oldest_if_over(&mut cache, DETAIL_CACHE_LIMIT, |entry| entry.at);
+    }
+
+    async fn cached_ranking_boards(&self, outer: &str) -> Option<RankSelectorDto> {
+        let cache = self.ranking_boards_cache.lock().await;
+        cache
+            .get(outer)
+            .filter(|entry| entry.at.elapsed() < RANKING_BOARDS_TTL)
+            .map(|entry| entry.selector.clone())
+    }
+
+    async fn store_ranking_boards(&self, outer: &str, selector: &RankSelectorDto) {
+        let mut cache = self.ranking_boards_cache.lock().await;
+        cache.insert(
+            outer.to_string(),
+            CachedRankingBoards {
+                selector: selector.clone(),
+                at: std::time::Instant::now(),
+            },
+        );
+        evict_oldest_if_over(&mut cache, RANKING_BOARDS_CACHE_LIMIT, |entry| entry.at);
     }
 
     /// Probe the header region of a rendition and prepare it for streaming.
     ///
     /// Only the bytes [`prepare`] needs are buffered (`ftyp` + `moov`), never the
     /// whole file: the stream proxy pulls the rest in ranges and keeps a bounded
-    /// 3 MiB sliding cache.
-    async fn probe_source(&self, rendition: &Rendition) -> anyhow::Result<(Prepared, u64)> {
+    /// 3 MiB sliding cache. Returns the fetched probe bytes as well so a
+    /// preload can seed the disk cache without a duplicate range request.
+    async fn probe_source(
+        &self,
+        rendition: &Rendition,
+    ) -> anyhow::Result<(Prepared, u64, Vec<u8>)> {
         let key = rendition.key();
         let mut probe = HEADER_PROBE_START;
         loop {
-            let (bytes, total) = self.probe_range(&rendition.url, probe).await?;
+            // A 5xx answer or a dying connection transparently fails over to
+            // the rendition's backup URL (when it is a different source).
+            let (bytes, total) = match self.probe_range(&rendition.url, probe).await {
+                Ok(result) => result,
+                Err(error) if is_transient_probe(&error) => {
+                    match rendition.backup_url.as_deref() {
+                        Some(backup) if backup != rendition.url.as_str() => {
+                            self.probe_range(backup, probe).await?
+                        }
+                        _ => return Err(error),
+                    }
+                }
+                Err(error) => return Err(error),
+            };
             match prepare(&bytes, key.as_ref()) {
-                Ok(prepared) => return Ok((prepared, total)),
+                Ok(prepared) => return Ok((prepared, total, bytes)),
                 Err(error) => {
                     let fetched = bytes.len() as u64;
                     // The index is complete (or as complete as we will buffer):
@@ -629,17 +1072,24 @@ impl RealEngine {
     /// Read the first `len` bytes of `url`, returning them with the total length.
     async fn probe_range(&self, url: &str, len: u64) -> anyhow::Result<(Vec<u8>, u64)> {
         let response = self
-            .client
+            .stream_client
             .get(url)
             .header(
                 reqwest::header::RANGE,
                 format!("bytes=0-{}", len.saturating_sub(1)),
             )
+            .header(reqwest::header::REFERER, STREAM_REFERER)
+            .header(reqwest::header::USER_AGENT, VIDEO_UA)
+            .header(reqwest::header::ACCEPT_ENCODING, "identity")
             .send()
             .await
-            .context("cannot reach the playback source")?;
+            .map_err(|error| probe_failure(true, format!("cannot reach the playback source: {error}")))?;
         if !response.status().is_success() {
-            bail!("playback source answered HTTP {}", response.status());
+            let status = response.status();
+            return Err(probe_failure(
+                status.as_u16() >= 500,
+                format!("playback source answered HTTP {status}"),
+            ));
         }
         let content_range = response
             .headers()
@@ -682,7 +1132,13 @@ impl RealEngine {
     async fn stream_listener(&self) -> anyhow::Result<Arc<Server>> {
         let mut slot = self.stream_listener.lock().await;
         if let Some(server) = slot.as_ref() {
-            return Ok(server.clone());
+            // The axum task lives on whichever runtime spawned it (per-test
+            // runtimes in the offline tests), so a stored handle can be dead:
+            // verify the port still accepts before handing it out again.
+            if listener_alive(&server.url("/")).await {
+                return Ok(server.clone());
+            }
+            slot.take();
         }
         let server =
             Arc::new(Server::start(stream_server(self.slots.clone()), "127.0.0.1:0").await?);
@@ -714,7 +1170,7 @@ impl RealEngine {
             .await?;
         let selected = select_rendition(&ladder.renditions, &profile, max_quality)
             .with_context(|| format!("no playable rendition for {video_id}"))?;
-        let (prepared, total) = self.probe_source(selected).await?;
+        let (prepared, total, _) = self.probe_source(selected).await?;
         Ok(PrewarmedStream {
             state: StreamState::new(
                 prepared,
@@ -750,6 +1206,61 @@ impl RealEngine {
     }
 
     /// Fetch the SSR player page and parse its comment blocks.
+    /// Anonymous commentapi POST (live-verified contract, see
+    /// `docs/plan/08-LIVE-FIXES-LOG.md` Stage 19): the episode id rides in the
+    /// path, the query is the fixed device set, and the headers carry the
+    /// `CommentSignature` set. A registered guest identity is used when one is
+    /// already cached; otherwise the verified placeholder ids answer on their
+    /// own (never registering here keeps the mock-upstream tests offline).
+    async fn commentapi_post(
+        &self,
+        episode_id: &str,
+        source: &str,
+        channel: &str,
+        body: &str,
+    ) -> anyhow::Result<String> {
+        let now = now_ms();
+        let (device_id, iid) = {
+            let slot = self.guest.lock().await;
+            match slot.as_ref() {
+                Some(map) => (
+                    map.get("device_id")
+                        .cloned()
+                        .unwrap_or_else(|| COMMENTAPI_DEVICE_ID.to_string()),
+                    map.get("iid")
+                        .cloned()
+                        .unwrap_or_else(|| COMMENTAPI_IID.to_string()),
+                ),
+                None => (COMMENTAPI_DEVICE_ID.to_string(), COMMENTAPI_IID.to_string()),
+            }
+        };
+        let pairs = redfruit_engine::social::comments::commentapi_query(&device_id, &iid, now);
+        let query = vendor::encode_query(&pairs);
+        let headers = redfruit_engine::social::comments::comment_signature_headers(
+            &query, now, source, channel,
+        );
+        // Live traffic goes to the commentapi host the catalog base doesn't
+        // serve; tests point `REDFRUIT_API_BASE` at a local mock instead.
+        let base = match std::env::var("REDFRUIT_API_BASE") {
+            Ok(base) if !base.is_empty() => base.trim_end_matches('/').to_string(),
+            _ => COMMENTAPI_HOST.to_string(),
+        };
+        let url = format!(
+            "{}{}?{}",
+            base,
+            redfruit_engine::social::comments::commentapi_path(episode_id),
+            query
+        );
+        let fetch = RequestScope::foreground()
+            .sign_and_fetch_with(&self.client, &url, Some(body), &headers)
+            .await
+            .map_err(engine_error_to_anyhow)?;
+        if fetch.text.trim().is_empty() {
+            return Err(engine_error_to_anyhow(EngineError::EmptyResponse));
+        }
+        Ok(fetch.text)
+    }
+
     async fn ssr_comments(
         &self,
         series_id: &str,
@@ -820,6 +1331,12 @@ impl EngineApi for RealEngine {
     ) -> BoxFuture<'_, anyhow::Result<EngineInitDto>> {
         Box::pin(async move {
             *self.cache_dir.write().expect("cache dir lock") = cache_dir.clone();
+            // A proxy started before `init()` may still hold the old (temp-dir)
+            // cache; drop it so the next image request rebinds to the new dir.
+            self.image.lock().await.take();
+            // A previous launch may have crashed mid-download: sweep the stale
+            // `.part`/`.tmp` artifacts before anything reads the cache.
+            self.video_cache().cleanup_orphaned_parts().await;
             // A stored device blob is re-parsed through the engine so the id
             // validation rules stay in one place.
             if let Some(json) = stored_device_json.as_deref() {
@@ -832,6 +1349,8 @@ impl EngineApi for RealEngine {
                 // A stored blob replaces whatever identity a session cached.
                 self.forget_playback_session().await;
                 self.stream_models.lock().await.clear();
+                self.detail_cache.lock().await.clear();
+                self.ranking_boards_cache.lock().await.clear();
             }
             Ok(EngineInitDto {
                 device_id: self.device_id(),
@@ -931,6 +1450,9 @@ impl EngineApi for RealEngine {
 
     fn series_detail(&self, series_id: String) -> BoxFuture<'_, anyhow::Result<SeriesDetailDto>> {
         Box::pin(async move {
+            if let Some(cached) = self.cached_detail(&series_id).await {
+                return Ok(cached);
+            }
             let body = self
                 .signed_get_text(
                     "/reading/bookapi/multi-detail/v1/",
@@ -968,7 +1490,9 @@ impl EngineApi for RealEngine {
                     }
                 }
             }
-            Ok(to_detail(detail))
+            let dto = to_detail(detail);
+            self.store_detail(&series_id, &dto).await;
+            Ok(dto)
         })
     }
 
@@ -1176,13 +1700,24 @@ impl EngineApi for RealEngine {
 
     fn diagnostics_snapshot(&self) -> BoxFuture<'_, anyhow::Result<DiagnosticsDto>> {
         Box::pin(async move {
-            let cache_bytes = {
+            let mut cache_bytes = {
                 let slot = self.image.lock().await;
                 match slot.as_ref() {
                     Some(proxy) => proxy.bytes_on_disk().await,
-                    None => 0,
+                    // No proxy has run this session, but cached files from a
+                    // previous launch still live under the cache dir; report
+                    // them instead of a misleading 0.
+                    None => {
+                        redfruit_engine::local_srv::image_proxy::ImageCache::new(
+                            self.image_cache_dir(),
+                        )
+                        .total_bytes()
+                        .await
+                    }
                 }
             };
+            // The decrypted episode cache shares the storage budget.
+            cache_bytes += self.video_cache().total_bytes().await;
             Ok(DiagnosticsDto {
                 device_id: self.device_id(),
                 app_version: env!("CARGO_PKG_VERSION").to_string(),
@@ -1194,12 +1729,26 @@ impl EngineApi for RealEngine {
 
     fn clear_image_cache(&self) -> BoxFuture<'_, anyhow::Result<u64>> {
         Box::pin(async move {
-            let slot = self.image.lock().await;
-            match slot.as_ref() {
-                Some(proxy) => Ok(proxy.clear().await),
-                // No proxy has run yet, so nothing was ever written.
-                None => Ok(0),
-            }
+            // A running preload writes into the cache we are about to clear.
+            self.cancel_active_preload().await;
+            self.prewarmed.lock().await.clear();
+            let image_freed = {
+                let slot = self.image.lock().await;
+                match slot.as_ref() {
+                    Some(proxy) => proxy.clear().await,
+                    // No proxy this session, but files from a previous launch must
+                    // still be clearable from Settings → Storage & Cache.
+                    None => {
+                        redfruit_engine::local_srv::image_proxy::ImageCache::new(
+                            self.image_cache_dir(),
+                        )
+                        .clear()
+                        .await
+                    }
+                }
+            };
+            let video_freed = self.video_cache().clear().await;
+            Ok(image_freed + video_freed)
         })
     }
 
@@ -1312,13 +1861,16 @@ impl EngineApi for RealEngine {
 
     fn ranking_boards(&self, outer: String) -> BoxFuture<'_, anyhow::Result<RankSelectorDto>> {
         Box::pin(async move {
+            if let Some(cached) = self.cached_ranking_boards(&outer).await {
+                return Ok(cached);
+            }
             let guest = self.ensure_guest().await?;
             let pairs = vendor::short_rank_params(&guest, now_ms(), &outer, "", 0, &[], "");
             let body = self
                 .signed_get_pairs("/reading/bookapi/bookmall/cell/change/v1/", &pairs, &guest)
                 .await?;
             let selector = rank_selector_from(&body).map_err(engine_error_to_anyhow)?;
-            Ok(RankSelectorDto {
+            let dto = RankSelectorDto {
                 outer_selected_id: selector.outer_selected_id,
                 outer: selector
                     .outer
@@ -1338,7 +1890,9 @@ impl EngineApi for RealEngine {
                         selected: item.selected,
                     })
                     .collect(),
-            })
+            };
+            self.store_ranking_boards(&outer, &dto).await;
+            Ok(dto)
         })
     }
 
@@ -1379,18 +1933,44 @@ impl EngineApi for RealEngine {
         max_height: u32,
     ) -> BoxFuture<'_, anyhow::Result<ActiveStreamDto>> {
         Box::pin(async move {
-            let height = requested_height(max_quality, max_height);
+            let key = StreamCacheKey::new(video_id.clone(), max_quality, supports_hevc, max_height);
+            // Playback for anything but the preloaded stream invalidates it.
+            self.cancel_preload_if_different(&key).await;
             let profile = DeviceCodecProfile {
-                supports_hevc,
-                max_height: height,
+                supports_hevc: key.supports_hevc,
+                max_height: key.max_height,
             };
-            // A prewarmed stream is already decrypted; promote it into a live
-            // slot instead of preparing the same episode twice.
+            // Fast path 1 — the episode is fully cached on disk: promote it
+            // without a single network call.
+            if let Some((backing, meta)) = self.video_cache().open_complete(&key.disk_key()).await {
+                self.prewarmed
+                    .lock()
+                    .await
+                    .retain(|(entry_key, _)| entry_key != &key);
+                let stream = self
+                    .promote_stream(PrewarmedStream {
+                        state: StreamState::from_disk_cache(backing, meta.total),
+                        quality: meta.quality,
+                    })
+                    .await?;
+                let dto = ActiveStreamDto {
+                    token: stream.token.clone(),
+                    local_url: stream.url.clone(),
+                    quality: stream.quality.clone(),
+                };
+                self.streams
+                    .lock()
+                    .await
+                    .insert(stream.token.clone(), stream);
+                return Ok(dto);
+            }
+            // Fast path 2 — a live prewarm or an in-flight preload already
+            // holds the (possibly partially cached) stream; promote it.
             let reuse = {
                 let mut prewarmed = self.prewarmed.lock().await;
                 prewarmed
                     .iter()
-                    .position(|(id, _)| id == &video_id)
+                    .position(|(entry_key, _)| entry_key == &key)
                     .and_then(|idx| prewarmed.remove(idx))
                     .map(|(_, entry)| entry)
             };
@@ -1411,6 +1991,75 @@ impl EngineApi for RealEngine {
         })
     }
 
+    /// Background-download the next episode into the disk cache so the
+    /// fullscreen player can switch to it without touching the network.
+    ///
+    /// At most one preload runs at a time and it streams one 512 KiB chunk per
+    /// fetch straight to `<key>.part` — nothing large is ever buffered in RAM
+    /// and the model endpoint is only asked once (speculatively).
+    ///
+    /// The `ActivePreload` entry is registered BEFORE any network await and the
+    /// whole setup (ladder → probe → writer → chunk loop) runs inside the
+    /// spawned task, so a cancel — or a competing preload taking the slot —
+    /// sees and aborts the setup too. Setup failures therefore cannot reach
+    /// Dart as `Err`; the task fails quietly instead.
+    fn preload_stream_proxy(
+        &self,
+        video_id: String,
+        max_quality: i32,
+        supports_hevc: bool,
+        max_height: u32,
+    ) -> BoxFuture<'_, anyhow::Result<()>> {
+        Box::pin(async move {
+            let key = StreamCacheKey::new(video_id, max_quality, supports_hevc, max_height);
+            // Already fully cached: nothing to download.
+            if self.video_cache().open_complete(&key.disk_key()).await.is_some() {
+                return Ok(());
+            }
+            let session = self.playback_session().await;
+            // One slot lock covers "see the running preload, cancel it, take
+            // its place" as a single step, so racing calls can never both run
+            // setup and a later registration can no longer orphan an earlier
+            // task.
+            let mut slot = self.active_preload.lock().await;
+            if let Some(active) = slot.as_ref() {
+                // Already downloading this very stream.
+                if active.key == key && !active.task.is_finished() {
+                    return Ok(());
+                }
+                // A different stream owns the slot; per
+                // `cancel_preload_if_different` semantics it loses it.
+                active.cancel.store(true, Ordering::SeqCst);
+                active.task.abort();
+                slot.take();
+            }
+            // A session whose last primary came back empty or is in the
+            // all-models-empty backoff window pauses instead of hammering the
+            // model endpoint.
+            if session.should_defer_prefetch(now_ms().max(0) as u64)
+                || session.models_backed_off()
+            {
+                return Ok(());
+            }
+            // Speculative: never register a fresh identity for a preload.
+            let Some(engine) = RealEngine::shared() else {
+                bail!("preload: engine not shared");
+            };
+            let cancel = Arc::new(AtomicBool::new(false));
+            let task = tokio::spawn(engine.run_preload(key.clone(), Arc::clone(&cancel)));
+            *slot = Some(ActivePreload { key, cancel, task });
+            Ok(())
+        })
+    }
+
+    /// Abort the running background preload (if any).
+    fn cancel_stream_preload(&self) -> BoxFuture<'_, anyhow::Result<()>> {
+        Box::pin(async move {
+            self.cancel_active_preload().await;
+            Ok(())
+        })
+    }
+
     fn prewarm_stream_proxy(
         &self,
         video_id: String,
@@ -1419,19 +2068,19 @@ impl EngineApi for RealEngine {
         max_height: u32,
     ) -> BoxFuture<'_, anyhow::Result<()>> {
         Box::pin(async move {
+            let key = StreamCacheKey::new(video_id, max_quality, supports_hevc, max_height);
             if self
                 .prewarmed
                 .lock()
                 .await
                 .iter()
-                .any(|(id, _)| id == &video_id)
+                .any(|(entry_key, _)| entry_key == &key)
             {
                 return Ok(());
             }
-            let height = requested_height(max_quality, max_height);
             let profile = DeviceCodecProfile {
-                supports_hevc,
-                max_height: height,
+                supports_hevc: key.supports_hevc,
+                max_height: key.max_height,
             };
             let session = self.playback_session().await;
             // A session whose last primary came back empty or is in the
@@ -1444,13 +2093,13 @@ impl EngineApi for RealEngine {
             }
             let speculative = self.device_identity().is_some();
             let prepared = self
-                .prepare_stream_state(&video_id, profile, max_quality, speculative)
+                .prepare_stream_state(&key.video_id, profile, key.max_quality, speculative)
                 .await?;
             let mut prewarmed = self.prewarmed.lock().await;
-            if let Some(pos) = prewarmed.iter().position(|(id, _)| id == &video_id) {
+            if let Some(pos) = prewarmed.iter().position(|(entry_key, _)| entry_key == &key) {
                 prewarmed.remove(pos);
             }
-            prewarmed.push_back((video_id, prepared));
+            prewarmed.push_back((key, prepared));
             while prewarmed.len() > PREWARM_LIMIT {
                 prewarmed.pop_front();
             }
@@ -1531,16 +2180,12 @@ impl EngineApi for RealEngine {
         cursor: Option<String>,
     ) -> BoxFuture<'_, anyhow::Result<CommentPageDto>> {
         Box::pin(async move {
-            let mut path = format!(
-                "/reading/bookapi/comment/list/v1/?comment_source=4&server_channel=18&group_type=30&comment_type=4&sort=1&count=20&aid=8662&book_id={}&group_id={}",
-                urlencode(&series_id),
-                urlencode(&episode_id)
+            let body = redfruit_engine::social::comments::app_comment_body(
+                &series_id,
+                &episode_id,
+                cursor.as_deref().unwrap_or(""),
             );
-            if let Some(cursor) = cursor.as_deref() {
-                path.push_str(&format!("&cursor={}", urlencode(cursor)));
-            }
-
-            let page = match self.get(&self.url(&path)).await {
+            let page = match self.commentapi_post(&episode_id, "4", "18", &body).await {
                 Ok(body) => {
                     app_comments(&series_id, &episode_id, &body, 1).map_err(engine_error_to_anyhow)
                 }
@@ -1578,14 +2223,14 @@ impl EngineApi for RealEngine {
         _cursor: Option<String>,
     ) -> BoxFuture<'_, anyhow::Result<DanmakuWindowDto>> {
         Box::pin(async move {
-            let path = format!(
-                "/reading/bookapi/comment/list/v1/?comment_source=601&server_channel=1000&group_type=30&comment_type=20&sort=1&count=90&aid=8662&book_id={}&group_id={}&start_ms={}",
-                urlencode(&series_id),
-                urlencode(&episode_id),
-                start_ms
+            let body = redfruit_engine::social::comments::timed_danmaku_body(
+                &series_id,
+                &episode_id,
+                start_ms,
+                duration_ms,
             );
-            let body = self.get(&self.url(&path)).await?;
-            let window = timed_danmaku(&series_id, &episode_id, start_ms, duration_ms, &body, 1)
+            let text = self.commentapi_post(&episode_id, "601", "1000", &body).await?;
+            let window = timed_danmaku(&series_id, &episode_id, start_ms, duration_ms, &text, 1)
                 .map_err(engine_error_to_anyhow)?;
             Ok(DanmakuWindowDto {
                 items: window
@@ -1611,17 +2256,34 @@ impl EngineApi for RealEngine {
     ) -> BoxFuture<'_, anyhow::Result<AccountProfileDto>> {
         Box::pin(async move {
             let cookie = Self::cookie(&credentials_json)?;
-            let body = self
+            if let Ok(body) = self
                 .cloud_get("/reading/user/info/v1/?aid=8662", &cookie)
-                .await?;
-            let profile = parse_profile(&body).map_err(engine_error_to_anyhow)?;
-            if profile.biz_user_id.is_empty() {
-                bail!("account profile has no biz_user_id — the session is not valid");
+                .await
+            {
+                if let Ok(profile) = parse_profile(&body) {
+                    if !profile.biz_user_id.is_empty() {
+                        return Ok(AccountProfileDto {
+                            user_id: profile.user_id,
+                            name: profile.name,
+                            avatar_url: profile.avatar_url,
+                        });
+                    }
+                }
             }
+            let url = format!(
+                "{}/passport/account/info/v2/?aid={PASSPORT_WEB_AID}",
+                self.passport_base().trim_end_matches('/')
+            );
+            let headers = [("Cookie".to_string(), cookie)];
+            let fetch = RequestScope::foreground()
+                .sign_and_fetch_with(&self.client, &url, None, &headers)
+                .await
+                .map_err(engine_error_to_anyhow)?;
+            let profile = parse_passport_profile(&fetch.text).map_err(engine_error_to_anyhow)?;
             Ok(AccountProfileDto {
                 user_id: profile.user_id,
                 name: profile.name,
-                avatar_url: String::new(),
+                avatar_url: profile.avatar_url,
             })
         })
     }
@@ -1788,13 +2450,33 @@ impl EngineApi for RealEngine {
             // The playback session caches the old identity; rebuild it.
             self.forget_playback_session().await;
             // Any stream proxied under the old identity is no longer usable.
+            self.cancel_active_preload().await;
             self.slots.clear();
             self.streams.lock().await.clear();
             self.prewarmed.lock().await.clear();
             self.stream_models.lock().await.clear();
+            self.detail_cache.lock().await.clear();
+            self.ranking_boards_cache.lock().await.clear();
             self.close_stream_listener().await;
             Ok(registered.device_id)
         })
+    }
+}
+
+fn evict_oldest_if_over<T>(
+    cache: &mut BTreeMap<String, T>,
+    limit: usize,
+    timestamp: impl Fn(&T) -> std::time::Instant,
+) {
+    while cache.len() > limit {
+        let Some(oldest) = cache
+            .iter()
+            .min_by_key(|(_, entry)| timestamp(entry))
+            .map(|(id, _)| id.clone())
+        else {
+            break;
+        };
+        cache.remove(&oldest);
     }
 }
 

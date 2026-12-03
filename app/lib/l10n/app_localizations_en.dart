@@ -385,6 +385,16 @@ class AppLocalizationsEn extends AppLocalizations {
   String get settingsLanguage => 'Language';
 
   @override
+  String get settingsSearch => 'Search';
+
+  @override
+  String get settingsSearchSystemIme => 'Use Built-in Keyboard (IME)';
+
+  @override
+  String get settingsSearchSystemImeHint =>
+      'Use the TV\'s system keyboard instead of the on-screen A–Z pad so you can type Chinese or use voice input.';
+
+  @override
   String get settingsStorageCache => 'Storage & Cache';
 
   @override
@@ -434,4 +444,92 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get aboutVersion => 'Version';
+
+  @override
+  String get backPressAgainToExit => 'Press Back again to exit';
+
+  @override
+  String get playerHudHint =>
+      '←/→ Seek  ·  ↑/↓ Episode  ·  OK Controls  ·  Back Close';
+
+  @override
+  String playerEpisodeBanner(int current, int total) {
+    return 'Ep $current / $total';
+  }
+
+  @override
+  String get mobilePip => 'Picture in Picture';
+
+  @override
+  String get mobileAutoPip => 'Auto Picture in Picture';
+
+  @override
+  String get mobileAutoPipHint =>
+      'Automatically start PiP when swiping Home during playback';
+
+  @override
+  String get mobileSpeedBoostBadge => '2.0× Speed';
+
+  @override
+  String get mobileMute => 'Mute';
+
+  @override
+  String get mobileUnmute => 'Unmute';
+
+  @override
+  String get mobileDetails => 'Details';
+
+  @override
+  String get mobileOpenAuthApp => 'Open in Hongguo App';
+
+  @override
+  String get mobileSaveQr => 'Save QR to Photos';
+
+  @override
+  String get mobileCopyAuthLink => 'Copy Auth Link';
+
+  @override
+  String get mobileQrSaved => 'QR code saved to Photos';
+
+  @override
+  String get mobileLinkCopied => 'Link copied';
+
+  @override
+  String get mobileAccountLogoutConfirm =>
+      'Your local favorites and watch history on this device will not be deleted.';
+
+  @override
+  String get mobileClearSearchHistory => 'Clear History';
+
+  @override
+  String get mobileDelete => 'Delete';
+
+  @override
+  String get mobileSwipeNextHint => 'Swipe up for next episode';
+
+  @override
+  String get mobileDiagnosticsOsVersion => 'OS Version';
+
+  @override
+  String mobileEpisodeShort(int n) {
+    return 'Ep $n';
+  }
+
+  @override
+  String get mobileSeason => 'Season';
+
+  @override
+  String get mobileGlass => 'Glass';
+
+  @override
+  String get mobileHomeAutoplay => 'Home Autoplay';
+
+  @override
+  String get mobileQualityAuto => 'Auto';
+
+  @override
+  String get mobilePlayerShowControls => 'Show controls';
+
+  @override
+  String get mobilePlayerHideControls => 'Hide controls';
 }

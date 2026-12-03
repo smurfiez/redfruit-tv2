@@ -42,6 +42,10 @@ COMMANDS:
     related <SERIES_ID>    Fetch related works for one series
     producer <ID> [NAME]   Fetch a producer's works (best-effort probes)
     discover               Fetch discover categories / feed
+    danmaku <SERIES_ID> <EPISODE_ID>
+                           Probe the timed-danmaku (commentapi) endpoint
+    comments <SERIES_ID> <EPISODE_ID>
+                           Probe the app-comment (commentapi) endpoint
     register               Register a fresh anonymous device identity
     help                   Show this message
 
@@ -54,7 +58,9 @@ OPTIONS:
     --category <ID>           Category id for `discover` feed (best-effort filter)
     --cursor <CURSOR>         Pagination cursor for `discover` feed (offset:session_id)
     --pages <N>               Number of pages to fetch sequentially for `discover` (default 1)
-    --raw                     Print the raw upstream body for `ranking` / `ranking-boards` / `related` / `discover`
+    --raw                     Print the raw upstream body for `ranking` / `ranking-boards` / `related` / `discover` / `danmaku` / `comments`
+    --start-ms <N>            Playback position for `danmaku` (default 0)
+    --duration-ms <N>         Episode duration for `danmaku` (default 600000)
 ";
 
 fn main() -> ExitCode {
@@ -522,6 +528,44 @@ fn run(args: &[String]) -> Result<(), String> {
             }
             Ok(())
         }
+        "danmaku" => {
+            let positional: Vec<&String> = rest.iter().filter(|arg| !arg.starts_with("--")).collect();
+            let series_id = positional
+                .first()
+                .ok_or_else(|| "danmaku: missing <SERIES_ID>".to_string())?
+                .as_str();
+            let episode_id = positional
+                .get(1)
+                .ok_or_else(|| "danmaku: missing <EPISODE_ID>".to_string())?
+                .as_str();
+            validate_numeric_id("series id", series_id)?;
+            validate_numeric_id("episode id", episode_id)?;
+            let start_ms = flag_value(rest, "--start-ms")
+                .map(|raw| parse_u64("--start-ms", &raw))
+                .transpose()?
+                .unwrap_or(0);
+            let duration_ms = flag_value(rest, "--duration-ms")
+                .map(|raw| parse_u64("--duration-ms", &raw))
+                .transpose()?
+                .unwrap_or(600_000);
+            let raw = rest.iter().any(|flag| flag == "--raw");
+            probe_commentapi(series_id, episode_id, start_ms, duration_ms, raw, CommentProbe::Danmaku)
+        }
+        "comments" => {
+            let positional: Vec<&String> = rest.iter().filter(|arg| !arg.starts_with("--")).collect();
+            let series_id = positional
+                .first()
+                .ok_or_else(|| "comments: missing <SERIES_ID>".to_string())?
+                .as_str();
+            let episode_id = positional
+                .get(1)
+                .ok_or_else(|| "comments: missing <EPISODE_ID>".to_string())?
+                .as_str();
+            validate_numeric_id("series id", series_id)?;
+            validate_numeric_id("episode id", episode_id)?;
+            let raw = rest.iter().any(|flag| flag == "--raw");
+            probe_commentapi(series_id, episode_id, 0, 0, raw, CommentProbe::App)
+        }
         "probe-diag" => {
             let video_id = rest
                 .iter()
@@ -653,6 +697,11 @@ fn flag_value(args: &[String], flag: &str) -> Option<String> {
 
 fn parse_u32(flag: &str, raw: &str) -> Result<u32, String> {
     raw.parse::<u32>()
+        .map_err(|_| format!("{flag}: expected a number, got {raw:?}"))
+}
+
+fn parse_u64(flag: &str, raw: &str) -> Result<u64, String> {
+    raw.parse::<u64>()
         .map_err(|_| format!("{flag}: expected a number, got {raw:?}"))
 }
 
@@ -1323,6 +1372,228 @@ fn resolve_repeated(
             ),
             Err(error) => println!("{round}: ERR {error}"),
         }
+    }
+    Ok(())
+}
+
+// ------------------------------------------------------- commentapi probes
+
+#[derive(Clone, Copy)]
+enum CommentProbe {
+    /// Timed danmaku (`TimedComments`, comment_source 601).
+    Danmaku,
+    /// App comment page (`AppCommentPages`, comment_source 4).
+    App,
+}
+
+/// Host the anonymous commentapi reads answer on (`CommentTransport.kt`).
+const COMMENTAPI_HOST: &str = "https://api5-normal-sinfonlineb.fqnovel.com";
+
+/// The POST body of one commentapi read (`TimedComments.read` /
+/// `AppCommentPages.read` payloads, ported verbatim).
+fn commentapi_body(
+    probe: CommentProbe,
+    series_id: &str,
+    episode_id: &str,
+    start_ms: u64,
+    duration_ms: u64,
+) -> String {
+    match probe {
+        CommentProbe::Danmaku => serde_json::json!({
+            "comment_source": 601, "server_channel": 1000, "group_id": episode_id,
+            "group_type": 30, "comment_type": 20, "sort": 1, "count": 90,
+            "cursor": "", "aid": 8662, "compliance_status": 0,
+            "business_param": {
+                "book_id": series_id, "start_offset_time": start_ms,
+                "playlet_item_duration": duration_ms,
+                "need_danmaku_guide_type": [1, 3, 4, 2]
+            }
+        })
+        .to_string(),
+        CommentProbe::App => serde_json::json!({
+            "comment_source": 4, "server_channel": 18, "group_id": episode_id,
+            "group_type": 30, "comment_type": 4, "sort": 1, "need_count": true,
+            "count": 20, "cursor": "", "aid": 8662, "compliance_status": 0,
+            "business_param": {"book_id": series_id, "req_type": 0}
+        })
+        .to_string(),
+    }
+}
+
+/// Device query every commentapi read carries (`CommentTransport.read`), in
+/// Kotlin's `query.toSortedMap()` order.
+fn commentapi_query(device_id: &str, iid: &str, now_ms: i64) -> Vec<(String, String)> {
+    [
+        ("_rticket", now_ms.to_string()),
+        ("ac", "wifi".into()),
+        ("aid", "8662".into()),
+        ("app_name", "novelread".into()),
+        ("channel", "update_64".into()),
+        ("device_brand", "Redmi".into()),
+        ("device_id", device_id.to_string()),
+        ("device_platform", "android".into()),
+        ("device_type", "25053RT47C".into()),
+        ("dpi", "520".into()),
+        ("iid", iid.to_string()),
+        ("language", "zh".into()),
+        ("manifest_version_code", "73532".into()),
+        ("os", "android".into()),
+        ("os_api", "36".into()),
+        ("os_version", "16".into()),
+        ("resolution", "1280*2772".into()),
+        ("ssmix", "a".into()),
+        ("update_version_code", "73532".into()),
+        ("version_code", "73532".into()),
+        ("version_name", "7.3.5.32".into()),
+    ]
+    .into_iter()
+    .map(|(key, value)| (key.to_string(), value))
+    .collect()
+}
+
+/// The `Comment-Source` / `Server-Channel` header pair of one probe.
+fn probe_source_channel(probe: CommentProbe) -> (&'static str, &'static str) {
+    match probe {
+        CommentProbe::Danmaku => ("601", "1000"),
+        CommentProbe::App => ("4", "18"),
+    }
+}
+
+fn print_probe(label: &str, result: &Result<redfruit_engine::scope::Fetch, String>, raw: bool) {
+    match result {
+        Ok(fetch) => {
+            println!("=== {label} -> HTTP {} len={} ===", fetch.status, fetch.text.len());
+            if raw {
+                println!("{}", fetch.text);
+            } else if !fetch.text.is_empty() {
+                let preview: String = fetch.text.chars().take(1200).collect();
+                println!("{preview}");
+            }
+            println!();
+        }
+        Err(error) => println!("=== {label} ERROR: {error} ===\n"),
+    }
+}
+
+/// Probe the live commentapi read for one episode and print what came back, so
+/// the live danmaku/comment contract can be recorded. Only this CLI touches
+/// the upstream (no ad-hoc curl). Three transports are tried, mirroring
+/// `CommentTransport.kt`: the anonymous `CommentSignature` variant, the same
+/// with a registered guest identity, and the registered recommendation-signer
+/// variant the Kotlin session transport uses.
+fn probe_commentapi(
+    series_id: &str,
+    episode_id: &str,
+    start_ms: u64,
+    duration_ms: u64,
+    raw: bool,
+    probe: CommentProbe,
+) -> Result<(), String> {
+    use redfruit_engine::crypto::comment_signature::CommentSignature;
+
+    let client = build_http_client(8_000).map_err(|e| e.to_string())?;
+    let mut device = BTreeMap::new();
+    let mut cookie = String::new();
+    if std::env::var("REDFRUIT_API_BASE").is_err() {
+        let registered = block_on(register::register_new_with(&client)).map_err(|e| e.to_string())?;
+        device.insert("device_id".into(), registered.registered.device_id.clone());
+        device.insert("iid".into(), registered.registered.install_id.clone());
+        device.insert("cdid".into(), registered.identity.cdid.clone());
+        device.insert("openudid".into(), registered.identity.openudid.clone());
+        cookie = registered
+            .registered
+            .cookies
+            .iter()
+            .filter(|(name, _)| {
+                matches!(
+                    name.as_str(),
+                    "install_id" | "ttreq" | "store-region" | "store-region-src"
+                )
+            })
+            .map(|(name, value)| format!("{name}={value}"))
+            .collect::<Vec<_>>()
+            .join("; ");
+    }
+    let device_id = device.get("device_id").map(String::as_str).unwrap_or("");
+    let iid = device.get("iid").map(String::as_str).unwrap_or("");
+    let now = cli_now_ms();
+    let body = commentapi_body(probe, series_id, episode_id, start_ms, duration_ms);
+    let (source, channel) = probe_source_channel(probe);
+    let base = format!("{COMMENTAPI_HOST}/novel/commentapi/comment/list/{episode_id}/v1/");
+    let scope = RequestScope::foreground();
+
+    // A — anonymous transport: fixed placeholder device ids, CommentSignature
+    // headers over the encoded query.
+    {
+        let pairs = commentapi_query("7397450988462912345", "7397450988462912346", now);
+        let query = vendor::encode_query(&pairs);
+        let nonce = {
+            use rand::RngCore;
+            let mut nonce = [0u8; 11];
+            rand::thread_rng().fill_bytes(&mut nonce);
+            nonce
+        };
+        let mut headers = vec![
+            ("User-Agent".to_string(), vendor::VIDEO_UA.to_string()),
+            ("Accept".to_string(), "application/json".to_string()),
+            ("X-XS-From-Web".to_string(), "0".to_string()),
+            ("Sdk-Version".to_string(), "2".to_string()),
+            ("Comment-Source".to_string(), source.to_string()),
+            ("Server-Channel".to_string(), channel.to_string()),
+        ];
+        headers.extend(CommentSignature.headers(&query, now, &nonce));
+        let url = format!("{base}?{query}");
+        let result = block_on(scope.sign_and_fetch_with(&client, &url, Some(&body), &headers))
+            .map_err(|e| e.to_string());
+        print_probe(&format!("anon+CommentSignature POST {base}"), &result, raw);
+    }
+
+    // B — registered guest identity, still CommentSignature-signed.
+    if !device_id.is_empty() {
+        let pairs = commentapi_query(device_id, iid, now);
+        let query = vendor::encode_query(&pairs);
+        let nonce = {
+            use rand::RngCore;
+            let mut nonce = [0u8; 11];
+            rand::thread_rng().fill_bytes(&mut nonce);
+            nonce
+        };
+        let mut headers = vec![
+            ("User-Agent".to_string(), vendor::VIDEO_UA.to_string()),
+            ("Accept".to_string(), "application/json".to_string()),
+            ("X-XS-From-Web".to_string(), "0".to_string()),
+            ("Sdk-Version".to_string(), "2".to_string()),
+            ("Comment-Source".to_string(), source.to_string()),
+            ("Server-Channel".to_string(), channel.to_string()),
+        ];
+        headers.extend(CommentSignature.headers(&query, now, &nonce));
+        let url = format!("{base}?{query}");
+        let result = block_on(scope.sign_and_fetch_with(&client, &url, Some(&body), &headers))
+            .map_err(|e| e.to_string());
+        print_probe(&format!("guest+CommentSignature POST {base}"), &result, raw);
+    }
+
+    // C — registered guest identity, the full recommendation-signer header set
+    // at the registered app version, plus the registration cookie.
+    if !device_id.is_empty() && !cookie.is_empty() {
+        let mut pairs = vendor::catalog_params(&device, now);
+        for (key, value) in pairs.iter_mut() {
+            match key.as_str() {
+                "version_code" | "manifest_version_code" | "update_version_code"
+                | "pv_player" => *value = "74332".to_string(),
+                "version_name" => *value = "7.4.3.32".to_string(),
+                _ => {}
+            }
+        }
+        let device_vec: Vec<(String, String)> = device.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+        let signer = vendor::signer(&device_vec);
+        let (url, mut headers) = vendor::signed_post(&signer, &base, &pairs, &body, &device_vec);
+        headers.push(("Comment-Source".to_string(), source.to_string()));
+        headers.push(("Server-Channel".to_string(), channel.to_string()));
+        headers.push(("Cookie".to_string(), cookie.clone()));
+        let result = block_on(scope.sign_and_fetch_with(&client, &url, Some(&body), &headers))
+            .map_err(|e| e.to_string());
+        print_probe(&format!("guest+recommendationSigner POST {base}"), &result, raw);
     }
     Ok(())
 }

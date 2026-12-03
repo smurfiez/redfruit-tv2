@@ -77,6 +77,36 @@ void main() {
   );
 
   testWidgets(
+    'qr_rejection_stops_polling_and_shows_retry',
+    (WidgetTester tester) async {
+      final h = TestHarness(bridge: FakeBridge(qrStates: <String>['rejected']));
+      await h.pump(tester, const AccountScreen());
+      expect(h.bridge.callCount('qr_begin'), 1);
+
+      await h.advance(tester, const Duration(seconds: 3));
+
+      expect(h.bridge.callCount('qr_poll'), 1);
+      expect(await h.secureStore.readCredentials(), isNull);
+      expect(h.container.read(sessionProvider).signedIn, isFalse);
+
+      final Finder retry = find.byKey(
+        const ValueKey<String>('account-retry-qr'),
+      );
+      expect(retry, findsOneWidget);
+
+      // Polling has stopped: advancing further triggers no more polls.
+      await h.advance(tester, const Duration(seconds: 6));
+      expect(h.bridge.callCount('qr_poll'), 1);
+
+      await tester.tap(retry);
+      await tester.pumpAndSettle();
+      expect(h.bridge.callCount('qr_begin'), 2);
+
+      await h.show(tester, const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
     'logout_clears_secure_store_and_preserves_local_drift_records',
     (WidgetTester tester) async {
       final h = TestHarness(

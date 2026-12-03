@@ -21,14 +21,12 @@ class HomeProxyImage extends ConsumerStatefulWidget {
     required this.rawUrl,
     this.fit = BoxFit.cover,
     this.cacheWidth,
-    this.cacheHeight,
     this.opacity = 1.0,
   });
 
   final String rawUrl;
   final BoxFit fit;
   final int? cacheWidth;
-  final int? cacheHeight;
   final double opacity;
 
   @override
@@ -66,7 +64,6 @@ class _HomeProxyImageState extends ConsumerState<HomeProxyImage> {
           url,
           fit: widget.fit,
           cacheWidth: widget.cacheWidth,
-          cacheHeight: widget.cacheHeight,
           opacity: widget.opacity < 1.0
               ? AlwaysStoppedAnimation<double>(widget.opacity)
               : null,
@@ -83,10 +80,8 @@ class _PosterFallback extends StatelessWidget {
   const _PosterFallback();
 
   @override
-  Widget build(BuildContext context) => const ColoredBox(
-        color: Color(0xFF1E2028),
-        child: SizedBox.expand(),
-      );
+  Widget build(BuildContext context) =>
+      const ColoredBox(color: Color(0xFF1E2028), child: SizedBox.expand());
 }
 
 /// The focused drama: poster (or live preview surface), scrim, title, remote keys.
@@ -171,6 +166,13 @@ class _HomeHeroCardState extends State<HomeHeroCard> {
         return KeyEventResult.ignored;
       case RemoteAction.back:
       case RemoteAction.menu:
+      case RemoteAction.playPause:
+      case RemoteAction.play:
+      case RemoteAction.pause:
+      case RemoteAction.fastForward:
+      case RemoteAction.rewind:
+      case RemoteAction.nextTrack:
+      case RemoteAction.prevTrack:
         return KeyEventResult.ignored;
     }
   }
@@ -231,7 +233,6 @@ class _HomeHeroCardState extends State<HomeHeroCard> {
                           child: HomeProxyImage(
                             rawUrl: card.coverUrl,
                             cacheWidth: 1024,
-                            cacheHeight: 576,
                           ),
                         ),
                       if (widget.video != null)
@@ -348,7 +349,9 @@ class _HeroMeta extends StatelessWidget {
               fontWeight: FontWeight.w500,
               color: RedfruitTokens.mediaHudLabel,
               fontFeatures: <FontFeature>[FontFeature.tabularFigures()],
-              shadows: <Shadow>[Shadow(color: Color(0xCC000000), blurRadius: 8)],
+              shadows: <Shadow>[
+                Shadow(color: Color(0xCC000000), blurRadius: 8),
+              ],
             ),
           ),
       ],
@@ -366,7 +369,8 @@ class _MetaPill extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final tokens = RedfruitTokens.of(context);
-    final color = accent ?? (highlighted ? tokens.focusRim : tokens.labelSecondary);
+    final color =
+        accent ?? (highlighted ? tokens.focusRim : tokens.labelSecondary);
     return DecoratedBox(
       decoration: BoxDecoration(
         color: const Color(0x66101216),
@@ -437,7 +441,6 @@ class HomeHeroNeighbour extends StatelessWidget {
             child: HomeProxyImage(
               rawUrl: card.coverUrl,
               cacheWidth: 640,
-              cacheHeight: 360,
               opacity: 0.55,
             ),
           ),

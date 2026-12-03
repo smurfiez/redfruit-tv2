@@ -179,3 +179,254 @@ fn set_favorite_and_reserve_send_expected_bodies_as_stable_json() {
     keys2.sort_unstable();
     assert_eq!(keys2, vec!["book_id", "item_id", "op_type", "subscribe_source"]);
 }
+
+#[test]
+fn qr_begin_parses_hongguo_payload_with_index_url_base64_and_epoch_expire() {
+    use redfruit_engine::social::account::parse_qr_begin;
+    let payload = r#"{
+        "data": {
+            "app_name": "hongguo",
+            "expire_time": 1800000000,
+            "is_frontier": false,
+            "qrcode": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+            "qrcode_index_url": "https://reading.snssdk.com/reading_offline/novelread/page/scan-code.html?token=tok_hg&qr_source_aid=803683",
+            "token": "tok_hg"
+        },
+        "message": "success"
+    }"#;
+    let session = parse_qr_begin(payload, "https://hongguoduanju.com").unwrap();
+    assert_eq!(session.session_token, "tok_hg");
+    assert_eq!(
+        session.qr_url,
+        "https://reading.snssdk.com/reading_offline/novelread/page/scan-code.html?token=tok_hg&qr_source_aid=803683"
+    );
+    assert_eq!(session.expires_at_ms, 1_800_000_000_000);
+}
+
+#[test]
+fn qr_begin_surfaces_error_code_and_description_when_token_missing() {
+    use redfruit_engine::social::account::parse_qr_begin;
+    let payload = r#"{"data":{"description":"非法应用","error_code":22},"message":"error"}"#;
+    let err = parse_qr_begin(payload, "https://hongguoduanju.com").unwrap_err();
+    let text = err.to_string();
+    assert!(text.contains("22"), "{text}");
+    assert!(text.contains("非法应用"), "{text}");
+}
+
+#[tokio::test]
+async fn qr_begin_and_poll_send_web_passport_aid_and_sdk_source() {
+    use redfruit_engine::http::build_http_client;
+    use redfruit_engine::social::account::{qr_begin_at, qr_poll_at, QrStatus, PASSPORT_WEB_AID};
+    use wiremock::matchers::{method, path, query_param};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    let server = MockServer::start().await;
+    let expected_next = format!("{}/", server.uri());
+
+    Mock::given(method("GET"))
+        .and(path("/passport/web/get_qrcode/"))
+        .and(query_param("aid", PASSPORT_WEB_AID))
+        .and(query_param("account_sdk_source", "web"))
+        .and(query_param("next", expected_next.as_str()))
+        .respond_with(ResponseTemplate::new(200).set_body_string(
+            r#"{"data":{"token":"tok_aid","expires_in":120,"qrcode_index_url":"https://scan.test/qr"}}"#,
+        ))
+        .mount(&server)
+        .await;
+
+    Mock::given(method("GET"))
+        .and(path("/passport/web/check_qrconnect/"))
+        .and(query_param("aid", PASSPORT_WEB_AID))
+        .and(query_param("account_sdk_source", "web"))
+        .and(query_param("next", expected_next.as_str()))
+        .and(query_param("token", "tok_aid"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_string(r#"{"data":{"status":"new"}}"#),
+        )
+        .mount(&server)
+        .await;
+
+    let client = build_http_client(2000).unwrap();
+    let session = qr_begin_at(&client, &server.uri()).await.unwrap();
+    assert_eq!(session.session_token, "tok_aid");
+    assert_eq!(session.qr_url, "https://scan.test/qr");
+
+    let status = qr_poll_at(&client, &server.uri(), &session.session_token)
+        .await
+        .unwrap();
+    assert!(matches!(status, QrStatus::Pending));
+}
+
+#[tokio::test]
+async fn qr_poll_follows_confirmed_redirect_url_and_merges_cookies() {
+    use redfruit_engine::http::build_http_client;
+    use redfruit_engine::social::account::{qr_poll_at, QrStatus};
+    use wiremock::matchers::{header, method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    let server = MockServer::start().await;
+    let confirmed_body = serde_json::json!({
+        "data": {
+            "status": "confirmed",
+            "redirect_url": "/passport/web/sso/callback?ticket=t1"
+        },
+        "message": "success"
+    })
+    .to_string();
+
+    Mock::given(method("GET"))
+        .and(path("/passport/web/check_qrconnect/"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .append_header("set-cookie", "passport_csrf_token=old; Path=/")
+                .append_header("set-cookie", "cleared=; Max-Age=0; Path=/")
+                .set_body_string(confirmed_body),
+        )
+        .mount(&server)
+        .await;
+
+    Mock::given(method("GET"))
+        .and(path("/passport/web/sso/callback"))
+        .and(header("cookie", "passport_csrf_token=old"))
+        .respond_with(
+            ResponseTemplate::new(302)
+                .insert_header("location", "/final")
+                .append_header("set-cookie", "passport_csrf_token=fresh; Path=/")
+                .append_header("set-cookie", "sessionid=sess_123; HttpOnly; Path=/"),
+        )
+        .mount(&server)
+        .await;
+
+    Mock::given(method("GET"))
+        .and(path("/final"))
+        .and(header("cookie", "passport_csrf_token=fresh; sessionid=sess_123"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("set-cookie", "uid_tt=uid_999; Path=/")
+                .set_body_string("ok"),
+        )
+        .mount(&server)
+        .await;
+
+    let client = build_http_client(2000).unwrap();
+    match qr_poll_at(&client, &server.uri(), "tok_ok").await.unwrap() {
+        QrStatus::Authorized { credentials_json } => {
+            let parsed: serde_json::Value = serde_json::from_str(&credentials_json).unwrap();
+            let cookie = parsed["cookie"].as_str().unwrap();
+            assert!(cookie.contains("passport_csrf_token=fresh"), "{cookie}");
+            assert!(!cookie.contains("passport_csrf_token=old"), "{cookie}");
+            assert!(cookie.contains("sessionid=sess_123"), "{cookie}");
+            assert!(cookie.contains("uid_tt=uid_999"), "{cookie}");
+            assert!(!cookie.contains("cleared="), "{cookie}");
+        }
+        other => panic!("expected authorized, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn qr_poll_confirmed_without_any_cookies_is_an_explicit_error() {
+    use redfruit_engine::http::build_http_client;
+    use redfruit_engine::social::account::qr_poll_at;
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/passport/web/check_qrconnect/"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_string(r#"{"data":{"status":"confirmed","redirect_url":"/empty"}}"#),
+        )
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/empty"))
+        .respond_with(ResponseTemplate::new(200).set_body_string("ok"))
+        .mount(&server)
+        .await;
+
+    let client = build_http_client(2000).unwrap();
+    let err = qr_poll_at(&client, &server.uri(), "tok_empty")
+        .await
+        .unwrap_err();
+    assert!(err.to_string().contains("cookie"), "{err}");
+}
+
+#[test]
+fn parse_qr_poll_handles_refused_cancel_5_and_error_code() {
+    use redfruit_engine::social::account::{parse_qr_poll, QrStatus};
+
+    assert!(matches!(
+        parse_qr_poll(r#"{"data":{"status":"refused"}}"#, &[], 200, false).unwrap(),
+        QrStatus::Rejected
+    ));
+    assert!(matches!(
+        parse_qr_poll(r#"{"data":{"status":"cancel"}}"#, &[], 200, false).unwrap(),
+        QrStatus::Rejected
+    ));
+    assert!(matches!(
+        parse_qr_poll(r#"{"data":{"status":"canceled"}}"#, &[], 200, false).unwrap(),
+        QrStatus::Rejected
+    ));
+    assert!(matches!(
+        parse_qr_poll(r#"{"data":{"status":"5"}}"#, &[], 200, false).unwrap(),
+        QrStatus::Expired
+    ));
+    assert!(matches!(
+        parse_qr_poll(
+            r#"{"data":{"status":"4"}}"#,
+            &["sessionid=s1; Path=/".into()],
+            200,
+            false
+        )
+        .unwrap(),
+        QrStatus::Authorized { .. }
+    ));
+
+    let err = parse_qr_poll(
+        r#"{"data":{"description":"非法应用","error_code":22},"message":"error"}"#,
+        &[],
+        200,
+        false,
+    )
+    .unwrap_err();
+    assert!(err.to_string().contains("22"), "{err}");
+    assert!(err.to_string().contains("非法应用"), "{err}");
+
+    assert!(matches!(
+        parse_qr_poll(
+            r#"{"data":{"description":"二维码已过期","error_code":7}}"#,
+            &[],
+            200,
+            false
+        )
+        .unwrap(),
+        QrStatus::Expired
+    ));
+}
+
+#[test]
+fn parse_passport_profile_parses_v2_and_rejects_errors() {
+    use redfruit_engine::social::account::parse_passport_profile;
+
+    let ok_json = r#"{
+        "data": {
+            "user_id": 123456789,
+            "user_id_str": "123456789",
+            "screen_name": "短剧观众",
+            "avatar_url": "https://p3-sign.byteimg.com/avatar.png"
+        },
+        "message": "success"
+    }"#;
+    let profile = parse_passport_profile(ok_json).unwrap();
+    assert_eq!(profile.user_id, "123456789");
+    assert_eq!(profile.name, "短剧观众");
+    assert_eq!(profile.avatar_url, "https://p3-sign.byteimg.com/avatar.png");
+
+    let err_json = r#"{"data":{"description":"登录已过期","error_code":13},"message":"error"}"#;
+    let err = parse_passport_profile(err_json).unwrap_err();
+    assert!(err.to_string().contains("13"), "{err}");
+
+    let zero_id = r#"{"data":{"user_id":0,"user_id_str":"0","screen_name":"Guest"},"message":"success"}"#;
+    assert!(parse_passport_profile(zero_id).is_err());
+}

@@ -10,3 +10,8 @@ app/android/app/src/main/jniLibs/
 *.jks
 *.keystore
 .DS_Store
+
+# Generated iOS Rust XCFramework (built by scripts/build_ios.sh)
+app/ios/Frameworks/RedfruitFfi.xcframework/
+app/ios/Frameworks/Headers/
+app/ios/Frameworks/.redfruit-ffi.stamp

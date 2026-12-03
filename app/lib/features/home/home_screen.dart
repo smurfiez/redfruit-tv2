@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Home: live-preview hero carousel with a glass action capsule.
+// Home: live-preview hero carousel with an always-visible synopsis.
 
 import 'dart:async';
 import 'dart:math' as math;
@@ -17,11 +17,10 @@ import '../../data/settings_store.dart';
 import '../../design/theme_tokens.dart';
 import '../../l10n/app_localizations.dart';
 import '../app_shell.dart';
-import 'home_action_capsule.dart';
 import 'home_controller.dart';
 import 'home_hero_card.dart';
 
-/// The Home tab: hero carousel, resume, related works and live preview.
+/// The Home tab: hero carousel, resume, synopsis and live preview.
 class HomeScreen extends ConsumerStatefulWidget {
   const HomeScreen({super.key});
 
@@ -32,10 +31,12 @@ class HomeScreen extends ConsumerStatefulWidget {
 class _HomeScreenState extends ConsumerState<HomeScreen> {
   late final HomeController _controller;
   final FocusNode _heroNode = FocusNode(debugLabel: 'home-hero');
-  final FocusNode _primaryNode = FocusNode(debugLabel: 'home-action-primary');
   final FocusNode _retryNode = FocusNode(debugLabel: 'home-retry');
 
   AppShellFocus? _shellFocus;
+  GoRouterDelegate? _routerDelegate;
+  String? _homeRoutePath;
+  bool _attached = false;
   bool _disposing = false;
   bool _heroFocused = false;
   bool _hasFocusedOnce = false;
@@ -46,6 +47,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     super.initState();
     _controller = ref.read(homeControllerProvider.notifier);
     _controller.attach();
+    _attached = true;
   }
 
   @override
@@ -53,19 +55,50 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     super.didChangeDependencies();
     _shellFocus = AppShellFocus.maybeOf(context);
     _shellFocus?.registerContentFocus(_heroNode);
+    final delegate = GoRouter.maybeOf(context)?.routerDelegate;
+    if (!identical(delegate, _routerDelegate)) {
+      _routerDelegate?.removeListener(_onRouteChanged);
+      _routerDelegate = delegate;
+      if (delegate != null) {
+        _homeRoutePath ??=
+            delegate.currentConfiguration.lastOrNull?.matchedLocation;
+        delegate.addListener(_onRouteChanged);
+      }
+    }
+  }
+
+  void _onRouteChanged() {
+    if (_disposing || !mounted) return;
+    final delegate = _routerDelegate;
+    final homePath = _homeRoutePath;
+    if (delegate == null || homePath == null) return;
+    final currentPath =
+        delegate.currentConfiguration.lastOrNull?.matchedLocation;
+    final isTopRoute = currentPath == homePath;
+    if (!isTopRoute && _attached) {
+      _attached = false;
+      _controller.detach();
+    } else if (isTopRoute && !_attached) {
+      _attached = true;
+      _controller.attach();
+    }
   }
 
   @override
   void dispose() {
+    _routerDelegate?.removeListener(_onRouteChanged);
+    _routerDelegate = null;
     _shellFocus?.registerContentFocus(null);
     if (!_disposing) {
       _disposing = true;
-      // Stops the player listener, the timers and the proxy before the last
-      // checkpoint is written, so leaving Home can never re-enter this screen.
-      _controller.detach();
+      if (_attached) {
+        _attached = false;
+        // Stops the player listener, the timers and the proxy before the last
+        // checkpoint is written, so leaving Home can never re-enter this screen.
+        _controller.detach();
+      }
     }
     _heroNode.dispose();
-    _primaryNode.dispose();
     _retryNode.dispose();
     super.dispose();
   }
@@ -84,7 +117,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     _hasFocusedOnce = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || _disposing) return;
-      if (_primaryNode.hasFocus) return;
       _heroNode.requestFocus();
     });
   }
@@ -93,17 +125,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   // Actions
   // ---------------------------------------------------------------------------
 
-  String _primaryLabel(AppLocalizations l10n, HomeState state) {
-    final resume = state.resume;
-    if (resume != null) return l10n.actionContinueEp(resume.episodeIndex);
-    return l10n.homePlayEp1;
-  }
-
   void _openPrimary() {
     final state = ref.read(homeControllerProvider);
     final card = state.current;
     if (card == null) return;
-    // The preview player never gates this: the primary pill always navigates.
+    // The hero press never waits for the preview player: OK always navigates.
     unawaited(_controller.flushProgress());
     final resume = state.resume;
     if (resume != null) {
@@ -120,40 +146,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     context.push('/player/${card.id}/$episodeId');
   }
 
-  void _openEpisodes() {
-    final card = ref.read(homeControllerProvider).current;
-    if (card == null) return;
-    unawaited(_controller.flushProgress());
-    context.push('/detail/${card.id}');
-  }
-
-  void _openRelated() {
-    final related = ref.read(homeControllerProvider).related;
-    if (related.status == HomeRelatedStatus.error) {
-      _controller.retryRelated();
-      return;
-    }
-    if (related.items.isEmpty) return;
-    unawaited(_controller.flushProgress());
-    context.push('/detail/${related.items.first.series.id}');
-  }
-
-  void _onHeroActivate() {
-    final player = ref.read(playerControllerProvider);
-    switch (player.current.state) {
-      case PlayerLifecycle.playing:
-        unawaited(player.pause());
-      case PlayerLifecycle.paused:
-        unawaited(player.play());
-      case PlayerLifecycle.loading:
-      case PlayerLifecycle.buffering:
-        break;
-      case PlayerLifecycle.completed:
-      case PlayerLifecycle.idle:
-      case PlayerLifecycle.error:
-        unawaited(_controller.activatePreview());
-    }
-  }
+  void _onHeroActivate() => _openPrimary();
 
   // ---------------------------------------------------------------------------
   // Build
@@ -176,7 +169,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         fit: StackFit.expand,
         children: <Widget>[
           _HomeBackdrop(card: state.current, tokens: tokens),
-          SafeArea(child: _body(context, state, player, settings, tokens, l10n)),
+          SafeArea(
+            child: _body(context, state, player, settings, tokens, l10n),
+          ),
         ],
       ),
     );
@@ -209,7 +204,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       );
     }
 
-    final playing = state.playerState == PlayerLifecycle.playing;
     final card = state.current;
 
     return Column(
@@ -237,37 +231,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             },
           ),
         ),
-        _SynopsisOverlay(card: card, visible: !playing, tokens: tokens),
-        Padding(
-          padding: const EdgeInsets.only(left: 24, right: 24, bottom: 18),
-          child: RepaintBoundary(
-            child: FittedBox(
-              fit: BoxFit.scaleDown,
-              child: HomeActionCapsule(
-              primaryLabel: _primaryLabel(l10n, state),
-              onPrimary: card == null ? null : _openPrimary,
-              onEpisodes: card == null ? null : _openEpisodes,
-              favoriteLabel: state.favorite
-                  ? l10n.homeUnfavorite
-                  : l10n.actionFavorite,
-              onFavorite: card == null
-                  ? null
-                  : () => unawaited(_controller.toggleFavorite()),
-              favorite: state.favorite,
-              relatedLabel: l10n.actionRelatedCount(state.related.items.length),
-              onRelated:
-                  card != null &&
-                      (state.related.items.isNotEmpty ||
-                          state.related.status == HomeRelatedStatus.error)
-                  ? _openRelated
-                  : null,
-              relatedRetry: state.related.status == HomeRelatedStatus.error,
-              primaryFocusNode: _primaryNode,
-              onExit: () => _heroNode.requestFocus(),
-              ),
-            ),
-          ),
-        ),
+        // The synopsis is permanent: it stays readable while the inline
+        // preview plays, so the hero never loses its only description.
+        _SynopsisOverlay(card: card, tokens: tokens),
       ],
     );
   }
@@ -323,7 +289,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               width: heroWidth,
               height: heroHeight,
               video: video,
-              hidePoster: state.previewOpened &&
+              hidePoster:
+                  state.previewOpened &&
                   state.playerState == PlayerLifecycle.playing,
               showPlayHint: !state.previewOpened && !settings.homeAutoPlay,
               focusNode: _heroNode,
@@ -331,7 +298,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               onRight: _controller.nextDrama,
               onActivate: _onHeroActivate,
               onUp: () => AppShellFocus.maybeOf(context)?.focusNavBar(),
-              onDown: _primaryNode.requestFocus,
               onFocusChange: (focused) => _heroFocused = focused,
             ),
             if (next != null) ...<Widget>[
@@ -368,12 +334,7 @@ class _HomeBackdrop extends StatelessWidget {
         fit: StackFit.expand,
         children: <Widget>[
           if (rawUrl != null && rawUrl.isNotEmpty)
-            HomeProxyImage(
-              rawUrl: rawUrl,
-              cacheWidth: 320,
-              cacheHeight: 180,
-              opacity: 0.55,
-            ),
+            HomeProxyImage(rawUrl: rawUrl, cacheWidth: 320, opacity: 0.55),
           DecoratedBox(
             decoration: BoxDecoration(
               gradient: LinearGradient(
@@ -392,46 +353,34 @@ class _HomeBackdrop extends StatelessWidget {
   }
 }
 
-/// Synopsis above the capsule: fades out while the preview is playing.
+/// Permanent synopsis under the hero: never hidden by the inline preview.
 class _SynopsisOverlay extends StatelessWidget {
-  const _SynopsisOverlay({
-    required this.card,
-    required this.visible,
-    required this.tokens,
-  });
+  const _SynopsisOverlay({required this.card, required this.tokens});
 
   final SeriesCardDto? card;
-  final bool visible;
   final RedfruitTokens tokens;
 
   @override
   Widget build(BuildContext context) {
     final text = card?.synopsis ?? '';
-    final disableAnimations = MediaQuery.disableAnimationsOf(context);
+    // Fixed row height (3 lines of 15 px text at height 1.4, plus 10 + 24 px
+    // padding) so the hero stage never resizes between dramas on short screens.
     return SizedBox(
-      height: 92,
+      height: 63 + 34,
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(40, 8, 40, 8),
-        child: AnimatedOpacity(
-          opacity: visible ? 1 : 0,
-          duration: disableAnimations
-              ? Duration.zero
-              : const Duration(milliseconds: 260),
-          child: IgnorePointer(
-            ignoring: !visible,
-            child: Align(
-              alignment: Alignment.centerLeft,
-              child: Text(
-                text,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: 15,
-                  fontWeight: FontWeight.w400,
-                  height: 1.4,
-                  color: tokens.labelSecondary,
-                ),
-              ),
+        padding: const EdgeInsets.fromLTRB(40, 10, 40, 24),
+        child: Align(
+          alignment: Alignment.centerLeft,
+          child: Text(
+            text,
+            key: const ValueKey<String>('home-synopsis'),
+            maxLines: 3,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: 15,
+              fontWeight: FontWeight.w400,
+              height: 1.4,
+              color: tokens.labelSecondary,
             ),
           ),
         ),

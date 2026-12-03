@@ -925,7 +925,6 @@ class _PosterImage extends ConsumerWidget {
           proxied,
           fit: BoxFit.cover,
           cacheWidth: 300,
-          cacheHeight: 430,
           errorBuilder: (_, _, _) =>
               ColoredBox(color: tokens.bgGrouped, child: const SizedBox.expand()),
           loadingBuilder: (BuildContext context, Widget child, ImageChunkEvent? progress) =>

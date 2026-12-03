@@ -27,10 +27,12 @@ class AppSettings {
     this.rotationDegrees = 0,
     this.aspectMode = AspectMode.fit,
     this.persistentProgressStrip = false,
+    this.autoPip = true,
     this.danmakuEnabled = true,
     this.danmakuOpacity = 0.8,
     this.danmakuFontScale = 1.0,
     this.danmakuMaxLanes = 4,
+    this.searchUseSystemIme = false,
   });
 
   final AppThemePreset themePreset;
@@ -49,10 +51,14 @@ class AppSettings {
   final int rotationDegrees;
   final AspectMode aspectMode;
   final bool persistentProgressStrip;
+
+  /// iOS only: swiping Home during playback enters Picture in Picture.
+  final bool autoPip;
   final bool danmakuEnabled;
   final double danmakuOpacity;
   final double danmakuFontScale;
   final int danmakuMaxLanes;
+  final bool searchUseSystemIme;
 
   AppSettings copyWith({
     AppThemePreset? themePreset,
@@ -68,16 +74,19 @@ class AppSettings {
     int? rotationDegrees,
     AspectMode? aspectMode,
     bool? persistentProgressStrip,
+    bool? autoPip,
     bool? danmakuEnabled,
     double? danmakuOpacity,
     double? danmakuFontScale,
     int? danmakuMaxLanes,
+    bool? searchUseSystemIme,
   }) {
     return AppSettings(
       themePreset: themePreset ?? this.themePreset,
       glassFidelity: glassFidelity ?? this.glassFidelity,
-      localeOverride:
-          clearLocaleOverride ? null : (localeOverride ?? this.localeOverride),
+      localeOverride: clearLocaleOverride
+          ? null
+          : (localeOverride ?? this.localeOverride),
       defaultQuality: defaultQuality ?? this.defaultQuality,
       autoDowngradeQuality: autoDowngradeQuality ?? this.autoDowngradeQuality,
       homeAutoPlay: homeAutoPlay ?? this.homeAutoPlay,
@@ -88,10 +97,12 @@ class AppSettings {
       aspectMode: aspectMode ?? this.aspectMode,
       persistentProgressStrip:
           persistentProgressStrip ?? this.persistentProgressStrip,
+      autoPip: autoPip ?? this.autoPip,
       danmakuEnabled: danmakuEnabled ?? this.danmakuEnabled,
       danmakuOpacity: danmakuOpacity ?? this.danmakuOpacity,
       danmakuFontScale: danmakuFontScale ?? this.danmakuFontScale,
       danmakuMaxLanes: danmakuMaxLanes ?? this.danmakuMaxLanes,
+      searchUseSystemIme: searchUseSystemIme ?? this.searchUseSystemIme,
     );
   }
 
@@ -111,31 +122,35 @@ class AppSettings {
         other.rotationDegrees == rotationDegrees &&
         other.aspectMode == aspectMode &&
         other.persistentProgressStrip == persistentProgressStrip &&
+        other.autoPip == autoPip &&
         other.danmakuEnabled == danmakuEnabled &&
         other.danmakuOpacity == danmakuOpacity &&
         other.danmakuFontScale == danmakuFontScale &&
-        other.danmakuMaxLanes == danmakuMaxLanes;
+        other.danmakuMaxLanes == danmakuMaxLanes &&
+        other.searchUseSystemIme == searchUseSystemIme;
   }
 
   @override
   int get hashCode => Object.hashAll(<Object?>[
-        themePreset,
-        glassFidelity,
-        localeOverride,
-        defaultQuality,
-        autoDowngradeQuality,
-        homeAutoPlay,
-        autoNextEpisode,
-        crossSeasonAutoPlay,
-        defaultSpeed,
-        rotationDegrees,
-        aspectMode,
-        persistentProgressStrip,
-        danmakuEnabled,
-        danmakuOpacity,
-        danmakuFontScale,
-        danmakuMaxLanes,
-      ]);
+    themePreset,
+    glassFidelity,
+    localeOverride,
+    defaultQuality,
+    autoDowngradeQuality,
+    homeAutoPlay,
+    autoNextEpisode,
+    crossSeasonAutoPlay,
+    defaultSpeed,
+    rotationDegrees,
+    aspectMode,
+    persistentProgressStrip,
+    autoPip,
+    danmakuEnabled,
+    danmakuOpacity,
+    danmakuFontScale,
+    danmakuMaxLanes,
+    searchUseSystemIme,
+  ]);
 }
 
 /// Storage seam so tests never touch platform channels.
@@ -155,10 +170,12 @@ abstract class SettingsPersistence {
   static const String rotationKey = 'rotation_degrees';
   static const String aspectKey = 'aspect_mode';
   static const String progressStripKey = 'persistent_progress_strip';
+  static const String autoPipKey = 'player.auto_pip';
   static const String danmakuKey = 'danmaku_enabled';
   static const String danmakuOpacityKey = 'danmaku_opacity';
   static const String danmakuFontKey = 'danmaku_font_scale';
   static const String danmakuLanesKey = 'danmaku_max_lanes';
+  static const String searchUseSystemImeKey = 'search_use_system_ime';
 }
 
 /// SharedPreferences-backed persistence used by the app.
@@ -186,7 +203,7 @@ class SharedPreferencesPersistence implements SettingsPersistence {
 /// In-memory persistence for tests and previews.
 class MapSettingsPersistence implements SettingsPersistence {
   MapSettingsPersistence([Map<String, Object>? values])
-      : values = values ?? <String, Object>{};
+    : values = values ?? <String, Object>{};
 
   final Map<String, Object> values;
 
@@ -207,8 +224,8 @@ class MapSettingsPersistence implements SettingsPersistence {
 /// `BackdropFilter` never stalls cover decoding or grid scrolling.
 GlassFidelity defaultGlassFidelityForApiLevel(int apiLevel) =>
     apiLevel > 0 && apiLevel <= 28
-        ? GlassFidelity.frostedLite
-        : GlassFidelity.liquidGlass;
+    ? GlassFidelity.frostedLite
+    : GlassFidelity.liquidGlass;
 
 /// Reads and writes [AppSettings], clamping every value to its legal range.
 class SettingsStore {
@@ -234,7 +251,9 @@ class SettingsStore {
         _persistence.get(SettingsPersistence.glassKey),
         defaultGlassFidelity,
       ),
-      localeOverride: locale == 'zh' || locale == 'en' ? locale as String : null,
+      localeOverride: locale == 'zh' || locale == 'en'
+          ? locale as String
+          : null,
       defaultQuality: _intIn(
         _persistence.get(SettingsPersistence.qualityKey),
         const <int>[0, 480, 720, 1080],
@@ -276,6 +295,10 @@ class SettingsStore {
         _persistence.get(SettingsPersistence.progressStripKey),
         defaults.persistentProgressStrip,
       ),
+      autoPip: _bool(
+        _persistence.get(SettingsPersistence.autoPipKey),
+        defaults.autoPip,
+      ),
       danmakuEnabled: _bool(
         _persistence.get(SettingsPersistence.danmakuKey),
         defaults.danmakuEnabled,
@@ -296,6 +319,10 @@ class SettingsStore {
         _persistence.get(SettingsPersistence.danmakuLanesKey),
         const <int>[2, 3, 4, 5, 6],
         defaults.danmakuMaxLanes,
+      ),
+      searchUseSystemIme: _bool(
+        _persistence.get(SettingsPersistence.searchUseSystemImeKey),
+        defaults.searchUseSystemIme,
       ),
     );
   }
@@ -333,10 +360,7 @@ class SettingsStore {
       SettingsPersistence.crossSeasonKey,
       settings.crossSeasonAutoPlay,
     );
-    await _persistence.set(
-      SettingsPersistence.speedKey,
-      settings.defaultSpeed,
-    );
+    await _persistence.set(SettingsPersistence.speedKey, settings.defaultSpeed);
     await _persistence.set(
       SettingsPersistence.rotationKey,
       settings.rotationDegrees,
@@ -349,6 +373,7 @@ class SettingsStore {
       SettingsPersistence.progressStripKey,
       settings.persistentProgressStrip,
     );
+    await _persistence.set(SettingsPersistence.autoPipKey, settings.autoPip);
     await _persistence.set(
       SettingsPersistence.danmakuKey,
       settings.danmakuEnabled,
@@ -365,21 +390,33 @@ class SettingsStore {
       SettingsPersistence.danmakuLanesKey,
       settings.danmakuMaxLanes,
     );
+    await _persistence.set(
+      SettingsPersistence.searchUseSystemImeKey,
+      settings.searchUseSystemIme,
+    );
   }
 
-  static bool _bool(Object? raw, bool fallback) =>
-      raw is bool ? raw : fallback;
+  static bool _bool(Object? raw, bool fallback) => raw is bool ? raw : fallback;
 
   static int _intIn(Object? raw, List<int> allowed, int fallback) =>
       raw is int && allowed.contains(raw) ? raw : fallback;
 
-  static double _doubleIn(Object? raw, double min, double max, double fallback) {
+  static double _doubleIn(
+    Object? raw,
+    double min,
+    double max,
+    double fallback,
+  ) {
     final value = raw is num ? raw.toDouble() : null;
     if (value == null || value < min || value > max) return fallback;
     return value;
   }
 
-  static T _enumByName<T extends Enum>(List<T> values, Object? raw, T fallback) {
+  static T _enumByName<T extends Enum>(
+    List<T> values,
+    Object? raw,
+    T fallback,
+  ) {
     if (raw is! String) return fallback;
     for (final value in values) {
       if (value.name == raw) return value;
@@ -414,13 +451,12 @@ class SettingsController extends StateNotifier<AppSettings> {
       update((s) => s.copyWith(glassFidelity: fidelity));
 
   Future<void> setLocale(String? locale) => update(
-        (s) => locale == null
-            ? s.copyWith(clearLocaleOverride: true)
-            : s.copyWith(localeOverride: locale),
-      );
+    (s) => locale == null
+        ? s.copyWith(clearLocaleOverride: true)
+        : s.copyWith(localeOverride: locale),
+  );
 }
 
-final settingsProvider =
-    StateNotifierProvider<SettingsController, AppSettings>(
+final settingsProvider = StateNotifierProvider<SettingsController, AppSettings>(
   (ref) => SettingsController(ref.watch(settingsStoreProvider)),
 );

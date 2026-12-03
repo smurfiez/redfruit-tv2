@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Apple-TV calibrated design tokens for the five shipped theme presets.
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 /// The five curated, WCAG-verified presets from the Phase 3 spec.
@@ -155,14 +156,32 @@ class RedfruitTokens extends ThemeExtension<RedfruitTokens> {
       Theme.of(context).extension<RedfruitTokens>() ??
       ofPreset(AppThemePreset.midnight);
 
-  /// TV-safe type ramp: nothing lighter than w400 and nothing below 13 sp.
-  static TextTheme textTheme(RedfruitTokens tokens) {
+  /// Type ramp: TV-safe by default (nothing lighter than w400 and nothing
+  /// below 13 sp); mobile-calibrated when [isIos] follows Apple HIG
+  /// (17 pt body default, 11 pt floor).
+  static TextTheme textTheme(RedfruitTokens tokens, {bool isIos = false}) {
     TextStyle style(double size, FontWeight weight) => TextStyle(
-          fontSize: size,
-          fontWeight: weight,
-          color: tokens.labelPrimary,
-          height: 1.25,
-        );
+      fontSize: size,
+      fontWeight: weight,
+      color: tokens.labelPrimary,
+      height: 1.25,
+    );
+    if (isIos) {
+      return TextTheme(
+        displayLarge: style(44, FontWeight.w700),
+        displayMedium: style(38, FontWeight.w600),
+        headlineLarge: style(30, FontWeight.w600),
+        headlineMedium: style(24, FontWeight.w600),
+        titleLarge: style(22, FontWeight.w600),
+        titleMedium: style(17, FontWeight.w500),
+        bodyLarge: style(17, FontWeight.w400),
+        bodyMedium: style(15, FontWeight.w400),
+        bodySmall: style(13, FontWeight.w400),
+        labelLarge: style(15, FontWeight.w500),
+        labelMedium: style(13, FontWeight.w500),
+        labelSmall: style(11, FontWeight.w500),
+      );
+    }
     return TextTheme(
       displayLarge: style(48, FontWeight.w700),
       displayMedium: style(40, FontWeight.w600),
@@ -180,7 +199,13 @@ class RedfruitTokens extends ThemeExtension<RedfruitTokens> {
   }
 
   /// Full [ThemeData] for [preset]; every screen builds from this.
-  static ThemeData themeData(AppThemePreset preset) {
+  ///
+  /// [isIos] defaults to the live target platform. On iOS the platform font
+  /// (SF Pro + PingFang SC) and the HIG mobile type ramp replace Roboto / the
+  /// 10-foot ramp; every non-iOS build keeps the exact TV theme.
+  static ThemeData themeData(AppThemePreset preset, {bool? isIos}) {
+    final ios =
+        isIos ?? (!kIsWeb && defaultTargetPlatform == TargetPlatform.iOS);
     final tokens = ofPreset(preset);
     final scheme = ColorScheme(
       brightness: tokens.brightness,
@@ -200,8 +225,11 @@ class RedfruitTokens extends ThemeExtension<RedfruitTokens> {
       scaffoldBackgroundColor: tokens.bgBase,
       canvasColor: tokens.bgBase,
       dividerColor: tokens.separator,
-      textTheme: textTheme(tokens),
-      fontFamily: 'Roboto',
+      textTheme: textTheme(tokens, isIos: ios),
+      // iOS resolves the system family itself (SF Pro / PingFang SC).
+      fontFamily: ios ? null : 'Roboto',
+      // iOS platform enables native Cupertino scroll physics and scrollbars.
+      platform: ios ? TargetPlatform.iOS : null,
       splashFactory: NoSplash.splashFactory,
       visualDensity: VisualDensity.standard,
       extensions: <ThemeExtension<dynamic>>[tokens],

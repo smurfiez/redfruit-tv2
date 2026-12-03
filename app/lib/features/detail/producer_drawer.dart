@@ -35,6 +35,11 @@ class ProducerDrawer extends ConsumerStatefulWidget {
 }
 
 class _ProducerDrawerState extends ConsumerState<ProducerDrawer> {
+  final FocusNode _closeNode = FocusNode(debugLabel: 'producer-close');
+  final FocusNode _firstWorkNode = FocusNode(
+    debugLabel: 'producer-work-first',
+  );
+  final FocusNode _retryNode = FocusNode(debugLabel: 'producer-retry');
   int _generation = 0;
   bool _loading = true;
   String? _error;
@@ -52,6 +57,9 @@ class _ProducerDrawerState extends ConsumerState<ProducerDrawer> {
   void dispose() {
     // Bumps the generation so a response for a closed drawer is discarded.
     _generation++;
+    _closeNode.dispose();
+    _firstWorkNode.dispose();
+    _retryNode.dispose();
     super.dispose();
   }
 
@@ -75,12 +83,31 @@ class _ProducerDrawerState extends ConsumerState<ProducerDrawer> {
             ? List<SeriesCardDto>.of(result.items)
             : <SeriesCardDto>[..._works, ...result.items];
       });
+      if (replace && _works.isNotEmpty) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          // Only jump to row 1 while focus is still parked on the close pill
+          // (or already on row 1): a slow page-1 answer must not yank focus
+          // back from a row the user has since reached with DOWN.
+          if (!mounted) return;
+          if ((_closeNode.hasFocus || _firstWorkNode.hasFocus) &&
+              _firstWorkNode.canRequestFocus) {
+            _firstWorkNode.requestFocus();
+          }
+        });
+      }
     } catch (error) {
       if (!mounted || generation != _generation) return;
       setState(() {
         _loading = false;
         _error = '$error';
       });
+      if (_works.isEmpty) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && _retryNode.canRequestFocus) {
+            _retryNode.requestFocus();
+          }
+        });
+      }
     }
   }
 
@@ -142,6 +169,10 @@ class _ProducerDrawerState extends ConsumerState<ProducerDrawer> {
                 key: const ValueKey<String>('producer-close'),
                 label: l10n.commonClose,
                 compact: true,
+                focusNode: _closeNode,
+                // Inert while the error branch is shown: only one autofocus
+                // wins per scope, so the retry pill gets focus explicitly.
+                autofocus: _error == null,
                 onActivate: widget.onClose,
               ),
             ],
@@ -179,6 +210,7 @@ class _ProducerDrawerState extends ConsumerState<ProducerDrawer> {
             key: const ValueKey<String>('producer-retry'),
             label: l10n.errorRetry,
             icon: Icons.refresh_rounded,
+            focusNode: _retryNode,
             onActivate: _retry,
           ),
         ],
@@ -204,6 +236,7 @@ class _ProducerDrawerState extends ConsumerState<ProducerDrawer> {
                     return _ProducerWorkRow(
                       key: ValueKey<String>('producer-work-${work.id}'),
                       work: work,
+                      focusNode: index == 0 ? _firstWorkNode : null,
                       onOpen: () => context.push('/detail/${work.id}'),
                     );
                   },
@@ -247,22 +280,26 @@ class _ProducerWorkRow extends StatefulWidget {
     super.key,
     required this.work,
     required this.onOpen,
+    this.focusNode,
   });
 
   final SeriesCardDto work;
   final VoidCallback onOpen;
+  final FocusNode? focusNode;
 
   @override
   State<_ProducerWorkRow> createState() => _ProducerWorkRowState();
 }
 
 class _ProducerWorkRowState extends State<_ProducerWorkRow> {
-  final FocusNode _node = FocusNode(debugLabel: 'producer-work');
+  final FocusNode _ownedNode = FocusNode(debugLabel: 'producer-work');
   bool _focused = false;
+
+  FocusNode get _node => widget.focusNode ?? _ownedNode;
 
   @override
   void dispose() {
-    _node.dispose();
+    _ownedNode.dispose();
     super.dispose();
   }
 

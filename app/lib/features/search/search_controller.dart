@@ -21,6 +21,8 @@ class SearchState {
     this.results = const <SeriesCardDto>[],
     this.page = 1,
     this.loading = false,
+    this.loadingMore = false,
+    this.hasMore = false,
     this.error,
   });
 
@@ -45,6 +47,12 @@ class SearchState {
   /// A search request is in flight.
   final bool loading;
 
+  /// A follow-up result page is in flight.
+  final bool loadingMore;
+
+  /// `Bridge.search` reported another page for [submittedQuery].
+  final bool hasMore;
+
   /// The last search failed.
   final Object? error;
 
@@ -63,6 +71,8 @@ class SearchState {
     List<SeriesCardDto>? results,
     int? page,
     bool? loading,
+    bool? loadingMore,
+    bool? hasMore,
     Object? error,
     bool clearError = false,
     bool clearSubmittedQuery = false,
@@ -77,6 +87,8 @@ class SearchState {
       results: results ?? this.results,
       page: page ?? this.page,
       loading: loading ?? this.loading,
+      loadingMore: loadingMore ?? this.loadingMore,
+      hasMore: hasMore ?? this.hasMore,
       error: clearError ? null : (error ?? this.error),
     );
   }
@@ -172,7 +184,10 @@ class SearchQueryController extends StateNotifier<SearchState> {
       query: text,
       submittedQuery: text,
       results: const <SeriesCardDto>[],
+      page: 1,
       loading: true,
+      loadingMore: false,
+      hasMore: false,
       clearError: true,
     );
     try {
@@ -183,6 +198,7 @@ class SearchQueryController extends StateNotifier<SearchState> {
         results: page.items,
         page: page.page,
         loading: false,
+        hasMore: page.hasMore,
         clearError: true,
       );
       await _loadRecent();
@@ -190,6 +206,50 @@ class SearchQueryController extends StateNotifier<SearchState> {
       if (!mounted || state.submittedQuery != text) return;
       state = state.copyWith(loading: false, error: error);
     }
+  }
+
+  /// Appends the next result page for the query already on screen.
+  ///
+  /// No-op while a request is in flight or when the last page was reached, so
+  /// the phone grid can call it from a scroll listener without guarding.
+  Future<void> loadMore() async {
+    final String? text = state.submittedQuery;
+    if (text == null) return;
+    if (state.loading || state.loadingMore || !state.hasMore) return;
+    state = state.copyWith(loadingMore: true, clearError: true);
+    try {
+      final CatalogPageDto page = await _bridge.search(
+        query: text,
+        page: state.page + 1,
+      );
+      if (!mounted || state.submittedQuery != text) return;
+      final Set<String> known = state.results
+          .map((SeriesCardDto card) => card.id)
+          .toSet();
+      final List<SeriesCardDto> appended = page.items
+          .where((SeriesCardDto card) => known.add(card.id))
+          .toList(growable: false);
+      state = state.copyWith(
+        results: <SeriesCardDto>[...state.results, ...appended],
+        page: page.page,
+        loadingMore: false,
+        hasMore: page.hasMore,
+      );
+    } catch (error) {
+      if (!mounted || state.submittedQuery != text) return;
+      state = state.copyWith(loadingMore: false, error: error);
+    }
+  }
+
+  /// Wipes the Drift search history and the recent chips in one step.
+  Future<void> clearRecent() async {
+    try {
+      await _database.clearSearchHistory();
+    } catch (_) {
+      // Storage is a convenience: the chips are cleared in memory regardless.
+    }
+    if (!mounted) return;
+    state = state.copyWith(recent: const <String>[]);
   }
 
   /// Repeats the last submitted query on the same page.
