@@ -170,12 +170,14 @@ class HomeState {
   );
 }
 
-/// Drives the Home carousel: catalog paging, resume, previews and history.
+/// Drives the Home carousel: catalog paging, resume and previews.
+///
+/// The Home preview is read-only for history: it resolves resume points but
+/// never writes one, so browsing the carousel cannot create watch history.
 ///
 /// Ownership rules that keep leaving Home safe:
 ///  * [detach] flips the disposal flag before it removes the player listener,
 ///    so a snapshot delivered mid-teardown can never publish again;
-///  * the final checkpoint is written after the listener is gone;
 ///  * every publish goes through [_publish], which is a no-op once detached.
 class HomeController extends StateNotifier<HomeState> {
   HomeController(this._ref) : super(const HomeState()) {
@@ -191,7 +193,6 @@ class HomeController extends StateNotifier<HomeState> {
   StreamSubscription<PlayerSnapshot>? _playerSubscription;
   Timer? _dwellTimer;
   Timer? _previewDebounceTimer;
-  Timer? _progressTimer;
 
   int _feedGeneration = 0;
   int _previewGeneration = 0;
@@ -199,9 +200,7 @@ class HomeController extends StateNotifier<HomeState> {
   bool _disposed = false;
   bool _refDisposed = false;
   ({String token, String url})? _activeStream;
-  PlayerSnapshot _snapshot = const PlayerSnapshot();
   String? _previewEpisodeId;
-  int _previewEpisodeNumber = 1;
   CodecProbeResult? _probeResult;
 
   /// How long Left/Right moves settle before kicking off `startStreamProxy`.
@@ -209,9 +208,6 @@ class HomeController extends StateNotifier<HomeState> {
 
   /// How long the focused drama must stay put before related works/prewarm.
   static const Duration dwell = Duration(milliseconds: 400);
-
-  /// How often a ready preview writes its checkpoint.
-  static const Duration progressInterval = Duration(seconds: 5);
 
   // ---------------------------------------------------------------------------
   // Screen lifecycle
@@ -235,29 +231,21 @@ class HomeController extends StateNotifier<HomeState> {
   /// Releases the preview, timers and listener; safe to call more than once.
   void detach() {
     if (_disposed) return;
-    // 1. Stop every inbound callback and pause playback before touching the database.
+    // 1. Stop every inbound callback and pause playback before touching the
+    // stream proxy.
     _disposed = true;
     _dwellTimer?.cancel();
     _dwellTimer = null;
     _previewDebounceTimer?.cancel();
     _previewDebounceTimer = null;
-    _progressTimer?.cancel();
-    _progressTimer = null;
     final subscription = _playerSubscription;
     _playerSubscription = null;
     unawaited(subscription?.cancel() ?? Future<void>.value());
     unawaited(_player.pause());
 
-    // 2. Snapshot what the final checkpoint needs, then write it.
-    final card = state.current;
-    final snapshot = _snapshot;
-    final episodeId = _previewEpisodeId;
-    final episodeNumber = _previewEpisodeNumber;
+    // 2. Release the preview stream, then clear the transitioning flag.
     final stream = _activeStream;
     _activeStream = null;
-    if (card != null) {
-      unawaited(_writeHistory(card, snapshot, episodeId, episodeNumber));
-    }
     if (stream != null) unawaited(_stopStream(stream.token));
     Future<void>.microtask(() {
       if (_refDisposed || !_disposed) return;
@@ -369,9 +357,9 @@ class HomeController extends StateNotifier<HomeState> {
   /// Re-fetches page 1 and returns to the first drama (D-pad Down refresh).
   ///
   /// Duplicate presses while a refresh is in flight are ignored. The outgoing
-  /// preview is paused, checkpointed and torn down, and a compact loading
-  /// state keeps [items] mounted over the hero so `_heroNode` never loses
-  /// focus while the new batch fetches.
+  /// preview is paused and torn down, and a compact loading state keeps
+  /// [items] mounted over the hero so `_heroNode` never loses focus while the
+  /// new batch fetches.
   Future<void> refreshFeed() async {
     if (state.status == HomeFeedStatus.loading) return;
     _feedInFlight = false;
@@ -383,18 +371,6 @@ class HomeController extends StateNotifier<HomeState> {
     _dwellTimer = null;
     _previewDebounceTimer?.cancel();
     _previewDebounceTimer = null;
-    _stopProgressTimer();
-    final outgoing = state.current;
-    if (outgoing != null) {
-      unawaited(
-        _writeHistory(
-          outgoing,
-          _snapshot,
-          _previewEpisodeId ?? outgoing.firstEpisodeId,
-          _previewEpisodeNumber,
-        ),
-      );
-    }
     if (state.previewOpened || _player.current.isActive) {
       // Pause the outgoing decoder immediately so it does not contend with
       // the incoming batch's preview.
@@ -405,7 +381,6 @@ class HomeController extends StateNotifier<HomeState> {
     if (stream != null) unawaited(_stopStream(stream.token));
     _setPreviewTransitioning(false);
     _previewEpisodeId = null;
-    _previewEpisodeNumber = 1;
     _publish(
       state.copyWith(
         status: HomeFeedStatus.loading,
@@ -488,7 +463,6 @@ class HomeController extends StateNotifier<HomeState> {
     _dwellTimer = null;
     _previewDebounceTimer?.cancel();
     _previewDebounceTimer = null;
-    _stopProgressTimer();
 
     final switchingDrama = state.current?.id != card.id;
     final autoPlay = _ref.read(settingsProvider).homeAutoPlay;
@@ -499,21 +473,9 @@ class HomeController extends StateNotifier<HomeState> {
         unawaited(_player.pause());
       }
       if (autoPlay) _setPreviewTransitioning(true);
-      final outgoing = state.current;
-      if (outgoing != null) {
-        unawaited(
-          _writeHistory(
-            outgoing,
-            _snapshot,
-            _previewEpisodeId ?? outgoing.firstEpisodeId,
-            _previewEpisodeNumber,
-          ),
-        );
-      }
     }
 
     _previewEpisodeId = null;
-    _previewEpisodeNumber = 1;
     _publish(
       state.copyWith(
         index: target,
@@ -530,7 +492,6 @@ class HomeController extends StateNotifier<HomeState> {
     if (_disposed || generation != _previewGeneration) return;
     var activeResume = localResume;
     _previewEpisodeId = activeResume?.episodeId ?? card.firstEpisodeId;
-    _previewEpisodeNumber = activeResume?.episodeIndex ?? 1;
     _publish(
       state.copyWith(resume: activeResume, clearResume: activeResume == null),
     );
@@ -621,7 +582,6 @@ class HomeController extends StateNotifier<HomeState> {
     if (_disposed || generation != _previewGeneration) return best;
     if (best != null && best != state.resume) {
       _previewEpisodeId = best.episodeId;
-      _previewEpisodeNumber = best.episodeIndex;
       _publish(state.copyWith(resume: best));
     }
     return best;
@@ -751,24 +711,12 @@ class HomeController extends StateNotifier<HomeState> {
   }
 
   void _onSnapshot(PlayerSnapshot snapshot) {
-    _snapshot = snapshot;
     if (_disposed) return;
     _publish(state.copyWith(playerState: snapshot.state));
-    switch (snapshot.state) {
-      case PlayerLifecycle.playing:
-        _startProgressTimer();
-      case PlayerLifecycle.paused:
-        _stopProgressTimer();
-        unawaited(_saveCurrentProgress());
-      case PlayerLifecycle.completed:
-        _stopProgressTimer();
-        unawaited(_handleCompleted());
-      case PlayerLifecycle.error:
-        _stopProgressTimer();
-      case PlayerLifecycle.loading:
-      case PlayerLifecycle.buffering:
-      case PlayerLifecycle.idle:
-        _stopProgressTimer();
+    // The preview never persists progress; completion only chains the next
+    // episode so the hero card keeps playing.
+    if (snapshot.state == PlayerLifecycle.completed) {
+      unawaited(_handleCompleted());
     }
   }
 
@@ -776,10 +724,7 @@ class HomeController extends StateNotifier<HomeState> {
     final card = state.current;
     if (card == null) return;
     final settings = _ref.read(settingsProvider);
-    if (!settings.autoNextEpisode) {
-      await _saveCurrentProgress();
-      return;
-    }
+    if (!settings.autoNextEpisode) return;
     final generation = _previewGeneration;
     final playingEpisodeId = _previewEpisodeId;
     SeriesDetailDto detail;
@@ -797,10 +742,7 @@ class HomeController extends StateNotifier<HomeState> {
         break;
       }
     }
-    if (nextEpisode == null) {
-      await _saveCurrentProgress();
-      return;
-    }
+    if (nextEpisode == null) return;
     final probe = await _probe();
     if (_disposed || generation != _previewGeneration) return;
     ActiveStreamDto? stream;
@@ -822,77 +764,9 @@ class HomeController extends StateNotifier<HomeState> {
     final previous = _activeStream;
     _activeStream = (token: stream.token, url: stream.localUrl);
     _previewEpisodeId = nextEpisode.id;
-    _previewEpisodeNumber = nextEpisode.number;
     if (previous != null) unawaited(_stopStream(previous.token));
     _publish(state.copyWith(previewOpened: true));
     await _player.open(stream.localUrl, autoPlay: true);
-  }
-
-  // ---------------------------------------------------------------------------
-  // Progress
-  // ---------------------------------------------------------------------------
-
-  /// Writes the current checkpoint, e.g. right before navigating away.
-  Future<void> flushProgress() => _saveCurrentProgress();
-
-  Future<void> _saveCurrentProgress() async {
-    final card = state.current;
-    if (card == null) return;
-    await _writeHistory(
-      card,
-      _snapshot,
-      _previewEpisodeId ?? card.firstEpisodeId,
-      _previewEpisodeNumber,
-    );
-  }
-
-  /// Only a ready picture may write: loading, idle and failed streams never do.
-  static bool _playbackReady(PlayerSnapshot snapshot) {
-    final playing =
-        snapshot.state == PlayerLifecycle.playing ||
-        snapshot.state == PlayerLifecycle.paused ||
-        snapshot.state == PlayerLifecycle.buffering ||
-        snapshot.state == PlayerLifecycle.completed;
-    return playing &&
-        snapshot.duration > Duration.zero &&
-        snapshot.position > Duration.zero;
-  }
-
-  Future<void> _writeHistory(
-    SeriesCardDto card,
-    PlayerSnapshot snapshot,
-    String? episodeId,
-    int episodeNumber,
-  ) async {
-    if (!_playbackReady(snapshot)) return;
-    final resolvedEpisode = episodeId ?? card.firstEpisodeId;
-    if (resolvedEpisode == null || resolvedEpisode.isEmpty) return;
-    try {
-      await _database.saveHistory(
-        seriesId: card.id,
-        title: card.title,
-        coverUrl: card.coverUrl,
-        episodeId: resolvedEpisode,
-        episodeIndex: episodeNumber,
-        positionMs: snapshot.position.inMilliseconds,
-        durationMs: snapshot.duration.inMilliseconds,
-        totalEpisodes: card.episodeCount,
-      );
-    } catch (_) {
-      return;
-    }
-  }
-
-  void _startProgressTimer() {
-    if (_disposed || _progressTimer != null) return;
-    _progressTimer = Timer.periodic(progressInterval, (_) {
-      unawaited(_saveCurrentProgress());
-    });
-  }
-
-  void _stopProgressTimer() {
-    _progressTimer?.cancel();
-    _progressTimer = null;
   }
 }
 

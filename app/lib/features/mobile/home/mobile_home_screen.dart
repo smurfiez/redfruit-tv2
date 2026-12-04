@@ -179,36 +179,30 @@ class _MobileHomeScreenState extends ConsumerState<MobileHomeScreen>
     _pageController.jumpToPage(next.index);
   }
 
-  Future<void> _openPlayer(
-    SeriesCardDto card, {
-    String? episodeId,
-    int? startMs,
-  }) async {
+  void _openPlayer(SeriesCardDto card, {String? episodeId, int? startMs}) {
     final target = episodeId ?? card.firstEpisodeId;
     if (target == null || target.isEmpty) {
       _openDetails(card);
       return;
     }
-    await _controller.flushProgress();
-    if (!mounted) return;
     final query = startMs == null ? '' : '?startMs=$startMs';
     context.push('/player/${card.id}/$target$query');
   }
 
-  Future<void> _openPrimary() async {
+  void _openPrimary() {
     final state = ref.read(homeControllerProvider);
     final card = state.current;
     if (card == null) return;
     final resume = state.resume;
     if (resume != null) {
-      await _openPlayer(
+      _openPlayer(
         card,
         episodeId: resume.episodeId,
         startMs: resume.positionMs,
       );
       return;
     }
-    await _openPlayer(card);
+    _openPlayer(card);
   }
 
   void _openDetails(SeriesCardDto card) {
@@ -250,7 +244,7 @@ class _MobileHomeScreenState extends ConsumerState<MobileHomeScreen>
             controller: controller,
             onSelect: (String episodeId) {
               Navigator.of(sheetContext).pop();
-              unawaited(_openPlayer(card, episodeId: episodeId));
+              _openPlayer(card, episodeId: episodeId);
             },
           ),
     );
@@ -332,7 +326,7 @@ class _MobileHomeScreenState extends ConsumerState<MobileHomeScreen>
                 l10n: l10n,
                 onTap: () => unawaited(_controller.togglePreviewPlayPause()),
                 onToggleSynopsis: _toggleSynopsis,
-                onWatch: () => unawaited(_openPrimary()),
+                onWatch: _openPrimary,
                 onFavorite: () => _toggleFavorite(page),
                 onEpisodes: () => unawaited(_openEpisodes(page)),
                 onDetails: () => _openDetails(page),

@@ -370,18 +370,83 @@ void main() {
     await tester.pump();
     await harness.advance(tester, const Duration(seconds: 6));
 
-    final beforeDispose = database.saveCount;
-    expect(beforeDispose, greaterThan(0));
-
     await harness.show(tester, const SizedBox.shrink());
-    final afterDispose = database.saveCount;
-    expect(afterDispose, greaterThanOrEqualTo(beforeDispose));
-
     await harness.advance(tester, const Duration(seconds: 8));
 
-    expect(database.saveCount, afterDispose);
+    // A preview that was playing before dispose must never leave a row behind.
+    expect(database.saveCount, 0);
+    expect(await database.history(), isEmpty);
     expect(tester.takeException(), isNull);
-    expect((await harness.database.history()).length, 1);
+  });
+
+  testWidgets('home_browsing_never_writes_history', (tester) async {
+    final database = _CountingDatabase();
+    final harness = TestHarness(database: database);
+    await harness.pump(tester, const HomeScreen());
+
+    // The autoplay preview reports a real position, which is every condition
+    // the old checkpoint path needed to persist a row.
+    const playing = PlayerSnapshot(
+      state: PlayerLifecycle.playing,
+      position: Duration(seconds: 12),
+      duration: Duration(seconds: 60),
+    );
+    harness.player.emit(playing);
+    await tester.pump();
+    await harness.advance(tester, const Duration(seconds: 6));
+
+    // Switching dramas twice used to checkpoint each outgoing drama.
+    await harness.press(tester, LogicalKeyboardKey.arrowRight);
+    harness.player.emit(playing);
+    await tester.pump();
+    await harness.advance(tester, const Duration(seconds: 6));
+
+    await harness.press(tester, LogicalKeyboardKey.arrowRight);
+    harness.player.emit(playing);
+    await tester.pump();
+    await harness.advance(tester, const Duration(seconds: 6));
+
+    // A feed refresh checkpointed the focused drama too.
+    await harness.press(tester, LogicalKeyboardKey.arrowDown);
+    harness.player.emit(playing);
+    await tester.pump();
+    await harness.advance(tester, const Duration(seconds: 6));
+
+    // Disposing used to write the final checkpoint.
+    await harness.show(tester, const SizedBox.shrink());
+    await harness.advance(tester, const Duration(seconds: 8));
+
+    expect(database.saveCount, 0);
+    expect(await database.history(), isEmpty);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('home_completed_auto_next_writes_no_history', (tester) async {
+    final database = _CountingDatabase();
+    final harness = TestHarness(database: database);
+    await harness.pump(tester, const HomeScreen());
+
+    final opensBefore = harness.player.opens.length;
+    // End of the first preview: auto-next must still chain episode 2…
+    harness.player.emit(
+      const PlayerSnapshot(
+        state: PlayerLifecycle.completed,
+        position: Duration(seconds: 60),
+        duration: Duration(seconds: 60),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(
+      harness.bridge.callsTo('start_stream_proxy').last.args['videoId'],
+      's1-e2',
+    );
+    expect(harness.player.opens.length, greaterThan(opensBefore));
+
+    // …while the completion still records nothing.
+    expect(database.saveCount, 0);
+    expect(await database.history(), isEmpty);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('home_detach_pauses_active_playback', (tester) async {

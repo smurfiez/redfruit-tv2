@@ -145,7 +145,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     final card = state.current;
     if (card == null) return;
     // The hero press never waits for the preview player: OK always navigates.
-    unawaited(_controller.flushProgress());
     final resume = state.resume;
     if (resume != null) {
       context.push(
