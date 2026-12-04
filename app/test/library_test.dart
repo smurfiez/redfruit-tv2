@@ -3,7 +3,9 @@
 // the Local shelf until the user picks Account; history renders as poster cards.
 
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
 import 'package:redfruit_tv/bridge/dto.dart';
 import 'package:redfruit_tv/core/fake_bridge.dart';
 import 'package:redfruit_tv/core/playback_target.dart';
@@ -79,6 +81,21 @@ FakeBridge _threeEpisodeBridge() => _EmptyDeadIdBridge(
   },
 );
 
+/// Runs the phone-remote path ([openSeriesOnTv]) inside the pumped app, so the
+/// real router captures whatever the resume resolution decided.
+class _PhonePickButton extends ConsumerWidget {
+  const _PhonePickButton(this.pick);
+
+  final PhoneInputPickDto pick;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) => TextButton(
+    onPressed: () =>
+        openSeriesOnTv(ref: ref, router: GoRouter.of(context), pick: pick),
+    child: const Text('phone-pick'),
+  );
+}
+
 void main() {
   test('library_controller_stays_local_until_the_user_selects_account', () async {
     final FakeBridge bridge = FakeBridge();
@@ -122,7 +139,7 @@ void main() {
         title: 'Fake Drama One',
         coverUrl: 'https://cdn.test/s1.jpg',
         episodeId: 's1-e2',
-        episodeIndex: 2,
+        episodeIndex: 1,
         positionMs: 5000,
         durationMs: 60000,
         totalEpisodes: 3,
@@ -142,12 +159,114 @@ void main() {
       expect(target.startMs, 5000);
 
       // The repair sticks: the dead row is gone and the canonical row kept the
-      // resumed position.
+      // resumed position. The stored index was 1, so only adopting the healed
+      // episode's own number can make it 2.
       final LocalHistoryData row = (await database.history()).single;
       expect(row.seriesId, 's1');
       expect(row.episodeId, 's1-e2');
       expect(row.episodeIndex, 2);
       expect(row.positionMs, 5000);
+      expect(
+        row.durationMs,
+        60000,
+        reason: 'rewriting the series id must preserve the duration',
+      );
+    },
+  );
+
+  test(
+    'healing_never_stores_the_vendors_missing_episode_number',
+    () async {
+      // A vendor episode row with neither `vid_index` nor `number` arrives as
+      // 0 (`catalog/detail.rs` defaults it). §2.3 reserves 0 for legacy rows,
+      // so repairing a dead series id must keep the number the row had.
+      final FakeBridge bridge = _EmptyDeadIdBridge(
+        episodes: <String, List<EpisodeRefDto>>{
+          ...FakeBridge.defaultEpisodes(),
+          's1': const <EpisodeRefDto>[
+            EpisodeRefDto(
+              id: 's1-e1',
+              number: 1,
+              title: 'Episode 1',
+              durationMs: 60000,
+            ),
+            EpisodeRefDto(
+              id: 's1-e2',
+              number: 0,
+              title: 'Episode 2',
+              durationMs: 60000,
+            ),
+          ],
+        },
+      );
+      final AppDatabase database = AppDatabase.memory();
+      addTearDown(database.close);
+      await database.saveHistory(
+        seriesId: 'dead-1',
+        title: 'Fake Drama One',
+        coverUrl: 'https://cdn.test/s1.jpg',
+        episodeId: 's1-e2',
+        episodeIndex: 2,
+        positionMs: 5000,
+        durationMs: 60000,
+        totalEpisodes: 2,
+      );
+
+      await resolvePlaybackTarget(
+        bridge: bridge,
+        database: database,
+        credentialsJson: null,
+        seriesId: 'dead-1',
+        title: 'Fake Drama One',
+        episodeId: 's1-e2',
+      );
+
+      final LocalHistoryData row = (await database.history()).single;
+      expect(row.seriesId, 's1');
+      expect(row.episodeId, 's1-e2');
+      expect(row.episodeIndex, 2);
+    },
+  );
+
+  test(
+    'healing_a_series_id_never_relabels_another_episode',
+    () async {
+      // The single local row is found, belongs to episode 3, and its series id
+      // is dead. Resolving episode 2 must repair the series id without moving
+      // this resume point onto the episode being tapped.
+      final FakeBridge bridge = _threeEpisodeBridge();
+      final AppDatabase database = AppDatabase.memory();
+      addTearDown(database.close);
+      await database.saveHistory(
+        seriesId: 'dead-1',
+        title: 'Fake Drama One',
+        coverUrl: 'https://cdn.test/s1.jpg',
+        episodeId: 's1-e3',
+        episodeIndex: 3,
+        positionMs: 9000,
+        durationMs: 60000,
+        totalEpisodes: 3,
+      );
+
+      final PlaybackTarget target = await resolvePlaybackTarget(
+        bridge: bridge,
+        database: database,
+        credentialsJson: null,
+        seriesId: 'dead-1',
+        title: 'Fake Drama One',
+        episodeId: 's1-e2',
+      );
+
+      expect(target.seriesId, 's1');
+      expect(target.episodeId, 's1-e2');
+      expect(target.startMs, 9000);
+
+      // The row was healed but still describes episode 3 at 9 s.
+      final LocalHistoryData row = (await database.history()).single;
+      expect(row.seriesId, 's1');
+      expect(row.episodeId, 's1-e3');
+      expect(row.episodeIndex, 3);
+      expect(row.positionMs, 9000);
     },
   );
 
@@ -256,6 +375,132 @@ void main() {
       reason: 'the cloud row is newer than the local row',
     );
   });
+
+  test('cloud_history_duplicates_resolve_to_the_newest_row', () async {
+    // Cloud history keeps one row per vendor id, so the same drama can appear
+    // twice. The stale duplicate must never decide the resume point: here it is
+    // older than the local row (which would then look newer) while the newest
+    // duplicate is newer than it.
+    final FakeBridge bridge = _threeEpisodeBridge();
+    final AppDatabase database = AppDatabase.memory();
+    addTearDown(database.close);
+    await database.saveHistory(
+      seriesId: 's1',
+      title: 'Fake Drama One',
+      coverUrl: 'https://cdn.test/s1.jpg',
+      episodeId: 's1-e1',
+      episodeIndex: 1,
+      positionMs: 10000,
+      durationMs: 60000,
+      totalEpisodes: 3,
+      updatedAtMs: 5000,
+    );
+    bridge.history.addAll(const <CloudProgressDto>[
+      CloudProgressDto(
+        seriesId: 's1',
+        episodeId: 's1-e3',
+        vidIndex: 2,
+        currentPlayMs: 9000,
+        totalMs: 60000,
+        progressRate: 0.15,
+        readTimestampMs: 1000,
+        title: 'Fake Drama One',
+        coverUrl: 'https://cdn.test/s1.jpg',
+      ),
+      CloudProgressDto(
+        seriesId: 's1',
+        episodeId: 's1-e2',
+        vidIndex: 1,
+        currentPlayMs: 42000,
+        totalMs: 60000,
+        progressRate: 0.7,
+        readTimestampMs: 9000,
+        title: 'Fake Drama One',
+        coverUrl: 'https://cdn.test/s1.jpg',
+      ),
+    ]);
+
+    final PlaybackTarget target = await resolvePlaybackTarget(
+      bridge: bridge,
+      database: database,
+      credentialsJson: '{"cookie":"sessionid=test"}',
+      seriesId: 's1',
+      title: 'Fake Drama One',
+      episodeId: 's1-e1',
+    );
+
+    expect(target.seriesId, 's1');
+    expect(
+      target.startMs,
+      42000,
+      reason: 'the newest duplicate decides, not the first row in the list',
+    );
+  });
+
+  testWidgets(
+    'cloud_history_duplicates_resume_the_newest_episode',
+    (WidgetTester tester) async {
+      // Same duplicates, resolved through the phone-remote path, so the episode
+      // choice (not just the position) is pinned: the stale first row points at
+      // episode 3, the newest at episode 2.
+      final FakeBridge bridge = _threeEpisodeBridge();
+      final h = TestHarness(
+        bridge: bridge,
+        secureStore: InMemorySecureStore('cookie=fake-session'),
+      );
+      await h.database.saveHistory(
+        seriesId: 's1',
+        title: 'Fake Drama One',
+        coverUrl: 'https://cdn.test/s1.jpg',
+        episodeId: 's1-e1',
+        episodeIndex: 1,
+        positionMs: 10000,
+        durationMs: 60000,
+        totalEpisodes: 3,
+        updatedAtMs: 5000,
+      );
+      bridge.history.addAll(const <CloudProgressDto>[
+        CloudProgressDto(
+          seriesId: 's1',
+          episodeId: 's1-e3',
+          vidIndex: 2,
+          currentPlayMs: 9000,
+          totalMs: 60000,
+          progressRate: 0.15,
+          readTimestampMs: 1000,
+          title: 'Fake Drama One',
+          coverUrl: 'https://cdn.test/s1.jpg',
+        ),
+        CloudProgressDto(
+          seriesId: 's1',
+          episodeId: 's1-e2',
+          vidIndex: 1,
+          currentPlayMs: 42000,
+          totalMs: 60000,
+          progressRate: 0.7,
+          readTimestampMs: 9000,
+          title: 'Fake Drama One',
+          coverUrl: 'https://cdn.test/s1.jpg',
+        ),
+      ]);
+
+      await h.pump(
+        tester,
+        const _PhonePickButton(
+          PhoneInputPickDto(
+            seriesId: 's1',
+            title: 'Fake Drama One',
+            firstEpisodeId: 's1-e1',
+          ),
+        ),
+      );
+      await tester.tap(find.text('phone-pick'));
+      await tester.pumpAndSettle();
+
+      expect(h.lastPath, '/player/s1/s1-e2');
+      expect(h.lastQuery['startMs'], '42000');
+    },
+  );
 
   testWidgets(
     'library_stays_local_on_signin_and_keeps_the_tabs_separate',

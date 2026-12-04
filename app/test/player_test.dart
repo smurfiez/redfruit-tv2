@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:redfruit_tv/bridge/dto.dart';
 import 'package:redfruit_tv/core/bridge.dart';
 import 'package:redfruit_tv/core/fake_bridge.dart';
 import 'package:redfruit_tv/core/player/fake_player_controller.dart';
@@ -1284,4 +1285,65 @@ void main() {
     // all while signed out.
     expect(h.bridge.uploadedProgress, isNull);
   });
+
+  testWidgets(
+    'save_progress_falls_back_to_the_index_when_the_episode_has_no_number',
+    (WidgetTester tester) async {
+      // The vendor can ship a row with neither `vid_index` nor `number`; the
+      // engine defaults that row's number to 0 (catalog/detail.rs). A local
+      // history row must still hold the 1-based display number.
+      final FakeBridge bridge = FakeBridge(
+        episodes: <String, List<EpisodeRefDto>>{
+          ...FakeBridge.defaultEpisodes(),
+          's3': const <EpisodeRefDto>[
+            EpisodeRefDto(
+              id: 's3-e1',
+              number: 1,
+              title: 'Episode 1',
+              durationMs: 60000,
+            ),
+            EpisodeRefDto(
+              id: 's3-e2',
+              number: 2,
+              title: 'Episode 2',
+              durationMs: 60000,
+            ),
+            EpisodeRefDto(
+              id: 's3-e3',
+              number: 0,
+              title: 'Episode 3',
+              durationMs: 60000,
+            ),
+          ],
+        },
+      );
+      final h = TestHarness(bridge: bridge);
+      await h.pump(
+        tester,
+        const PlayerScreen(seriesId: 's3', episodeId: 's3-e3'),
+      );
+
+      h.player.emit(
+        const PlayerSnapshot(
+          state: PlayerLifecycle.playing,
+          position: Duration(seconds: 30),
+          duration: Duration(seconds: 60),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Pausing forces the local write.
+      h.player.emit(h.player.current.copyWith(state: PlayerLifecycle.paused));
+      await tester.pumpAndSettle();
+
+      final rows = await h.database.history();
+      expect(rows.single.episodeId, 's3-e3');
+      expect(
+        rows.single.episodeIndex,
+        3,
+        reason: 'the position in the list supplies the display number when '
+            'the episode carries none',
+      );
+    },
+  );
 }

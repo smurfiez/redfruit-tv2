@@ -1165,7 +1165,11 @@ class PlayerViewModel extends ChangeNotifier {
         title: detail.title,
         coverUrl: detail.coverUrl,
         episodeId: episode.id,
-        episodeIndex: episode.number,
+        // Display number: a vendor row with neither `vid_index` nor `number`
+        // arrives as 0, which would read back as "episode 1" forever.
+        episodeIndex: episode.number > 0
+            ? episode.number
+            : _state.episodeIndex + 1,
         positionMs: position.inMilliseconds,
         durationMs: duration.inMilliseconds,
         totalEpisodes: _state.totalEpisodes,

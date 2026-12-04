@@ -113,6 +113,10 @@ Future<PlaybackTarget> resolvePlaybackTarget({
     if (candidate != null && candidateDetail != null && healed != null) {
       resolvedSeriesId = candidate.id;
       if (local != null) {
+        // `local` may have been matched by title, so it can describe a
+        // different episode than the one being resolved. Repairing the series
+        // id must never attach this resume point to another episode.
+        final bool sameEpisode = local.episodeId == episodeId;
         await database.saveHistory(
           seriesId: candidate.id,
           title: candidateDetail.title.isNotEmpty
@@ -121,8 +125,14 @@ Future<PlaybackTarget> resolvePlaybackTarget({
           coverUrl: candidateDetail.coverUrl.isNotEmpty
               ? candidateDetail.coverUrl
               : local.coverUrl,
-          episodeId: healed.id,
-          episodeIndex: healed.number,
+          episodeId: sameEpisode ? healed.id : local.episodeId,
+          // Never store the vendor's "missing" number 0: §2.3 reserves it for
+          // legacy rows, so keep the number the row already had.
+          // Never store the vendor's "missing" number 0: §2.3 reserves it for
+          // legacy rows, so keep the number the row already had.
+          episodeIndex: sameEpisode && healed.number > 0
+              ? healed.number
+              : local.episodeIndex,
           positionMs: local.positionMs,
           durationMs: local.durationMs,
           totalEpisodes: candidateDetail.totalEpisodes > 0
@@ -263,16 +273,26 @@ Future<CloudProgressDto?> _cloudRow(
     final List<CloudProgressDto> rows = await bridge.cloudHistory(
       credentialsJson: credentialsJson,
     );
+    CloudProgressDto? exact;
     CloudProgressDto? titleMatch;
     for (final CloudProgressDto row in rows) {
-      if (row.seriesId == seriesId) return row;
-      if (titleMatch == null &&
-          normalized.isNotEmpty &&
+      if (row.seriesId == seriesId) {
+        // Cloud history can hold several rows for one drama; only the newest
+        // one may decide the resume point.
+        if (exact == null || row.readTimestampMs > exact.readTimestampMs) {
+          exact = row;
+        }
+        continue;
+      }
+      if (normalized.isNotEmpty &&
           normalizeHistoryTitle(row.title) == normalized) {
-        titleMatch = row;
+        if (titleMatch == null ||
+            row.readTimestampMs > titleMatch.readTimestampMs) {
+          titleMatch = row;
+        }
       }
     }
-    return titleMatch;
+    return exact ?? titleMatch;
   } catch (error) {
     debugPrint('redfruit: cloud history unavailable — $error');
   }
