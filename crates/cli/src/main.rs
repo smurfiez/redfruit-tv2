@@ -950,6 +950,11 @@ fn fetch_detail(series_id: &str) -> Result<redfruit_engine::SeriesDetail, String
         block_on(RequestScope::foreground().sign_and_fetch_with(&client, &url, None, &headers))
             .map_err(|e| e.to_string())?;
     let mut detail = detail_merge(&fetch.text).map_err(|e| e.to_string())?;
+    // `multi-detail` echoes a `series_id` that is not a valid `book_id`
+    // (book 7711774188112972825 → series_id 7712095600141862927 → empty
+    // detail). Every other surface keys on the book id, so the requested
+    // id wins.
+    detail.id = series_id.to_string();
     // The episode directory comes from the player read, not `multi-detail`.
     // Skipped against a mock upstream so tests stay offline.
     if detail.episodes.is_empty() && std::env::var("REDFRUIT_API_BASE").is_err() {

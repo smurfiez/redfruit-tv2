@@ -2096,6 +2096,11 @@ impl EngineApi for RealEngine {
                 )
                 .await?;
             let mut detail = detail_merge(&body).map_err(engine_error_to_anyhow)?;
+            // `multi-detail` echoes a `series_id` that is not a valid `book_id`
+            // (book 7711774188112972825 → series_id 7712095600141862927 → empty
+            // detail). Every other surface keys on the book id, so the requested
+            // id wins.
+            detail.id = series_id.clone();
             // `multi-detail` carries the metadata but not the episode directory.
             // The player's own read does, so fetch it when the list is empty.
             if detail.episodes.is_empty() {

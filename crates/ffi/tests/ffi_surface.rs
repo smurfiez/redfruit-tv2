@@ -818,7 +818,8 @@ async fn real_engine_fetches_and_parses_catalog_and_detail() {
     Mock::given(http_method("GET"))
         .and(path("/reading/bookapi/multi-detail/v1/"))
         .respond_with(ResponseTemplate::new(200).set_body_string(
-            r#"{"id":"1004","title":"Live Drama","total_episodes":1,"episodes":[{"id":"e1","number":1,"title":"One"}]}"#,
+            r#"{"id":"1004","series_id":"9999","title":"Live Drama","total_episodes":1,
+                "episodes":[{"id":"e1","number":1,"title":"One"}]}"#,
         ))
         .mount(&server)
         .await;
@@ -832,6 +833,7 @@ async fn real_engine_fetches_and_parses_catalog_and_detail() {
     let detail = engine.series_detail("1004".into()).await.expect("detail");
     assert_eq!(detail.title, "Live Drama");
     assert_eq!(detail.episodes.len(), 1);
+    assert_eq!(detail.id, "1004", "the requested book id is the identity");
 }
 
 #[tokio::test]
@@ -1031,7 +1033,8 @@ async fn series_detail_cache_hits_once_and_clears_on_reset_device_identity() {
     Mock::given(http_method("GET"))
         .and(path("/reading/bookapi/multi-detail/v1/"))
         .respond_with(ResponseTemplate::new(200).set_body_string(
-            r#"{"id":"1004","title":"Live Drama","total_episodes":1,"episodes":[{"id":"e1","number":1,"title":"One"}]}"#,
+            r#"{"id":"1004","series_id":"9999","title":"Live Drama","total_episodes":1,
+                "episodes":[{"id":"e1","number":1,"title":"One"}]}"#,
         ))
         .mount(&server)
         .await;
@@ -1056,6 +1059,8 @@ async fn series_detail_cache_hits_once_and_clears_on_reset_device_identity() {
         .await
         .expect("cached detail");
     assert_eq!(first, second);
+    assert_eq!(first.id, "1004", "the requested book id is the identity");
+    assert_eq!(second.id, "1004", "the cached detail keeps the book id");
 
     let detail_hits = |reqs: Vec<wiremock::Request>| {
         reqs.into_iter()
@@ -1073,6 +1078,7 @@ async fn series_detail_cache_hits_once_and_clears_on_reset_device_identity() {
         .await
         .expect("refetched detail");
     assert_eq!(first, third);
+    assert_eq!(third.id, "1004", "the refetched detail keeps the book id");
     assert_eq!(
         2,
         detail_hits(server.received_requests().await.expect("requests"))
