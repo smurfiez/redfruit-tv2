@@ -129,7 +129,14 @@ abstract class Bridge {
 
   Future<PhoneInputSessionDto> startPhoneInput({required String lanIpv4});
 
-  Future<String?> pollPhoneInput({required String token});
+  Future<PhoneInputPollDto?> pollPhoneInput({required String token});
+
+  Future<bool> publishPhoneResults({
+    required String token,
+    required int seq,
+    required List<PhoneResultItemDto> items,
+    String? error,
+  });
 
   Future<void> stopPhoneInput();
 
@@ -365,8 +372,21 @@ class FfiBridge implements Bridge {
       ffi.startPhoneInput(lanIpv4: lanIpv4);
 
   @override
-  Future<String?> pollPhoneInput({required String token}) =>
+  Future<PhoneInputPollDto?> pollPhoneInput({required String token}) =>
       ffi.pollPhoneInput(token: token);
+
+  @override
+  Future<bool> publishPhoneResults({
+    required String token,
+    required int seq,
+    required List<PhoneResultItemDto> items,
+    String? error,
+  }) => ffi.publishPhoneResults(
+    token: token,
+    seq: seq,
+    items: items,
+    error: error,
+  );
 
   @override
   Future<void> stopPhoneInput() => ffi.stopPhoneInput();

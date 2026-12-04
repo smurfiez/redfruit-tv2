@@ -116,10 +116,13 @@ class PhoneSearchReceiverController
     if (_disposed || _pollingNow) return;
     _pollingNow = true;
     try {
-      final String? answer = await _ref
+      final PhoneInputPollDto? poll = await _ref
           .read(bridgeProvider)
           .pollPhoneInput(token: token);
       if (_disposed) return;
+      // Compile shim for this task: only typed queries travel through the
+      // receiver; taps (`poll.pick`) are wired in the follow-up task.
+      final String? answer = poll?.query?.query;
       if (answer == null) return;
       final String trimmed = answer.trim();
       if (trimmed.isEmpty) return;

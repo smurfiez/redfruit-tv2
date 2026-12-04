@@ -3206,7 +3206,10 @@ impl EngineApi for RealEngine {
         })
     }
 
-    fn poll_phone_input(&self, token: String) -> BoxFuture<'_, anyhow::Result<Option<String>>> {
+    fn poll_phone_input(
+        &self,
+        token: String,
+    ) -> BoxFuture<'_, anyhow::Result<Option<PhoneInputPollDto>>> {
         Box::pin(async move {
             let slot = self.phone.lock().await;
             let session = slot.as_ref().context("no phone input session")?;
@@ -3215,6 +3218,22 @@ impl EngineApi for RealEngine {
             }
             Ok(session.poll())
         })
+    }
+
+    fn publish_phone_results(
+        &self,
+        token: String,
+        seq: u32,
+        items: Vec<PhoneResultItemDto>,
+        error: Option<String>,
+    ) -> BoxFuture<'_, anyhow::Result<bool>> {
+        Box::pin(async move {
+            let slot = self.phone.lock().await;
+            let session = slot.as_ref().context("no phone input session")?;
+            if session.token != token {
+                bail!("phone input token does not match the active session");
+            }
+            Ok(session.publish_results(seq, items, error).await)        })
     }
 
     fn stop_phone_input(&self) -> BoxFuture<'_, anyhow::Result<()>> {

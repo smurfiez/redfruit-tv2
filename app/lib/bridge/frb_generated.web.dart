@@ -52,6 +52,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   CloudProgressDto dco_decode_box_autoadd_cloud_progress_dto(dynamic raw);
 
   @protected
+  PhoneInputPickDto dco_decode_box_autoadd_phone_input_pick_dto(dynamic raw);
+
+  @protected
+  PhoneInputPollDto dco_decode_box_autoadd_phone_input_poll_dto(dynamic raw);
+
+  @protected
+  PhoneInputQueryDto dco_decode_box_autoadd_phone_input_query_dto(dynamic raw);
+
+  @protected
   ProducerInfoDto dco_decode_box_autoadd_producer_info_dto(dynamic raw);
 
   @protected
@@ -143,6 +152,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<EpisodeRefDto> dco_decode_list_episode_ref_dto(dynamic raw);
 
   @protected
+  List<PhoneResultItemDto> dco_decode_list_phone_result_item_dto(dynamic raw);
+
+  @protected
   Uint8List dco_decode_list_prim_u_8_strict(dynamic raw);
 
   @protected
@@ -167,13 +179,40 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   String? dco_decode_opt_String(dynamic raw);
 
   @protected
+  PhoneInputPickDto? dco_decode_opt_box_autoadd_phone_input_pick_dto(
+    dynamic raw,
+  );
+
+  @protected
+  PhoneInputPollDto? dco_decode_opt_box_autoadd_phone_input_poll_dto(
+    dynamic raw,
+  );
+
+  @protected
+  PhoneInputQueryDto? dco_decode_opt_box_autoadd_phone_input_query_dto(
+    dynamic raw,
+  );
+
+  @protected
   ProducerInfoDto? dco_decode_opt_box_autoadd_producer_info_dto(dynamic raw);
 
   @protected
   int? dco_decode_opt_box_autoadd_u_32(dynamic raw);
 
   @protected
+  PhoneInputPickDto dco_decode_phone_input_pick_dto(dynamic raw);
+
+  @protected
+  PhoneInputPollDto dco_decode_phone_input_poll_dto(dynamic raw);
+
+  @protected
+  PhoneInputQueryDto dco_decode_phone_input_query_dto(dynamic raw);
+
+  @protected
   PhoneInputSessionDto dco_decode_phone_input_session_dto(dynamic raw);
+
+  @protected
+  PhoneResultItemDto dco_decode_phone_result_item_dto(dynamic raw);
 
   @protected
   ProducerInfoDto dco_decode_producer_info_dto(dynamic raw);
@@ -251,6 +290,21 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   CloudProgressDto sse_decode_box_autoadd_cloud_progress_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  PhoneInputPickDto sse_decode_box_autoadd_phone_input_pick_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  PhoneInputPollDto sse_decode_box_autoadd_phone_input_poll_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  PhoneInputQueryDto sse_decode_box_autoadd_phone_input_query_dto(
     SseDeserializer deserializer,
   );
 
@@ -360,6 +414,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<PhoneResultItemDto> sse_decode_list_phone_result_item_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   Uint8List sse_decode_list_prim_u_8_strict(SseDeserializer deserializer);
 
   @protected
@@ -394,6 +453,21 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   String? sse_decode_opt_String(SseDeserializer deserializer);
 
   @protected
+  PhoneInputPickDto? sse_decode_opt_box_autoadd_phone_input_pick_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  PhoneInputPollDto? sse_decode_opt_box_autoadd_phone_input_poll_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  PhoneInputQueryDto? sse_decode_opt_box_autoadd_phone_input_query_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   ProducerInfoDto? sse_decode_opt_box_autoadd_producer_info_dto(
     SseDeserializer deserializer,
   );
@@ -402,7 +476,27 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   int? sse_decode_opt_box_autoadd_u_32(SseDeserializer deserializer);
 
   @protected
+  PhoneInputPickDto sse_decode_phone_input_pick_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  PhoneInputPollDto sse_decode_phone_input_poll_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  PhoneInputQueryDto sse_decode_phone_input_query_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   PhoneInputSessionDto sse_decode_phone_input_session_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  PhoneResultItemDto sse_decode_phone_result_item_dto(
     SseDeserializer deserializer,
   );
 
@@ -492,6 +586,24 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_cloud_progress_dto(
     CloudProgressDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_phone_input_pick_dto(
+    PhoneInputPickDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_phone_input_poll_dto(
+    PhoneInputPollDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_phone_input_query_dto(
+    PhoneInputQueryDto self,
     SseSerializer serializer,
   );
 
@@ -637,6 +749,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_phone_result_item_dto(
+    List<PhoneResultItemDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_prim_u_8_strict(
     Uint8List self,
     SseSerializer serializer,
@@ -679,6 +797,24 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_opt_String(String? self, SseSerializer serializer);
 
   @protected
+  void sse_encode_opt_box_autoadd_phone_input_pick_dto(
+    PhoneInputPickDto? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_phone_input_poll_dto(
+    PhoneInputPollDto? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_phone_input_query_dto(
+    PhoneInputQueryDto? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_box_autoadd_producer_info_dto(
     ProducerInfoDto? self,
     SseSerializer serializer,
@@ -688,8 +824,32 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_opt_box_autoadd_u_32(int? self, SseSerializer serializer);
 
   @protected
+  void sse_encode_phone_input_pick_dto(
+    PhoneInputPickDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_phone_input_poll_dto(
+    PhoneInputPollDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_phone_input_query_dto(
+    PhoneInputQueryDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_phone_input_session_dto(
     PhoneInputSessionDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_phone_result_item_dto(
+    PhoneResultItemDto self,
     SseSerializer serializer,
   );
 

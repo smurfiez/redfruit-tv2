@@ -78,16 +78,35 @@ async fn get_search_returns_form_with_submit_only_fetch_hook() {
     assert!(html.contains("type=\"search\""));
     assert!(html.contains(&format!("maxlength=\"{MAX_QUERY_CHARS}\"")));
     assert!(html.contains("action=\"/search/submit\""), "static submit path");
-    assert!(html.contains("addEventListener('submit'"), "submit-only handler");
-    assert!(!html.contains("addEventListener('input'"), "no typing auto-send");
+    assert!(html.contains("addEventListener('submit'"), "submit handler");
+    assert!(
+        html.contains("addEventListener('input'"),
+        "debounced typing auto-search"
+    );
+    assert!(html.contains("350"), "350 ms input debounce");
     assert!(html.contains("fetch('/search/submit'"), "fetch hook");
     assert!(html.contains("X-Requested-With"), "fetch marker header");
     assert!(html.contains("id=\"status\""), "inline status pill");
     assert!(html.contains("autofocus") && html.contains("prefers-color-scheme"));
+    assert!(html.contains("id=\"results\""), "results container");
+    assert!(html.contains("/search/results"), "results poll endpoint");
+    assert!(html.contains("/search/play"), "play endpoint");
+    assert!(
+        html.contains("Results appear here. Tap a series to play it on the TV."),
+        "empty-state copy"
+    );
+    assert!(html.contains("电视未响应") && html.contains("TV not responding"));
+    assert!(html.contains("' eps'"), "episode count label");
+    assert!(
+        !html.contains("only works while the phone-input panel is open"),
+        "the page is no longer bound to the TV panel"
+    );
+    assert!(!html.contains("页面仅在电视的手机输入窗口打开期间有效"));
+    assert!(!html.contains("innerHTML"), "vendor text is textContent-only");
 
     // No-JS fallback: the form comes back with an inline status, never a
     // dead-end page, and the query is still delivered.
-    let mut queries = session.subscribe();
+    let mut queries = session.subscribe_queries();
     let fallback = client()
         .post(format!("http://127.0.0.1:{}/search/submit", session.port()))
         .header("accept", "text/html")
@@ -111,7 +130,8 @@ async fn get_search_returns_form_with_submit_only_fetch_hook() {
         .await
         .expect("query broadcast")
         .expect("query value");
-    assert_eq!("dark comedy", delivered);
+    assert_eq!("dark comedy", delivered.query);
+    assert_eq!(1, delivered.seq);
 
     session.stop().await;
 }
@@ -119,7 +139,7 @@ async fn get_search_returns_form_with_submit_only_fetch_hook() {
 #[tokio::test]
 async fn fetch_submit_returns_json_and_delivers_query() {
     let session = start_phone_input("172.16.4.9").await.expect("session");
-    let mut queries = session.subscribe();
+    let mut queries = session.subscribe_queries();
     let response = client()
         .post(format!("http://127.0.0.1:{}/search/submit", session.port()))
         .header("x-requested-with", "fetch")
@@ -138,12 +158,16 @@ async fn fetch_submit_returns_json_and_delivers_query() {
             .expect("cache-control")
     );
     let body: serde_json::Value = response.json().await.expect("json body");
-    assert_eq!(serde_json::json!({ "ok": true, "query": "中文 剧" }), body);
+    assert_eq!(
+        serde_json::json!({ "ok": true, "query": "中文 剧", "seq": 1 }),
+        body
+    );
     let delivered = tokio::time::timeout(Duration::from_secs(2), queries.recv())
         .await
         .expect("query broadcast")
         .expect("query value");
-    assert_eq!("中文 剧", delivered);
+    assert_eq!("中文 剧", delivered.query);
+    assert_eq!(1, delivered.seq);
 
     // `Accept: application/json` alone selects JSON too.
     let accepted = client()
@@ -155,7 +179,10 @@ async fn fetch_submit_returns_json_and_delivers_query() {
         .expect("json submit");
     assert_eq!(200, accepted.status().as_u16());
     let value: serde_json::Value = accepted.json().await.expect("json body");
-    assert_eq!(serde_json::json!({ "ok": true, "query": "second" }), value);
+    assert_eq!(
+        serde_json::json!({ "ok": true, "query": "second", "seq": 2 }),
+        value
+    );
 
     session.stop().await;
 }
@@ -163,8 +190,8 @@ async fn fetch_submit_returns_json_and_delivers_query() {
 #[tokio::test]
 async fn sequential_submits_all_succeed_and_deliver_in_order() {
     let session = start_phone_input("192.168.50.2").await.expect("session");
-    let mut queries = session.subscribe();
-    for query in ["first", "second", "first"] {
+    let mut queries = session.subscribe_queries();
+    for (index, query) in ["first", "second", "first"].into_iter().enumerate() {
         let response = client()
             .post(format!("http://127.0.0.1:{}/search/submit", session.port()))
             .header("x-requested-with", "fetch")
@@ -174,14 +201,17 @@ async fn sequential_submits_all_succeed_and_deliver_in_order() {
             .expect("submit");
         assert_eq!(200, response.status().as_u16(), "{query}");
         let body: serde_json::Value = response.json().await.expect("json");
-        assert_eq!(serde_json::json!({ "ok": true, "query": query }), body);
+        assert_eq!(
+            serde_json::json!({ "ok": true, "query": query, "seq": index + 1 }),
+            body
+        );
     }
     for expected in ["first", "second", "first"] {
         let delivered = tokio::time::timeout(Duration::from_secs(2), queries.recv())
             .await
             .expect("query broadcast")
             .expect("query value");
-        assert_eq!(expected, delivered);
+        assert_eq!(expected, delivered.query);
     }
     session.stop().await;
 }
@@ -189,7 +219,7 @@ async fn sequential_submits_all_succeed_and_deliver_in_order() {
 #[tokio::test]
 async fn cross_origin_submit_is_forbidden() {
     let session = start_phone_input("192.168.1.77").await.expect("session");
-    let mut queries = session.subscribe();
+    let mut queries = session.subscribe_queries();
     let response = client()
         .post(format!("http://127.0.0.1:{}/search/submit", session.port()))
         .header("origin", "http://evil.example")

@@ -36,7 +36,7 @@ class FakeBridge implements Bridge {
     Map<String, RankSelectorDto>? rankSelectors,
     List<DiscoverFilterGroupDto>? discoverFilterGroups,
     List<String> qrStates = const <String>['pending', 'scanned', 'authorized'],
-    List<String?> phoneInputQueue = const <String?>[],
+    List<PhoneInputPollDto?> phoneInputQueue = const <PhoneInputPollDto?>[],
     this.delay = Duration.zero,
     this.deviceId = 'fake-device',
     this.cacheBytes = 0,
@@ -50,7 +50,7 @@ class FakeBridge implements Bridge {
         discoverFilterGroups =
             discoverFilterGroups ?? defaultDiscoverFilterGroups(),
         qrStates = List<String>.of(qrStates),
-        phoneInputQueue = List<String?>.of(phoneInputQueue),
+        phoneInputQueue = List<PhoneInputPollDto?>.of(phoneInputQueue),
         favorites = <String>{},
         reservations = <String>{},
         history = <CloudProgressDto>[];
@@ -84,7 +84,7 @@ class FakeBridge implements Bridge {
   final List<String> qrStates;
 
   /// One entry per `pollPhoneInput`; `null` entries model "nothing typed yet".
-  final List<String?> phoneInputQueue;
+  final List<PhoneInputPollDto?> phoneInputQueue;
 
   // -------------------------------------------------------------------------
   // Knobs
@@ -569,13 +569,30 @@ class FakeBridge implements Bridge {
       );
 
   @override
-  Future<String?> pollPhoneInput({required String token}) => _record(
+  Future<PhoneInputPollDto?> pollPhoneInput({required String token}) => _record(
     'poll_phone_input',
     <String, Object?>{'token': token},
     () {
       if (phoneInputStopped || phoneInputQueue.isEmpty) return null;
       return phoneInputQueue.removeAt(0);
     },
+  );
+
+  @override
+  Future<bool> publishPhoneResults({
+    required String token,
+    required int seq,
+    required List<PhoneResultItemDto> items,
+    String? error,
+  }) => _record(
+    'publish_phone_results',
+    <String, Object?>{
+      'token': token,
+      'seq': seq,
+      'items': items,
+      'error': error,
+    },
+    () => true,
   );
 
   @override
@@ -913,6 +930,7 @@ class FakeBridge implements Bridge {
     'image_proxy_url',
     'start_phone_input',
     'poll_phone_input',
+    'publish_phone_results',
     'stop_phone_input',
     'comments',
     'timed_danmaku',

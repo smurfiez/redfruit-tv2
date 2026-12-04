@@ -18,15 +18,17 @@ use axum::routing::get;
 use axum::Router;
 use redfruit_engine::local_srv::image_proxy::ImageCache;
 use redfruit_engine::local_srv::{
-    start_phone_input, stream_router, PhoneInputSession, StreamSlots,
+    start_phone_input, stream_router, PhoneInputSession, PhonePick, PhoneQuery, PhoneResultItem,
+    StreamSlots, IMAGE_REFERER,
 };
 use serde::Deserialize;
+
+use crate::dto::{
+    PhoneInputPickDto, PhoneInputPollDto, PhoneInputQueryDto, PhoneResultItemDto,
+};
 use tokio::net::TcpListener;
 use tokio::sync::{broadcast, oneshot};
 use tokio::sync::broadcast::error::TryRecvError;
-
-/// Referer the image CDN expects from the TV app.
-const IMAGE_REFERER: &str = "https://hongguoduanju.com/";
 
 /// A bound axum server that stops when its owner drops or calls [`Server::stop`].
 pub struct Server {
@@ -192,7 +194,8 @@ pub struct PhoneInput {
     /// bookmark keeps working across UI rebuilds.
     pub lan_ipv4: String,
     session: PhoneInputSession,
-    queries: Mutex<broadcast::Receiver<String>>,
+    queries: Mutex<broadcast::Receiver<PhoneQuery>>,
+    picks: Mutex<broadcast::Receiver<PhonePick>>,
 }
 
 impl PhoneInput {
@@ -201,34 +204,89 @@ impl PhoneInput {
         let session = start_phone_input(lan_ipv4)
             .await
             .map_err(|error| anyhow::anyhow!(error.to_string()))?;
-        let queries = Mutex::new(session.subscribe());
+        let queries = Mutex::new(session.subscribe_queries());
+        let picks = Mutex::new(session.subscribe_picks());
         Ok(Self {
             token: session.token().to_string(),
             url: session.url().to_string(),
             lan_ipv4: lan_ipv4.to_string(),
             session,
             queries,
+            picks,
         })
     }
 
-    /// Drain the channel and return the most recent query the phone submitted.
+    /// Drain both channels and return the most recent query and pick.
     ///
     /// A slow UI polls less often than a user types, so intermediate queries
     /// are dropped in favour of the latest one rather than replayed one per
-    /// frame. Lagged notifications are part of that drain, not an error.
-    pub fn poll(&self) -> Option<String> {
-        let Ok(mut queries) = self.queries.lock() else {
-            return None;
-        };
-        let mut latest = None;
-        loop {
-            match queries.try_recv() {
-                Ok(query) => latest = Some(query),
-                Err(TryRecvError::Empty | TryRecvError::Closed) => break,
-                Err(TryRecvError::Lagged(_)) => continue,
+    /// frame. The same holds for taps: only the newest pick matters. Lagged
+    /// notifications are part of that drain, not an error.
+    pub fn poll(&self) -> Option<PhoneInputPollDto> {
+        let query = match self.queries.lock() {
+            Ok(mut queries) => {
+                let mut latest = None;
+                loop {
+                    match queries.try_recv() {
+                        Ok(value) => latest = Some(value),
+                        Err(TryRecvError::Empty | TryRecvError::Closed) => break,
+                        Err(TryRecvError::Lagged(_)) => continue,
+                    }
+                }
+                latest
             }
+            Err(_) => None,
+        };
+        let pick = match self.picks.lock() {
+            Ok(mut picks) => {
+                let mut latest = None;
+                loop {
+                    match picks.try_recv() {
+                        Ok(value) => latest = Some(value),
+                        Err(TryRecvError::Empty | TryRecvError::Closed) => break,
+                        Err(TryRecvError::Lagged(_)) => continue,
+                    }
+                }
+                latest
+            }
+            Err(_) => None,
+        };
+        if query.is_none() && pick.is_none() {
+            return None;
         }
-        latest
+        Some(PhoneInputPollDto {
+            query: query.map(|PhoneQuery { seq, query }| PhoneInputQueryDto { seq, query }),
+            pick: pick.map(|PhonePick { series_id, title, first_episode_id }| {
+                PhoneInputPickDto {
+                    series_id,
+                    title,
+                    first_episode_id,
+                }
+            }),
+        })
+    }
+
+    /// Answer the phone page's outstanding query.
+    ///
+    /// Returns `false` when `seq` is stale: the phone has since started another
+    /// search, so these results belong to a keyword the user replaced.
+    pub async fn publish_results(
+        &self,
+        seq: u32,
+        items: Vec<PhoneResultItemDto>,
+        error: Option<String>,
+    ) -> bool {
+        let items = items
+            .into_iter()
+            .map(|item| PhoneResultItem {
+                series_id: item.series_id,
+                title: item.title,
+                cover_url: item.cover_url,
+                episode_count: item.episode_count,
+                first_episode_id: item.first_episode_id,
+            })
+            .collect();
+        self.session.publish_results(seq, items, error).await
     }
 
     pub async fn stop(self) {

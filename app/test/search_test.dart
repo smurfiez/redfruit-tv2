@@ -197,7 +197,13 @@ void main() {
     tester,
   ) async {
     final TestHarness h = TestHarness(
-      bridge: FakeBridge(phoneInputQueue: <String?>['fake variety']),
+      bridge: FakeBridge(
+        phoneInputQueue: <PhoneInputPollDto?>[
+          PhoneInputPollDto(
+            query: PhoneInputQueryDto(seq: 1, query: 'fake variety'),
+          ),
+        ],
+      ),
       extraOverrides: <Override>[
         lanIpv4Provider.overrideWith((Ref ref) async => '192.168.1.20'),
       ],
@@ -339,7 +345,13 @@ void main() {
 
   testWidgets('system_ime_mode_submit_button_and_phone_sync', (tester) async {
     final TestHarness h = TestHarness(
-      bridge: FakeBridge(phoneInputQueue: <String?>['fake variety']),
+      bridge: FakeBridge(
+        phoneInputQueue: <PhoneInputPollDto?>[
+          PhoneInputPollDto(
+            query: PhoneInputQueryDto(seq: 1, query: 'fake variety'),
+          ),
+        ],
+      ),
       preferences: <String, Object>{
         SettingsPersistence.searchUseSystemImeKey: true,
       },
@@ -542,7 +554,11 @@ void main() {
 
     // Queue the answer only after the starting route is verified: a 400 ms
     // poll can fire while the initial frames settle.
-    bridge.phoneInputQueue.add('  app phone hit  ');
+    bridge.phoneInputQueue.add(
+      PhoneInputPollDto(
+        query: PhoneInputQueryDto(seq: 1, query: '  app phone hit  '),
+      ),
+    );
     await tester.pump(const Duration(milliseconds: 450));
     await tester.pumpAndSettle();
 
@@ -563,7 +579,11 @@ void main() {
     await tester.pumpAndSettle();
     expect(container.read(routerProvider).state.uri.path, '/detail/s1');
 
-    bridge.phoneInputQueue.add('detail phone hit');
+    bridge.phoneInputQueue.add(
+      PhoneInputPollDto(
+        query: PhoneInputQueryDto(seq: 1, query: 'detail phone hit'),
+      ),
+    );
     await tester.pump(const Duration(milliseconds: 450));
     await tester.pumpAndSettle();
 

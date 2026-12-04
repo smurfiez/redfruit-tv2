@@ -342,10 +342,27 @@ impl EngineApi for FakeEngine {
         })
     }
 
-    fn poll_phone_input(&self, token: String) -> BoxFuture<'_, anyhow::Result<Option<String>>> {
-        method!(self, "poll_phone_input", |token| Some(format!(
-            "typed-{token}"
-        )))
+    fn poll_phone_input(
+        &self,
+        token: String,
+    ) -> BoxFuture<'_, anyhow::Result<Option<PhoneInputPollDto>>> {
+        method!(self, "poll_phone_input", |token| Some(PhoneInputPollDto {
+            query: Some(PhoneInputQueryDto {
+                seq: 1,
+                query: format!("typed-{token}"),
+            }),
+            pick: None,
+        }))
+    }
+
+    fn publish_phone_results(
+        &self,
+        token: String,
+        seq: u32,
+        items: Vec<PhoneResultItemDto>,
+        error: Option<String>,
+    ) -> BoxFuture<'_, anyhow::Result<bool>> {
+        method!(self, "publish_phone_results", |token, seq, items, error| true)
     }
 
     fn stop_phone_input(&self) -> BoxFuture<'_, anyhow::Result<()>> {
@@ -637,7 +654,25 @@ async fn every_typed_ffi_function_dispatches_through_the_seam() {
     let typed = api::poll_phone_input("phone-token".into())
         .await
         .expect("poll_phone_input");
-    assert_eq!(typed, Some("typed-phone-token".to_string()));
+    assert_eq!(
+        typed.expect("poll_phone_input").query.expect("query").query,
+        "typed-phone-token"
+    );
+    let published = api::publish_phone_results(
+        "phone-token".into(),
+        1,
+        vec![PhoneResultItemDto {
+            series_id: "s1".into(),
+            title: "Drama".into(),
+            cover_url: "https://cdn.test/s1.jpg".into(),
+            episode_count: 12,
+            first_episode_id: "s1-e1".into(),
+        }],
+        None,
+    )
+    .await
+    .expect("publish_phone_results");
+    assert!(published);
     api::stop_phone_input().await.expect("stop_phone_input");
 
     let comments = api::comments("s1".into(), "e1".into(), None)
@@ -738,6 +773,7 @@ async fn every_typed_ffi_function_dispatches_through_the_seam() {
             "image_proxy_url",
             "start_phone_input",
             "poll_phone_input",
+            "publish_phone_results",
             "stop_phone_input",
             "comments",
             "timed_danmaku",

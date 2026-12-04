@@ -157,6 +157,38 @@ pub struct PhoneInputSessionDto {
     pub url: String,
 }
 
+/// One query the phone submitted, tagged with the sequence its results carry.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct PhoneInputQueryDto {
+    pub seq: u32,
+    pub query: String,
+}
+
+/// One series the user tapped on the phone page.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct PhoneInputPickDto {
+    pub series_id: String,
+    pub title: String,
+    pub first_episode_id: String,
+}
+
+/// One poll answer: a typed query, a tapped pick, or both.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct PhoneInputPollDto {
+    pub query: Option<PhoneInputQueryDto>,
+    pub pick: Option<PhoneInputPickDto>,
+}
+
+/// One search result the TV answers back to the phone page.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct PhoneResultItemDto {
+    pub series_id: String,
+    pub title: String,
+    pub cover_url: String,
+    pub episode_count: u32,
+    pub first_episode_id: String,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct CommentDto {
     pub id: String,

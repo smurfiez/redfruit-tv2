@@ -212,9 +212,19 @@ pub async fn start_phone_input(lan_ipv4: String) -> anyhow::Result<PhoneInputSes
     engine().start_phone_input(lan_ipv4).await
 }
 
-pub async fn poll_phone_input(token: String) -> anyhow::Result<Option<String>> {
+pub async fn poll_phone_input(token: String) -> anyhow::Result<Option<PhoneInputPollDto>> {
     ensure_engine();
     engine().poll_phone_input(token).await
+}
+
+pub async fn publish_phone_results(
+    token: String,
+    seq: u32,
+    items: Vec<PhoneResultItemDto>,
+    error: Option<String>,
+) -> anyhow::Result<bool> {
+    ensure_engine();
+    engine().publish_phone_results(token, seq, items, error).await
 }
 
 pub async fn stop_phone_input() -> anyhow::Result<()> {

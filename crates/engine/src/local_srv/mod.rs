@@ -7,10 +7,10 @@ pub mod phone_input;
 pub mod stream_proxy;
 pub mod video_cache;
 
-pub use image_proxy::{fetch_image, ImageCache, Image};
+pub use image_proxy::{fetch_image, Image, ImageCache, IMAGE_REFERER};
 pub use phone_input::{
-    router as phone_router, start_phone_input, validate_lan_ipv4, PhoneInputSession,
-    SSDP_DESCRIPTION,
+    router as phone_router, start_phone_input, validate_lan_ipv4, PhoneInputSession, PhonePick,
+    PhoneQuery, PhoneResultItem, PhoneResultsState, SSDP_DESCRIPTION,
 };
 pub use stream_proxy::{router as stream_router, StreamSlots, StreamState};
 pub use video_cache::{

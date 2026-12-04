@@ -474,6 +474,70 @@ class EpisodeRefDto {
           durationMs == other.durationMs;
 }
 
+/// One series the user tapped on the phone page.
+class PhoneInputPickDto {
+  final String seriesId;
+  final String title;
+  final String firstEpisodeId;
+
+  const PhoneInputPickDto({
+    required this.seriesId,
+    required this.title,
+    required this.firstEpisodeId,
+  });
+
+  @override
+  int get hashCode =>
+      seriesId.hashCode ^ title.hashCode ^ firstEpisodeId.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PhoneInputPickDto &&
+          runtimeType == other.runtimeType &&
+          seriesId == other.seriesId &&
+          title == other.title &&
+          firstEpisodeId == other.firstEpisodeId;
+}
+
+/// One poll answer: a typed query, a tapped pick, or both.
+class PhoneInputPollDto {
+  final PhoneInputQueryDto? query;
+  final PhoneInputPickDto? pick;
+
+  const PhoneInputPollDto({this.query, this.pick});
+
+  @override
+  int get hashCode => query.hashCode ^ pick.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PhoneInputPollDto &&
+          runtimeType == other.runtimeType &&
+          query == other.query &&
+          pick == other.pick;
+}
+
+/// One query the phone submitted, tagged with the sequence its results carry.
+class PhoneInputQueryDto {
+  final int seq;
+  final String query;
+
+  const PhoneInputQueryDto({required this.seq, required this.query});
+
+  @override
+  int get hashCode => seq.hashCode ^ query.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PhoneInputQueryDto &&
+          runtimeType == other.runtimeType &&
+          seq == other.seq &&
+          query == other.query;
+}
+
 class PhoneInputSessionDto {
   final String token;
   final String url;
@@ -490,6 +554,42 @@ class PhoneInputSessionDto {
           runtimeType == other.runtimeType &&
           token == other.token &&
           url == other.url;
+}
+
+/// One search result the TV answers back to the phone page.
+class PhoneResultItemDto {
+  final String seriesId;
+  final String title;
+  final String coverUrl;
+  final int episodeCount;
+  final String firstEpisodeId;
+
+  const PhoneResultItemDto({
+    required this.seriesId,
+    required this.title,
+    required this.coverUrl,
+    required this.episodeCount,
+    required this.firstEpisodeId,
+  });
+
+  @override
+  int get hashCode =>
+      seriesId.hashCode ^
+      title.hashCode ^
+      coverUrl.hashCode ^
+      episodeCount.hashCode ^
+      firstEpisodeId.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PhoneResultItemDto &&
+          runtimeType == other.runtimeType &&
+          seriesId == other.seriesId &&
+          title == other.title &&
+          coverUrl == other.coverUrl &&
+          episodeCount == other.episodeCount &&
+          firstEpisodeId == other.firstEpisodeId;
 }
 
 class ProducerInfoDto {

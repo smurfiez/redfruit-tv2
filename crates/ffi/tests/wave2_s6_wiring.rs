@@ -271,10 +271,14 @@ async fn phone_input_reuses_a_live_listener_and_poll_drains_to_the_latest_query(
         assert_eq!(200, submitted.status().as_u16());
     }
     assert_eq!(
-        Some("latest".to_string()),
+        "latest",
         api::poll_phone_input(first.token.clone())
             .await
             .expect("poll")
+            .expect("a query arrived")
+            .query
+            .expect("query")
+            .query
     );
     assert_eq!(
         None,

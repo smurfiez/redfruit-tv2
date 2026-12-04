@@ -163,8 +163,20 @@ Future<String> imageProxyUrl({required String rawHttpsUrl}) =>
 Future<PhoneInputSessionDto> startPhoneInput({required String lanIpv4}) =>
     RustLib.instance.api.crateApiStartPhoneInput(lanIpv4: lanIpv4);
 
-Future<String?> pollPhoneInput({required String token}) =>
+Future<PhoneInputPollDto?> pollPhoneInput({required String token}) =>
     RustLib.instance.api.crateApiPollPhoneInput(token: token);
+
+Future<bool> publishPhoneResults({
+  required String token,
+  required int seq,
+  required List<PhoneResultItemDto> items,
+  String? error,
+}) => RustLib.instance.api.crateApiPublishPhoneResults(
+  token: token,
+  seq: seq,
+  items: items,
+  error: error,
+);
 
 Future<void> stopPhoneInput() => RustLib.instance.api.crateApiStopPhoneInput();
 

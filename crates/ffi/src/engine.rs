@@ -65,7 +65,8 @@ engine_api_methods! {
     stop_stream_proxy(token: String) -> ();
     image_proxy_url(raw_https_url: String) -> String;
     start_phone_input(lan_ipv4: String) -> PhoneInputSessionDto;
-    poll_phone_input(token: String) -> Option<String>;
+    poll_phone_input(token: String) -> Option<PhoneInputPollDto>;
+    publish_phone_results(token: String, seq: u32, items: Vec<PhoneResultItemDto>, error: Option<String>) -> bool;
     stop_phone_input() -> ();
     comments(series_id: String, episode_id: String, cursor: Option<String>) -> CommentPageDto;
     timed_danmaku(series_id: String, episode_id: String, start_ms: u64, duration_ms: u64, cursor: Option<String>) -> DanmakuWindowDto;

@@ -9,6 +9,8 @@ use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
+/// Referer the image CDN expects from the TV app.
+pub const IMAGE_REFERER: &str = "https://hongguoduanju.com/";
 /// Largest image body the proxy will buffer.
 pub const MAX_IMAGE_BYTES: usize = 4 * 1024 * 1024;
 /// Upstream image timeout.

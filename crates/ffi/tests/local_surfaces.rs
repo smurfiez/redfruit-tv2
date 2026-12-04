@@ -831,8 +831,19 @@ async fn phone_input_accepts_a_query_from_the_lan_form() {
 
     let after = api::poll_phone_input(session.token.clone())
         .await
-        .expect("poll");
-    assert_eq!(Some("dark comedy".to_string()), after);
+        .expect("poll")
+        .expect("a query arrived");
+    assert_eq!("dark comedy", after.query.expect("query").query);
+
+    // A foreign token can never publish into someone else's page.
+    assert!(api::publish_phone_results(
+        "not-the-token".to_string(),
+        1,
+        Vec::new(),
+        None
+    )
+    .await
+    .is_err());
 
     api::stop_phone_input().await.expect("stop");
 }

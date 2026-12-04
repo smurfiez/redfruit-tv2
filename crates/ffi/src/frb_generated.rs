@@ -39,7 +39,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 1774740019;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -2052168019;
 
 // Section: executor
 
@@ -846,6 +846,48 @@ fn wire__crate__api__producer_works_impl(
                             api_producer_id,
                             api_producer_name,
                             api_page,
+                        )
+                        .await?;
+                        std::result::Result::Ok(output_ok)
+                    })()
+                    .await,
+                )
+            }
+        },
+    )
+}
+fn wire__crate__api__publish_phone_results_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec, _, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "publish_phone_results",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_token = <String>::sse_decode(&mut deserializer);
+            let api_seq = <u32>::sse_decode(&mut deserializer);
+            let api_items = <Vec<crate::dto::PhoneResultItemDto>>::sse_decode(&mut deserializer);
+            let api_error = <Option<String>>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| async move {
+                transform_result_sse::<_, flutter_rust_bridge::for_generated::anyhow::Error>(
+                    (move || async move {
+                        let output_ok = crate::api::publish_phone_results(
+                            api_token, api_seq, api_items, api_error,
                         )
                         .await?;
                         std::result::Result::Ok(output_ok)
@@ -1964,6 +2006,18 @@ impl SseDecode for Vec<crate::dto::EpisodeRefDto> {
     }
 }
 
+impl SseDecode for Vec<crate::dto::PhoneResultItemDto> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<crate::dto::PhoneResultItemDto>::sse_decode(deserializer));
+        }
+        return ans_;
+    }
+}
+
 impl SseDecode for Vec<u8> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -2058,6 +2112,39 @@ impl SseDecode for Option<String> {
     }
 }
 
+impl SseDecode for Option<crate::dto::PhoneInputPickDto> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        if (<bool>::sse_decode(deserializer)) {
+            return Some(<crate::dto::PhoneInputPickDto>::sse_decode(deserializer));
+        } else {
+            return None;
+        }
+    }
+}
+
+impl SseDecode for Option<crate::dto::PhoneInputPollDto> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        if (<bool>::sse_decode(deserializer)) {
+            return Some(<crate::dto::PhoneInputPollDto>::sse_decode(deserializer));
+        } else {
+            return None;
+        }
+    }
+}
+
+impl SseDecode for Option<crate::dto::PhoneInputQueryDto> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        if (<bool>::sse_decode(deserializer)) {
+            return Some(<crate::dto::PhoneInputQueryDto>::sse_decode(deserializer));
+        } else {
+            return None;
+        }
+    }
+}
+
 impl SseDecode for Option<crate::dto::ProducerInfoDto> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -2080,6 +2167,44 @@ impl SseDecode for Option<u32> {
     }
 }
 
+impl SseDecode for crate::dto::PhoneInputPickDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_seriesId = <String>::sse_decode(deserializer);
+        let mut var_title = <String>::sse_decode(deserializer);
+        let mut var_firstEpisodeId = <String>::sse_decode(deserializer);
+        return crate::dto::PhoneInputPickDto {
+            series_id: var_seriesId,
+            title: var_title,
+            first_episode_id: var_firstEpisodeId,
+        };
+    }
+}
+
+impl SseDecode for crate::dto::PhoneInputPollDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_query = <Option<crate::dto::PhoneInputQueryDto>>::sse_decode(deserializer);
+        let mut var_pick = <Option<crate::dto::PhoneInputPickDto>>::sse_decode(deserializer);
+        return crate::dto::PhoneInputPollDto {
+            query: var_query,
+            pick: var_pick,
+        };
+    }
+}
+
+impl SseDecode for crate::dto::PhoneInputQueryDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_seq = <u32>::sse_decode(deserializer);
+        let mut var_query = <String>::sse_decode(deserializer);
+        return crate::dto::PhoneInputQueryDto {
+            seq: var_seq,
+            query: var_query,
+        };
+    }
+}
+
 impl SseDecode for crate::dto::PhoneInputSessionDto {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -2088,6 +2213,24 @@ impl SseDecode for crate::dto::PhoneInputSessionDto {
         return crate::dto::PhoneInputSessionDto {
             token: var_token,
             url: var_url,
+        };
+    }
+}
+
+impl SseDecode for crate::dto::PhoneResultItemDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_seriesId = <String>::sse_decode(deserializer);
+        let mut var_title = <String>::sse_decode(deserializer);
+        let mut var_coverUrl = <String>::sse_decode(deserializer);
+        let mut var_episodeCount = <u32>::sse_decode(deserializer);
+        let mut var_firstEpisodeId = <String>::sse_decode(deserializer);
+        return crate::dto::PhoneResultItemDto {
+            series_id: var_seriesId,
+            title: var_title,
+            cover_url: var_coverUrl,
+            episode_count: var_episodeCount,
+            first_episode_id: var_firstEpisodeId,
         };
     }
 }
@@ -2333,24 +2476,25 @@ fn pde_ffi_dispatcher_primary_impl(
         19 => wire__crate__api__preload_streams_proxy_impl(port, ptr, rust_vec_len, data_len),
         20 => wire__crate__api__prewarm_stream_proxy_impl(port, ptr, rust_vec_len, data_len),
         21 => wire__crate__api__producer_works_impl(port, ptr, rust_vec_len, data_len),
-        22 => wire__crate__api__qr_begin_impl(port, ptr, rust_vec_len, data_len),
-        23 => wire__crate__api__qr_poll_impl(port, ptr, rust_vec_len, data_len),
-        24 => wire__crate__api__ranking_impl(port, ptr, rust_vec_len, data_len),
-        25 => wire__crate__api__ranking_boards_impl(port, ptr, rust_vec_len, data_len),
-        26 => wire__crate__api__related_works_impl(port, ptr, rust_vec_len, data_len),
-        27 => wire__crate__api__reserve_upcoming_impl(port, ptr, rust_vec_len, data_len),
-        28 => wire__crate__api__reset_device_identity_impl(port, ptr, rust_vec_len, data_len),
-        29 => wire__crate__api__resolve_stream_impl(port, ptr, rust_vec_len, data_len),
-        30 => wire__crate__api__search_impl(port, ptr, rust_vec_len, data_len),
-        31 => wire__crate__api__series_detail_impl(port, ptr, rust_vec_len, data_len),
-        32 => wire__crate__api__set_cloud_favorite_impl(port, ptr, rust_vec_len, data_len),
-        33 => wire__crate__api__start_phone_input_impl(port, ptr, rust_vec_len, data_len),
-        34 => wire__crate__api__start_stream_proxy_impl(port, ptr, rust_vec_len, data_len),
-        35 => wire__crate__api__stop_phone_input_impl(port, ptr, rust_vec_len, data_len),
-        36 => wire__crate__api__stop_stream_proxy_impl(port, ptr, rust_vec_len, data_len),
-        37 => wire__crate__api__suggest_impl(port, ptr, rust_vec_len, data_len),
-        38 => wire__crate__api__timed_danmaku_impl(port, ptr, rust_vec_len, data_len),
-        39 => wire__crate__api__upload_cloud_progress_impl(port, ptr, rust_vec_len, data_len),
+        22 => wire__crate__api__publish_phone_results_impl(port, ptr, rust_vec_len, data_len),
+        23 => wire__crate__api__qr_begin_impl(port, ptr, rust_vec_len, data_len),
+        24 => wire__crate__api__qr_poll_impl(port, ptr, rust_vec_len, data_len),
+        25 => wire__crate__api__ranking_impl(port, ptr, rust_vec_len, data_len),
+        26 => wire__crate__api__ranking_boards_impl(port, ptr, rust_vec_len, data_len),
+        27 => wire__crate__api__related_works_impl(port, ptr, rust_vec_len, data_len),
+        28 => wire__crate__api__reserve_upcoming_impl(port, ptr, rust_vec_len, data_len),
+        29 => wire__crate__api__reset_device_identity_impl(port, ptr, rust_vec_len, data_len),
+        30 => wire__crate__api__resolve_stream_impl(port, ptr, rust_vec_len, data_len),
+        31 => wire__crate__api__search_impl(port, ptr, rust_vec_len, data_len),
+        32 => wire__crate__api__series_detail_impl(port, ptr, rust_vec_len, data_len),
+        33 => wire__crate__api__set_cloud_favorite_impl(port, ptr, rust_vec_len, data_len),
+        34 => wire__crate__api__start_phone_input_impl(port, ptr, rust_vec_len, data_len),
+        35 => wire__crate__api__start_stream_proxy_impl(port, ptr, rust_vec_len, data_len),
+        36 => wire__crate__api__stop_phone_input_impl(port, ptr, rust_vec_len, data_len),
+        37 => wire__crate__api__stop_stream_proxy_impl(port, ptr, rust_vec_len, data_len),
+        38 => wire__crate__api__suggest_impl(port, ptr, rust_vec_len, data_len),
+        39 => wire__crate__api__timed_danmaku_impl(port, ptr, rust_vec_len, data_len),
+        40 => wire__crate__api__upload_cloud_progress_impl(port, ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -2684,6 +2828,64 @@ impl flutter_rust_bridge::IntoIntoDart<crate::dto::EpisodeRefDto> for crate::dto
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::dto::PhoneInputPickDto {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.series_id.into_into_dart().into_dart(),
+            self.title.into_into_dart().into_dart(),
+            self.first_episode_id.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::dto::PhoneInputPickDto {}
+impl flutter_rust_bridge::IntoIntoDart<crate::dto::PhoneInputPickDto>
+    for crate::dto::PhoneInputPickDto
+{
+    fn into_into_dart(self) -> crate::dto::PhoneInputPickDto {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::dto::PhoneInputPollDto {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.query.into_into_dart().into_dart(),
+            self.pick.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::dto::PhoneInputPollDto {}
+impl flutter_rust_bridge::IntoIntoDart<crate::dto::PhoneInputPollDto>
+    for crate::dto::PhoneInputPollDto
+{
+    fn into_into_dart(self) -> crate::dto::PhoneInputPollDto {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::dto::PhoneInputQueryDto {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.seq.into_into_dart().into_dart(),
+            self.query.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::dto::PhoneInputQueryDto
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::dto::PhoneInputQueryDto>
+    for crate::dto::PhoneInputQueryDto
+{
+    fn into_into_dart(self) -> crate::dto::PhoneInputQueryDto {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for crate::dto::PhoneInputSessionDto {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
@@ -2701,6 +2903,30 @@ impl flutter_rust_bridge::IntoIntoDart<crate::dto::PhoneInputSessionDto>
     for crate::dto::PhoneInputSessionDto
 {
     fn into_into_dart(self) -> crate::dto::PhoneInputSessionDto {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::dto::PhoneResultItemDto {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.series_id.into_into_dart().into_dart(),
+            self.title.into_into_dart().into_dart(),
+            self.cover_url.into_into_dart().into_dart(),
+            self.episode_count.into_into_dart().into_dart(),
+            self.first_episode_id.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::dto::PhoneResultItemDto
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::dto::PhoneResultItemDto>
+    for crate::dto::PhoneResultItemDto
+{
+    fn into_into_dart(self) -> crate::dto::PhoneResultItemDto {
         self
     }
 }
@@ -3207,6 +3433,16 @@ impl SseEncode for Vec<crate::dto::EpisodeRefDto> {
     }
 }
 
+impl SseEncode for Vec<crate::dto::PhoneResultItemDto> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <crate::dto::PhoneResultItemDto>::sse_encode(item, serializer);
+        }
+    }
+}
+
 impl SseEncode for Vec<u8> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -3287,6 +3523,36 @@ impl SseEncode for Option<String> {
     }
 }
 
+impl SseEncode for Option<crate::dto::PhoneInputPickDto> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.is_some(), serializer);
+        if let Some(value) = self {
+            <crate::dto::PhoneInputPickDto>::sse_encode(value, serializer);
+        }
+    }
+}
+
+impl SseEncode for Option<crate::dto::PhoneInputPollDto> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.is_some(), serializer);
+        if let Some(value) = self {
+            <crate::dto::PhoneInputPollDto>::sse_encode(value, serializer);
+        }
+    }
+}
+
+impl SseEncode for Option<crate::dto::PhoneInputQueryDto> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.is_some(), serializer);
+        if let Some(value) = self {
+            <crate::dto::PhoneInputQueryDto>::sse_encode(value, serializer);
+        }
+    }
+}
+
 impl SseEncode for Option<crate::dto::ProducerInfoDto> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -3307,11 +3573,47 @@ impl SseEncode for Option<u32> {
     }
 }
 
+impl SseEncode for crate::dto::PhoneInputPickDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.series_id, serializer);
+        <String>::sse_encode(self.title, serializer);
+        <String>::sse_encode(self.first_episode_id, serializer);
+    }
+}
+
+impl SseEncode for crate::dto::PhoneInputPollDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <Option<crate::dto::PhoneInputQueryDto>>::sse_encode(self.query, serializer);
+        <Option<crate::dto::PhoneInputPickDto>>::sse_encode(self.pick, serializer);
+    }
+}
+
+impl SseEncode for crate::dto::PhoneInputQueryDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <u32>::sse_encode(self.seq, serializer);
+        <String>::sse_encode(self.query, serializer);
+    }
+}
+
 impl SseEncode for crate::dto::PhoneInputSessionDto {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <String>::sse_encode(self.token, serializer);
         <String>::sse_encode(self.url, serializer);
+    }
+}
+
+impl SseEncode for crate::dto::PhoneResultItemDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.series_id, serializer);
+        <String>::sse_encode(self.title, serializer);
+        <String>::sse_encode(self.cover_url, serializer);
+        <u32>::sse_encode(self.episode_count, serializer);
+        <String>::sse_encode(self.first_episode_id, serializer);
     }
 }
 
