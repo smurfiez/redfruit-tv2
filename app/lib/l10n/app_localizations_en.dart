@@ -359,6 +359,10 @@ class AppLocalizationsEn extends AppLocalizations {
   String get accountScanInstructions => 'Open Hongguo App → Scan';
 
   @override
+  String get accountCloudNotProvisioned =>
+      'Cloud sync is not set up for this account yet. Log in once in the official Hongguo app first, then try again.';
+
+  @override
   String get accountLogoutConfirm =>
       'Your local favorites and watch history on this TV will not be deleted.';
 

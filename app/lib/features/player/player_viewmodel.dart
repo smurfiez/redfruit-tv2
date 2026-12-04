@@ -230,6 +230,9 @@ class PlayerViewModel extends ChangeNotifier {
 
   static const Duration _progressInterval = Duration(seconds: 5);
 
+  /// Cloud resume points are throttled; the Drift point still writes every 5 s.
+  static const Duration _cloudProgressInterval = Duration(seconds: 30);
+
   /// One rendition step down when decoding starts to struggle.
   static const List<int> qualityLadder = <int>[1080, 720, 480];
 
@@ -273,6 +276,7 @@ class PlayerViewModel extends ChangeNotifier {
   bool? _wakelockOn;
 
   Timer? _progressTimer;
+  DateTime? _lastCloudUploadAt;
   Timer? _prewarmTimer;
   Timer? _sleepTimer;
   Timer? _seekBadgeTimer;
@@ -505,7 +509,7 @@ class PlayerViewModel extends ChangeNotifier {
     }
     if (snapshot.state == PlayerLifecycle.paused &&
         previous.state == PlayerLifecycle.playing) {
-      unawaited(saveProgress());
+      unawaited(saveProgress(forceCloud: true));
     }
     if (snapshot.state == PlayerLifecycle.error &&
         previous.state != PlayerLifecycle.error) {
@@ -640,7 +644,7 @@ class PlayerViewModel extends ChangeNotifier {
   Future<void> _onCompleted() async {
     if (_completionHandled) return;
     _completionHandled = true;
-    await saveProgress();
+    await saveProgress(forceCloud: true);
     if (_state.sleepTimer == SleepTimerOption.endOfEpisode) {
       await player.pause();
       return;
@@ -880,7 +884,7 @@ class PlayerViewModel extends ChangeNotifier {
   Future<void> pause() async {
     _autoPlayIntent = false;
     await player.pause();
-    await saveProgress();
+    await saveProgress(forceCloud: true);
   }
 
   Future<void> seekBy(Duration delta) async {
@@ -1145,7 +1149,10 @@ class PlayerViewModel extends ChangeNotifier {
   // -------------------------------------------------------------------------
 
   /// Drift resume point, written every five seconds and on pause/exit.
-  Future<void> saveProgress() async {
+  ///
+  /// The cloud copy is throttled by [_cloudProgressInterval]; pass
+  /// [forceCloud] on pause/completion/exit so the final position always lands.
+  Future<void> saveProgress({bool forceCloud = false}) async {
     final detail = _state.detail;
     final episode = _state.episode;
     if (detail == null || episode == null) return;
@@ -1166,11 +1173,67 @@ class PlayerViewModel extends ChangeNotifier {
     } catch (error) {
       debugPrint('redfruit: saveHistory failed — $error');
     }
+    await _uploadCloudProgress(
+      detail: detail,
+      episode: episode,
+      position: position,
+      duration: duration,
+      force: forceCloud,
+    );
+  }
+
+  /// Uploads the resume point when signed in, at most once per
+  /// [_cloudProgressInterval] unless [force] is set.
+  Future<void> _uploadCloudProgress({
+    required SeriesDetailDto detail,
+    required EpisodeRefDto episode,
+    required Duration position,
+    required Duration duration,
+    required bool force,
+  }) async {
+    if (position <= Duration.zero) return;
+    final now = DateTime.now();
+    final last = _lastCloudUploadAt;
+    if (!force &&
+        last != null &&
+        now.difference(last) < _cloudProgressInterval) {
+      return;
+    }
+    String? credentials;
+    try {
+      credentials = credentialsProvider?.call();
+    } catch (error) {
+      debugPrint('redfruit: progress credentials unavailable — $error');
+      return;
+    }
+    if (credentials == null) return;
+    _lastCloudUploadAt = now;
+    final total = duration.inMilliseconds;
+    final watched = position.inMilliseconds;
+    try {
+      await bridge.uploadCloudProgress(
+        credentialsJson: credentials,
+        episodeCount: _state.totalEpisodes,
+        progress: CloudProgressDto(
+          seriesId: detail.id,
+          episodeId: episode.id,
+          vidIndex: _state.episodeIndex,
+          currentPlayMs: watched,
+          totalMs: total,
+          progressRate: total > 0 ? (watched / total).clamp(0.0, 1.0) : 0.0,
+          readTimestampMs: now.millisecondsSinceEpoch,
+          title: detail.title,
+          coverUrl: detail.coverUrl,
+        ),
+      );
+    } catch (error) {
+      debugPrint('redfruit: cloud progress upload failed — $error');
+    }
   }
 
   /// Final save, proxy teardown, preload cancel, PiP hand-off and wake release.
   Future<void> exit() async {
-    await saveProgress();
+    await saveProgress(forceCloud: true);
     unawaited(_cancelPreload());
     final token = _streamToken;
     _streamToken = null;

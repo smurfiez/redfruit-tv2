@@ -42,7 +42,6 @@ class _MobileAccountScreenState extends ConsumerState<MobileAccountScreen> {
   );
   final MobileIosUtils _utils = const MobileIosUtils();
 
-  AccountProfileDto? _profile;
   bool _savingQr = false;
   String? _toast;
   Timer? _toastTimer;
@@ -56,9 +55,12 @@ class _MobileAccountScreenState extends ConsumerState<MobileAccountScreen> {
   Future<void> _bootstrap() async {
     await ref.read(sessionProvider.notifier).restore();
     if (!mounted) return;
-    if (ref.read(sessionProvider).signedIn) {
-      unawaited(_loadProfile());
-    } else {
+    await _controller.validateRestoredSession(
+      ref.read(sessionProvider).credentialsJson,
+    );
+    if (!mounted) return;
+    if (!ref.read(sessionProvider).signedIn &&
+        _controller.phase == QrLoginPhase.idle) {
       await _controller.begin();
     }
   }
@@ -68,20 +70,6 @@ class _MobileAccountScreenState extends ConsumerState<MobileAccountScreen> {
     _toastTimer?.cancel();
     _controller.dispose();
     super.dispose();
-  }
-
-  Future<void> _loadProfile() async {
-    final credentials = ref.read(sessionProvider).credentialsJson;
-    if (credentials == null) return;
-    try {
-      final profile = await ref
-          .read(bridgeProvider)
-          .accountProfile(credentialsJson: credentials);
-      if (!mounted) return;
-      setState(() => _profile = profile);
-    } catch (_) {
-      // The profile card falls back to the cached session name.
-    }
   }
 
   // ---------------------------------------------------------------------------
@@ -129,8 +117,6 @@ class _MobileAccountScreenState extends ConsumerState<MobileAccountScreen> {
     if (confirmed != true) return;
     AppHaptics.heavy();
     await ref.read(sessionProvider.notifier).signOut();
-    if (!mounted) return;
-    setState(() => _profile = null);
   }
 
   Future<void> _openAuthApp(QrSessionDto qr) async {
@@ -195,7 +181,6 @@ class _MobileAccountScreenState extends ConsumerState<MobileAccountScreen> {
     ) {
       if (next.signedIn) {
         _controller.stop();
-        unawaited(_loadProfile());
       } else if (previous?.signedIn ?? false) {
         unawaited(_controller.begin());
       }
@@ -240,13 +225,13 @@ class _MobileAccountScreenState extends ConsumerState<MobileAccountScreen> {
                   ),
                 ),
                 Expanded(
-                  child: session.signedIn
-                      ? _signedIn(context, session, tokens, l10n)
-                      : ListenableBuilder(
-                          listenable: _controller,
-                          builder: (BuildContext context, Widget? child) =>
-                              _signedOut(tokens, l10n),
-                        ),
+                  child: ListenableBuilder(
+                    listenable: _controller,
+                    builder: (BuildContext context, Widget? child) =>
+                        session.signedIn
+                        ? _signedIn(context, session, tokens, l10n)
+                        : _signedOut(tokens, l10n),
+                  ),
                 ),
               ],
             ),
@@ -294,10 +279,10 @@ class _MobileAccountScreenState extends ConsumerState<MobileAccountScreen> {
     RedfruitTokens tokens,
     AppLocalizations l10n,
   ) {
-    final displayName =
-        session.displayName ?? _profile?.name ?? l10n.navAccount;
-    final avatarUrl = session.avatarUrl ?? _profile?.avatarUrl ?? '';
-    final userId = _profile?.userId ?? '';
+    final profile = _controller.profile;
+    final displayName = session.displayName ?? profile?.name ?? l10n.navAccount;
+    final avatarUrl = session.avatarUrl ?? profile?.avatarUrl ?? '';
+    final userId = profile?.userId ?? '';
 
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 18, 16, 28),
@@ -365,6 +350,15 @@ class _MobileAccountScreenState extends ConsumerState<MobileAccountScreen> {
             ],
           ),
         ),
+        if (_controller.cloudAccountNotProvisioned) ...<Widget>[
+          const SizedBox(height: 12),
+          Text(
+            l10n.accountCloudNotProvisioned,
+            key: const ValueKey<String>('mobile-account-cloud-not-provisioned'),
+            textAlign: TextAlign.center,
+            style: TextStyle(fontSize: 13, color: tokens.labelSecondary),
+          ),
+        ],
         const SizedBox(height: 24),
         SizedBox(
           height: 48,

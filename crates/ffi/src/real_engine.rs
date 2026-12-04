@@ -6,14 +6,17 @@
 //! diagnostics. Everything else fails with an explicit "not wired" error rather
 //! than returning fabricated or empty data.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::io::Write;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, RwLock};
 
 use anyhow::{bail, Context};
+use flate2::write::GzEncoder;
+use flate2::Compression;
 use redfruit_engine::catalog::home::{
-    categories_from, cell_flow_from, discover_page, filtered_discover_page, home_cell_feed, CellFlow,
-    CELL_CHANGE_PATH, TAB_PATH,
+    categories_from, cell_flow_from, discover_page, filtered_discover_page, home_cell_feed,
+    CellFlow, CELL_CHANGE_PATH, TAB_PATH,
 };
 use redfruit_engine::catalog::ranking::{rank_selector_from, rank_session_from, ranking_page};
 use redfruit_engine::catalog::search::{prioritize, search_page, SearchKind};
@@ -28,8 +31,8 @@ use redfruit_engine::identity::device::{
     parse as parse_registered, DeviceIdentity, DeviceStore, MemoryDeviceStore, Registered,
 };
 use redfruit_engine::identity::session::PlaybackDeviceSession;
-use redfruit_engine::local_srv::stream_proxy::{RANGE_CHUNK, STREAM_REFERER};
 use redfruit_engine::local_srv::image_proxy::{ImageCache, COVER_CACHE_DIR_NAME};
+use redfruit_engine::local_srv::stream_proxy::{RANGE_CHUNK, STREAM_REFERER};
 use redfruit_engine::local_srv::video_cache::{
     CachedVideoMeta, VideoCache, MAX_CACHED_VIDEO_BYTES,
 };
@@ -40,9 +43,8 @@ use redfruit_engine::playback::{
 };
 use redfruit_engine::scope::RequestScope;
 use redfruit_engine::social::account::{
-    favorites as parse_favorites, history as parse_history, parse_passport_profile,
-    profile as parse_profile, qr_begin_at, qr_poll_at, reservations as parse_reservations,
-    QrStatus, PASSPORT_WEB_AID,
+    favorites as parse_favorites, history as parse_history, reservations as parse_reservations,
+    QrLogin, QrStatus,
 };
 use redfruit_engine::social::comments::{
     app_comments, timed_danmaku, COMMENTAPI_DEVICE_ID, COMMENTAPI_HOST, COMMENTAPI_IID,
@@ -54,6 +56,131 @@ use crate::dto::*;
 use crate::engine::{BoxFuture, EngineApi};
 
 const REQUEST_TIMEOUT_MS: u64 = 8_000;
+
+/// Parsed account credentials. This deliberately has no `Debug` implementation:
+/// the cookie is a session secret and must never appear in diagnostics.
+#[derive(serde::Deserialize)]
+struct CloudCredentials {
+    cookie: String,
+    #[serde(rename = "deviceId", default)]
+    device_id: String,
+    #[serde(rename = "installId", default)]
+    install_id: String,
+    #[serde(default)]
+    device: BTreeMap<String, String>,
+}
+
+impl CloudCredentials {
+    fn parse(credentials_json: &str) -> anyhow::Result<Self> {
+        let trimmed = credentials_json.trim();
+        let credentials = if trimmed.starts_with('{') {
+            serde_json::from_str::<Self>(trimmed).ok()
+        } else if trimmed.contains('=') {
+            Some(Self {
+                cookie: trimmed.to_string(),
+                device_id: String::new(),
+                install_id: String::new(),
+                device: BTreeMap::new(),
+            })
+        } else {
+            None
+        };
+        match credentials {
+            Some(credentials) if !credentials.cookie.trim().is_empty() => Ok(credentials),
+            _ => bail!("account credentials carry no cookie — sign in again"),
+        }
+    }
+
+    fn to_json(&self) -> String {
+        serde_json::json!({
+            "cookie": self.cookie,
+            "deviceId": self.device_id,
+            "installId": self.install_id,
+            "device": self.device,
+        })
+        .to_string()
+    }
+
+    fn overlay(&self, mut device: BTreeMap<String, String>) -> BTreeMap<String, String> {
+        device.extend(
+            self.device
+                .iter()
+                .map(|(key, value)| (key.clone(), value.clone())),
+        );
+        if !self.device_id.is_empty() {
+            device.insert("device_id".into(), self.device_id.clone());
+        }
+        if !self.install_id.is_empty() {
+            device.insert("install_id".into(), self.install_id.clone());
+            device.insert("iid".into(), self.install_id.clone());
+        }
+        device
+    }
+}
+
+fn cloud_string(value: &serde_json::Value, keys: &[&str]) -> String {
+    for key in keys {
+        match value.get(*key) {
+            Some(serde_json::Value::String(raw)) => {
+                let trimmed = raw.trim();
+                if !trimmed.is_empty() {
+                    return trimmed.to_string();
+                }
+            }
+            Some(serde_json::Value::Number(number)) => return number.to_string(),
+            _ => {}
+        }
+    }
+    String::new()
+}
+
+fn parse_cloud_profile(body: &str) -> anyhow::Result<redfruit_engine::social::account::AccountProfile> {
+    let value: serde_json::Value = serde_json::from_str(body)?;
+    let data = value.get("data").unwrap_or(&value);
+    let user_id = cloud_string(data, &["user_id", "user_id_str"]);
+    let biz_user_id = cloud_string(data, &["biz_user_id"]);
+    let name = cloud_string(data, &["user_name", "screen_name", "name", "nickname"]);
+    let avatar_url = cloud_string(data, &["avatar_url", "avatar"]);
+    Ok(redfruit_engine::social::account::AccountProfile {
+        user_id,
+        biz_user_id,
+        name,
+        avatar_url,
+    })
+}
+
+fn normalize_cloud_array(body: &str, path: &[&str]) -> anyhow::Result<String> {
+    let mut value: serde_json::Value = serde_json::from_str(body)?;
+    let mut cursor = &value;
+    for key in path {
+        cursor = cursor.get(*key).unwrap_or(&serde_json::Value::Null);
+    }
+    let rows = cursor.as_array().cloned().unwrap_or_default();
+    let data = value
+        .get_mut("data")
+        .and_then(|value| value.as_object_mut());
+    match data {
+        Some(data) => {
+            data.insert("list".into(), serde_json::Value::Array(rows));
+        }
+        None => {
+            value["data"] = serde_json::json!({ "list": rows });
+        }
+    }
+    Ok(value.to_string())
+}
+
+fn normalize_cloud_favorites(body: &str) -> anyhow::Result<String> {
+    normalize_cloud_array(body, &["data", "video_shelf_info"])
+}
+
+fn normalize_cloud_history(body: &str) -> anyhow::Result<String> {
+    normalize_cloud_array(body, &["data", "video_data"])
+}
+
+fn normalize_cloud_reservations(body: &str) -> anyhow::Result<String> {
+    normalize_cloud_array(body, &["data", "subscribe_items"])
+}
 
 /// First header probe for a rendition: `ftyp` plus the `moov` of most sources.
 const HEADER_PROBE_START: u64 = 256 * 1024;
@@ -234,6 +361,8 @@ pub struct RealEngine {
     resolve_gate: tokio::sync::Mutex<()>,
     playback: tokio::sync::Mutex<Option<Arc<PlaybackDeviceSession>>>,
     phone: tokio::sync::Mutex<Option<PhoneInput>>,
+    /// Cookie jar, CSRF token and expiry for the single active QR login.
+    qr_login: tokio::sync::Mutex<Option<QrLogin>>,
     /// Continuation context of the current feed (`RecommendationFeed.cellFlow`).
     feed_flow: tokio::sync::Mutex<Option<CellFlow>>,
     /// Vendor paging state: cards delivered so far and the ids to filter out.
@@ -336,6 +465,7 @@ impl RealEngine {
             resolve_gate: tokio::sync::Mutex::new(()),
             playback: tokio::sync::Mutex::new(None),
             phone: tokio::sync::Mutex::new(None),
+            qr_login: tokio::sync::Mutex::new(None),
             feed_flow: tokio::sync::Mutex::new(None),
             feed_cursor: tokio::sync::Mutex::new(FeedCursor::default()),
             catalog_cookie: RwLock::new(String::new()),
@@ -721,10 +851,7 @@ fn merge_leading(
 
 /// Record the cards this page delivered: they join the per-board `seen` filter
 /// and the bounded refresh ring (`RecommendationFeed` keeps its own history).
-fn remember_delivered(
-    slot: &mut FeedCursor,
-    cards: &[redfruit_engine::catalog::SeriesCard],
-) {
+fn remember_delivered(slot: &mut FeedCursor, cards: &[redfruit_engine::catalog::SeriesCard]) {
     for card in cards {
         if card.id.is_empty() {
             continue;
@@ -872,9 +999,8 @@ impl RealEngine {
     async fn cancel_preload_if_different(&self, key: &StreamCacheKey) {
         let same = {
             let slot = self.active_preload.lock().await;
-            slot.as_ref().is_some_and(|active| {
-                active.keys.contains(key) && !active.task.is_finished()
-            })
+            slot.as_ref()
+                .is_some_and(|active| active.keys.contains(key) && !active.task.is_finished())
         };
         if !same {
             self.cancel_active_preload().await;
@@ -1011,8 +1137,11 @@ impl RealEngine {
             self.probe_source(selected).await.inspect_err(|error| {
                 eprintln!("redfruit: preload probe err ep={}: {error:#}", key.video_id);
             })?;
-        self.record_event(format!("preload probe ok ep={} total={}", key.video_id, total))
-            .await;
+        self.record_event(format!(
+            "preload probe ok ep={} total={}",
+            key.video_id, total
+        ))
+        .await;
         let quality = marked_label(selected, &profile, key.max_quality);
         let meta = CachedVideoMeta {
             video_id: key.video_id.clone(),
@@ -1056,13 +1185,8 @@ impl RealEngine {
             .map_err(|error| anyhow::anyhow!("video cache write failed: {error}"))?;
         if initial_len as u64 > header_len {
             let tail = &initial_bytes[header_len as usize..initial_len];
-            let clear = decrypt(
-                tail,
-                header_len as i64,
-                selected.key().as_ref(),
-                &prepared,
-            )
-            .map_err(engine_error_to_anyhow)?;
+            let clear = decrypt(tail, header_len as i64, selected.key().as_ref(), &prepared)
+                .map_err(engine_error_to_anyhow)?;
             writer
                 .write_chunk(&clear)
                 .map_err(|error| anyhow::anyhow!("video cache write failed: {error}"))?;
@@ -1070,8 +1194,11 @@ impl RealEngine {
         if writer.written() >= total {
             // The probe already fetched the whole file: finalize now.
             let _ = writer.finish(&meta).await;
-            self.record_event(format!("preload FINISHED (probe) ep={} total={}", key.video_id, total))
-                .await;
+            self.record_event(format!(
+                "preload FINISHED (probe) ep={} total={}",
+                key.video_id, total
+            ))
+            .await;
             return Ok(());
         }
 
@@ -1086,7 +1213,10 @@ impl RealEngine {
         );
         {
             let mut prewarmed = self.prewarmed.lock().await;
-            if let Some(pos) = prewarmed.iter().position(|(entry_key, _)| entry_key == &key) {
+            if let Some(pos) = prewarmed
+                .iter()
+                .position(|(entry_key, _)| entry_key == &key)
+            {
                 prewarmed.remove(pos);
             }
             prewarmed.push_back((
@@ -1154,8 +1284,11 @@ impl RealEngine {
         }
         if writer.written() == total {
             let _ = writer.finish(&meta).await;
-            self.record_event(format!("preload FINISHED ep={} total={}", key.video_id, total))
-                .await;
+            self.record_event(format!(
+                "preload FINISHED ep={} total={}",
+                key.video_id, total
+            ))
+            .await;
         } else {
             let written = writer.written();
             writer.abort();
@@ -1214,11 +1347,7 @@ impl RealEngine {
             .map(|entry| entry.ladder.clone())
     }
 
-    async fn store_ladder(
-        &self,
-        video_id: &str,
-        ladder: &redfruit_engine::playback::StreamLadder,
-    ) {
+    async fn store_ladder(&self, video_id: &str, ladder: &redfruit_engine::playback::StreamLadder) {
         let mut cache = self.stream_models.lock().await;
         cache.insert(
             video_id.to_string(),
@@ -1554,20 +1683,23 @@ impl RealEngine {
             .map_err(engine_error_to_anyhow)
     }
 
-    /// Account cookie from the credentials blob the QR flow handed out.
-    fn cookie(credentials_json: &str) -> anyhow::Result<String> {
-        if let Ok(value) = serde_json::from_str::<serde_json::Value>(credentials_json) {
-            if let Some(cookie) = value.get("cookie").and_then(|v| v.as_str()) {
-                if !cookie.is_empty() {
-                    return Ok(cookie.to_string());
-                }
-            }
+    /// Persist the signing identity alongside a newly authorized account cookie.
+    fn credentials_with_device(&self, credentials_json: &str) -> anyhow::Result<String> {
+        let credentials = CloudCredentials::parse(credentials_json)?;
+        let device = credentials.overlay(self.device_snapshot());
+        let device_id = device.get("device_id").cloned().unwrap_or_default();
+        let install_id = device
+            .get("install_id")
+            .or_else(|| device.get("iid"))
+            .cloned()
+            .unwrap_or_default();
+        Ok(CloudCredentials {
+            cookie: credentials.cookie,
+            device_id,
+            install_id,
+            device,
         }
-        let trimmed = credentials_json.trim();
-        if trimmed.contains('=') && !trimmed.starts_with('{') {
-            return Ok(trimmed.to_string());
-        }
-        bail!("account credentials carry no cookie — sign in again")
+        .to_json())
     }
 
     /// Signed catalog GET carrying the account cookie (`CloudAccount` reads).
@@ -1581,11 +1713,11 @@ impl RealEngine {
         &self,
         path: &str,
         extra: &[(&str, String)],
-        cookie: &str,
+        credentials: &CloudCredentials,
     ) -> anyhow::Result<String> {
-        let device = self.cloud_device().await;
-        let mut pairs = vendor::catalog_params(&device, now_ms());
-        pairs.push(("user_is_login".to_string(), "1".to_string()));
+        let device = self.cloud_device(credentials).await;
+        let mut pairs =
+            vendor::catalog_params_with_version(&device, now_ms(), vendor::CLOUD_GET_VERSION);
         for (key, value) in extra {
             pairs.push(((*key).to_string(), value.clone()));
         }
@@ -1596,7 +1728,7 @@ impl RealEngine {
             let signer = vendor::signer(&device);
             vendor::signed_get_pairs(&signer, &base, &pairs, &device)
         };
-        headers.push(("Cookie".to_string(), cookie.to_string()));
+        headers.push(("Cookie".to_string(), credentials.cookie.clone()));
         let fetch = RequestScope::foreground()
             .sign_and_fetch_with(&self.client, &url, None, &headers)
             .await
@@ -1612,12 +1744,26 @@ impl RealEngine {
         &self,
         path: &str,
         extra: &[(&str, String)],
-        cookie: &str,
+        credentials: &CloudCredentials,
         payload: &str,
     ) -> anyhow::Result<String> {
-        let device = self.cloud_device().await;
-        let mut pairs = vendor::catalog_params(&device, now_ms());
-        pairs.push(("user_is_login".to_string(), "1".to_string()));
+        self.signed_cloud_post_bytes(path, extra, credentials, payload.as_bytes(), false)
+            .await
+    }
+
+    /// POST the exact bytes that were signed. Gzip responses are not required,
+    /// but the request signature covers the compressed representation.
+    async fn signed_cloud_post_bytes(
+        &self,
+        path: &str,
+        extra: &[(&str, String)],
+        credentials: &CloudCredentials,
+        payload: &[u8],
+        gzip: bool,
+    ) -> anyhow::Result<String> {
+        let device = self.cloud_device(credentials).await;
+        let mut pairs =
+            vendor::catalog_params_with_version(&device, now_ms(), vendor::CLOUD_POST_VERSION);
         for (key, value) in extra {
             pairs.push(((*key).to_string(), value.clone()));
         }
@@ -1626,27 +1772,75 @@ impl RealEngine {
         let base = format!("{}{}", self.api_base().trim_end_matches('/'), path);
         let (url, mut headers) = {
             let signer = vendor::signer(&device);
-            vendor::signed_post(&signer, &base, &pairs, payload, &device)
+            vendor::signed_post_bytes(&signer, &base, &pairs, payload, &device)
         };
-        headers.push(("Cookie".to_string(), cookie.to_string()));
-        let fetch = RequestScope::foreground()
-            .sign_and_fetch_with(&self.client, &url, Some(payload), &headers)
-            .await
-            .map_err(engine_error_to_anyhow)?;
-        Ok(fetch.text)
+        headers.push(("Cookie".to_string(), credentials.cookie.clone()));
+
+        let mut request = self
+            .client
+            .post(&url)
+            .header(reqwest::header::CONTENT_TYPE, "application/json")
+            .header(reqwest::header::ACCEPT, "application/json")
+            .body(payload.to_vec());
+        if gzip {
+            request = request.header(reqwest::header::CONTENT_ENCODING, "gzip");
+        }
+        for (name, value) in &headers {
+            request = request.header(name.as_str(), value.as_str());
+        }
+        let response = request.send().await?;
+        let status = response.status();
+        if status == reqwest::StatusCode::TOO_MANY_REQUESTS {
+            return Err(engine_error_to_anyhow(EngineError::RateLimited {
+                retry_after_secs: None,
+            }));
+        }
+        if !status.is_success() && !status.is_redirection() {
+            return Err(engine_error_to_anyhow(EngineError::UpstreamRejected {
+                code: i32::from(status.as_u16()),
+            }));
+        }
+        Ok(response.text().await?)
     }
 
     /// The identity account calls sign with: the persisted registration on a
     /// live run, the raw device snapshot in offline tests (which point
     /// `REDFRUIT_API_BASE` at a mock and must not hit the registration server).
-    async fn cloud_device(&self) -> BTreeMap<String, String> {
-        if std::env::var("REDFRUIT_API_BASE")
+    async fn cloud_device(&self, credentials: &CloudCredentials) -> BTreeMap<String, String> {
+        let device = if std::env::var("REDFRUIT_API_BASE")
             .map(|base| !base.trim().is_empty())
             .unwrap_or(false)
         {
-            return self.device_snapshot();
+            self.device_snapshot()
+        } else {
+            self.ensure_guest()
+                .await
+                .unwrap_or_else(|_| self.device_snapshot())
+        };
+        credentials.overlay(device)
+    }
+
+    /// One batched `multi-detail` read for cloud history/reservation metadata.
+    async fn cloud_metadata(
+        &self,
+        credentials: &CloudCredentials,
+        ids: Vec<String>,
+    ) -> BTreeMap<String, CloudMetadata> {
+        if ids.is_empty() {
+            return BTreeMap::new();
         }
-        self.ensure_guest().await.unwrap_or_else(|_| self.device_snapshot())
+        let body = match self
+            .signed_cloud_get(
+                "/reading/bookapi/multi-detail/v1/",
+                &[("book_id", ids.join(",")), ("book_type", "2".to_string())],
+                credentials,
+            )
+            .await
+        {
+            Ok(body) => body,
+            Err(_) => return BTreeMap::new(),
+        };
+        cloud_metadata_from(&body)
     }
 }
 
@@ -1714,8 +1908,7 @@ impl EngineApi for RealEngine {
 
                 // 1. The `tab/v1` bootstrap screen.
                 let tab_params = vendor::tab_params(&identity, now_ms(), 0, "");
-                let tab_path =
-                    format!("{TAB_PATH}?{}", vendor::encode_query(&tab_params));
+                let tab_path = format!("{TAB_PATH}?{}", vendor::encode_query(&tab_params));
                 let tab_body = self
                     .catalog_hosts()
                     .fetch_text_with(&self.client, &tab_path, &headers)
@@ -1732,8 +1925,7 @@ impl EngineApi for RealEngine {
                 if let Some(flow) = flow.as_ref() {
                     let (offset, filter_ids) = {
                         let slot = self.feed_cursor.lock().await;
-                        let mut ids: Vec<String> =
-                            slot.recent_seen.iter().cloned().collect();
+                        let mut ids: Vec<String> = slot.recent_seen.iter().cloned().collect();
                         for card in &items {
                             if !card.id.is_empty() && !ids.contains(&card.id) {
                                 ids.push(card.id.clone());
@@ -1741,13 +1933,8 @@ impl EngineApi for RealEngine {
                         }
                         (items.len() as i64, ids)
                     };
-                    let cell_params = vendor::cell_change_params(
-                        &identity,
-                        now_ms(),
-                        offset,
-                        flow,
-                        &filter_ids,
-                    );
+                    let cell_params =
+                        vendor::cell_change_params(&identity, now_ms(), offset, flow, &filter_ids);
                     let cell_path =
                         format!("{CELL_CHANGE_PATH}?{}", vendor::encode_query(&cell_params));
                     // A transient `cell/change/v1` failure degrades to the
@@ -1838,7 +2025,11 @@ impl EngineApi for RealEngine {
                         ..SearchCursor::default()
                     };
                 }
-                (slot.next_offset, slot.search_id.clone(), slot.passback.clone())
+                (
+                    slot.next_offset,
+                    slot.search_id.clone(),
+                    slot.passback.clone(),
+                )
             };
             let guest = self.ensure_guest().await?;
             let pairs = vendor::search_params_with_cursor(
@@ -1854,7 +2045,8 @@ impl EngineApi for RealEngine {
             let body = self
                 .signed_get_pairs("/reading/bookapi/search/tab/v", &pairs, &guest)
                 .await?;
-            let mut found = search_page(&body, SearchKind::Short).map_err(engine_error_to_anyhow)?;
+            let mut found =
+                search_page(&body, SearchKind::Short).map_err(engine_error_to_anyhow)?;
             {
                 let mut slot = self.search_cursor.lock().await;
                 if slot.query == query {
@@ -2101,9 +2293,15 @@ impl EngineApi for RealEngine {
 
     fn qr_begin(&self) -> BoxFuture<'_, anyhow::Result<QrSessionDto>> {
         Box::pin(async move {
-            let session = qr_begin_at(&self.client, &self.passport_base())
+            let mut slot = self.qr_login.lock().await;
+            // Starting over revokes the old cookie jar even if minting the new
+            // code fails; a later poll can never resurrect the previous flow.
+            slot.take();
+            let login = QrLogin::begin(&self.client, &self.passport_base())
                 .await
                 .map_err(engine_error_to_anyhow)?;
+            let session = login.session();
+            *slot = Some(login);
             Ok(QrSessionDto {
                 session_token: session.session_token,
                 qr_url: session.qr_url,
@@ -2115,9 +2313,32 @@ impl EngineApi for RealEngine {
 
     fn qr_poll(&self, session_token: String) -> BoxFuture<'_, anyhow::Result<QrStatusDto>> {
         Box::pin(async move {
-            let status = qr_poll_at(&self.client, &self.passport_base(), &session_token)
+            let mut slot = self.qr_login.lock().await;
+            let matches = slot
+                .as_ref()
+                .is_some_and(|login| login.session_token() == session_token);
+            if !matches {
+                // QrStatusDto cannot carry a replacement QR session, so silently
+                // starting one here would strand the UI on the old token. Reject
+                // stale/unknown polls; the controller's retry calls qr_begin.
+                bail!("QrSessionMismatch: start a new QR login before polling");
+            }
+            let status = slot
+                .as_mut()
+                .expect("matching QR session exists")
+                .poll(&self.client)
                 .await
                 .map_err(engine_error_to_anyhow)?;
+            let terminal = !matches!(status, QrStatus::Pending | QrStatus::Scanned);
+            if terminal {
+                slot.take();
+            }
+            let status = match status {
+                QrStatus::Authorized { credentials_json } => QrStatus::Authorized {
+                    credentials_json: self.credentials_with_device(&credentials_json)?,
+                },
+                other => other,
+            };
             Ok(qr_state(status))
         })
     }
@@ -2169,9 +2390,8 @@ impl EngineApi for RealEngine {
             let raw = self
                 .signed_post_text(vendor::DISCOVER_LANDPAGE_PATH, &pairs, &body, &device)
                 .await?;
-            let parsed =
-                filtered_discover_page(&raw, page.max(1), offset, session_id)
-                    .map_err(engine_error_to_anyhow)?;
+            let parsed = filtered_discover_page(&raw, page.max(1), offset, session_id)
+                .map_err(engine_error_to_anyhow)?;
             let dto = DiscoverFilteredPageDto {
                 items: parsed.items.into_iter().map(to_card).collect(),
                 groups: parsed
@@ -2240,13 +2460,7 @@ impl EngineApi for RealEngine {
                 cache_bytes,
                 cover_cache_bytes,
                 active_streams: self.streams.lock().await.len() as u32,
-                preload_events: self
-                    .preload_events
-                    .lock()
-                    .await
-                    .iter()
-                    .cloned()
-                    .collect(),
+                preload_events: self.preload_events.lock().await.iter().cloned().collect(),
             })
         })
     }
@@ -2540,8 +2754,11 @@ impl EngineApi for RealEngine {
             // Fast path 1 — the episode is fully cached on disk: promote it
             // without a single network call.
             if let Some((backing, meta)) = self.video_cache().open_complete(&key.disk_key()).await {
-                self.record_event(format!("start disk-hit ep={} total={}", key.video_id, meta.total))
-                    .await;
+                self.record_event(format!(
+                    "start disk-hit ep={} total={}",
+                    key.video_id, meta.total
+                ))
+                .await;
                 self.prewarmed
                     .lock()
                     .await
@@ -2580,7 +2797,8 @@ impl EngineApi for RealEngine {
                     self.promote_stream(entry).await?
                 }
                 None => {
-                    self.record_event(format!("start COLD ep={}", key.video_id)).await;
+                    self.record_event(format!("start COLD ep={}", key.video_id))
+                        .await;
                     self.build_stream(&video_id, profile, max_quality).await?
                 }
             };
@@ -2619,7 +2837,12 @@ impl EngineApi for RealEngine {
         Box::pin(async move {
             let key = StreamCacheKey::new(video_id, max_quality, supports_hevc, max_height);
             // Already fully cached: nothing to download.
-            if self.video_cache().open_complete(&key.disk_key()).await.is_some() {
+            if self
+                .video_cache()
+                .open_complete(&key.disk_key())
+                .await
+                .is_some()
+            {
                 self.record_event(format!("preload disk-hit ep={}", key.video_id))
                     .await;
                 return Ok(());
@@ -2644,8 +2867,7 @@ impl EngineApi for RealEngine {
             // A session whose last primary came back empty or is in the
             // all-models-empty backoff window pauses instead of hammering the
             // model endpoint.
-            if session.should_defer_prefetch(now_ms().max(0) as u64)
-                || session.models_backed_off()
+            if session.should_defer_prefetch(now_ms().max(0) as u64) || session.models_backed_off()
             {
                 self.record_event(format!(
                     "preload SKIP defer/backoff ep={} defer={} backed_off={}",
@@ -2662,7 +2884,8 @@ impl EngineApi for RealEngine {
             };
             let cancel = Arc::new(AtomicBool::new(false));
             let task = tokio::spawn(engine.run_preload(key.clone(), Arc::clone(&cancel)));
-            self.record_event(format!("preload spawn ep={}", key.video_id)).await;
+            self.record_event(format!("preload spawn ep={}", key.video_id))
+                .await;
             *slot = Some(ActivePreload {
                 keys: vec![key],
                 cancel,
@@ -2706,8 +2929,7 @@ impl EngineApi for RealEngine {
             // A session whose last primary came back empty or is in the
             // all-models-empty backoff window pauses instead of hammering the
             // model endpoint.
-            if session.should_defer_prefetch(now_ms().max(0) as u64)
-                || session.models_backed_off()
+            if session.should_defer_prefetch(now_ms().max(0) as u64) || session.models_backed_off()
             {
                 return Ok(());
             }
@@ -2716,7 +2938,10 @@ impl EngineApi for RealEngine {
                 .prepare_stream_state(&key.video_id, profile, key.max_quality, speculative)
                 .await?;
             let mut prewarmed = self.prewarmed.lock().await;
-            if let Some(pos) = prewarmed.iter().position(|(entry_key, _)| entry_key == &key) {
+            if let Some(pos) = prewarmed
+                .iter()
+                .position(|(entry_key, _)| entry_key == &key)
+            {
                 prewarmed.remove(pos);
             }
             prewarmed.push_back((key, prepared));
@@ -2768,7 +2993,12 @@ impl EngineApi for RealEngine {
             // Skip episodes already fully cached: nothing to download.
             let mut pending: Vec<StreamCacheKey> = Vec::new();
             for key in keys {
-                if self.video_cache().open_complete(&key.disk_key()).await.is_some() {
+                if self
+                    .video_cache()
+                    .open_complete(&key.disk_key())
+                    .await
+                    .is_some()
+                {
                     self.record_event(format!("preload disk-hit ep={}", key.video_id))
                         .await;
                 } else {
@@ -2783,12 +3013,15 @@ impl EngineApi for RealEngine {
             // all-models-empty backoff window pauses instead of hammering the
             // model endpoint (same gate as the single-episode preload).
             let session = self.playback_session().await;
-            if session.should_defer_prefetch(now_ms().max(0) as u64)
-                || session.models_backed_off()
+            if session.should_defer_prefetch(now_ms().max(0) as u64) || session.models_backed_off()
             {
                 self.record_event(format!(
                     "preload SKIP defer/backoff wave={}",
-                    pending.iter().map(|key| key.video_id.as_str()).collect::<Vec<_>>().join(",")
+                    pending
+                        .iter()
+                        .map(|key| key.video_id.as_str())
+                        .collect::<Vec<_>>()
+                        .join(",")
                 ))
                 .await;
                 return Ok(());
@@ -2825,7 +3058,10 @@ impl EngineApi for RealEngine {
                 resolver
                     .resolve_batch(
                         &scope,
-                        &pending.iter().map(|key| key.video_id.clone()).collect::<Vec<_>>(),
+                        &pending
+                            .iter()
+                            .map(|key| key.video_id.clone())
+                            .collect::<Vec<_>>(),
                         &identity,
                         profile,
                         max_quality,
@@ -3028,7 +3264,9 @@ impl EngineApi for RealEngine {
                 start_ms,
                 duration_ms,
             );
-            let text = self.commentapi_post(&episode_id, "601", "1000", &body).await?;
+            let text = self
+                .commentapi_post(&episode_id, "601", "1000", &body)
+                .await?;
             let window = timed_danmaku(&series_id, &episode_id, start_ms, duration_ms, &text, 1)
                 .map_err(engine_error_to_anyhow)?;
             Ok(DanmakuWindowDto {
@@ -3054,33 +3292,20 @@ impl EngineApi for RealEngine {
         credentials_json: String,
     ) -> BoxFuture<'_, anyhow::Result<AccountProfileDto>> {
         Box::pin(async move {
-            let cookie = Self::cookie(&credentials_json)?;
-            if let Ok(body) = self
-                .signed_cloud_get("/reading/user/info/v1/", &[], &cookie)
-                .await
-            {
-                if let Ok(profile) = parse_profile(&body) {
-                    if !profile.biz_user_id.is_empty() {
-                        return Ok(AccountProfileDto {
-                            user_id: profile.user_id,
-                            name: profile.name,
-                            avatar_url: profile.avatar_url,
-                        });
-                    }
-                }
+            let credentials = CloudCredentials::parse(&credentials_json)?;
+            let body = self
+                .signed_cloud_get("/reading/user/info/v1/", &[], &credentials)
+                .await?;
+            let profile = parse_cloud_profile(&body)?;
+            if profile.biz_user_id.is_empty() {
+                bail!("AccountNotProvisioned: log in once in the official App first");
             }
-            let url = format!(
-                "{}/passport/account/info/v2/?aid={PASSPORT_WEB_AID}",
-                self.passport_base().trim_end_matches('/')
-            );
-            let headers = [("Cookie".to_string(), cookie)];
-            let fetch = RequestScope::foreground()
-                .sign_and_fetch_with(&self.client, &url, None, &headers)
-                .await
-                .map_err(engine_error_to_anyhow)?;
-            let profile = parse_passport_profile(&fetch.text).map_err(engine_error_to_anyhow)?;
             Ok(AccountProfileDto {
-                user_id: profile.user_id,
+                user_id: if profile.user_id.is_empty() {
+                    profile.biz_user_id
+                } else {
+                    profile.user_id
+                },
                 name: profile.name,
                 avatar_url: profile.avatar_url,
             })
@@ -3092,12 +3317,25 @@ impl EngineApi for RealEngine {
         credentials_json: String,
     ) -> BoxFuture<'_, anyhow::Result<Vec<SeriesCardDto>>> {
         Box::pin(async move {
-            let cookie = Self::cookie(&credentials_json)?;
+            let credentials = CloudCredentials::parse(&credentials_json)?;
             let body = self
-                .signed_cloud_get("/reading/bookapi/bookshelf/video/info/v1/", &[], &cookie)
+                .signed_cloud_get(
+                    "/reading/bookapi/bookshelf/video/info/v1/",
+                    &[],
+                    &credentials,
+                )
                 .await?;
-            let items = parse_favorites(&body).map_err(engine_error_to_anyhow)?;
-            Ok(items.into_iter().map(cloud_series_to_card).collect())
+            let normalized = normalize_cloud_favorites(&body)?;
+            let mut items = parse_favorites(&normalized).map_err(engine_error_to_anyhow)?;
+            items.sort_by_key(|left| std::cmp::Reverse(left.progress_ms));
+            // The parser orders by collect_time; retain that order while
+            // defensively keeping only the newest (first) copy of an id.
+            let mut seen = BTreeSet::new();
+            Ok(items
+                .into_iter()
+                .map(cloud_series_to_card)
+                .filter(|card| seen.insert(card.id.clone()))
+                .collect())
         })
     }
 
@@ -3106,29 +3344,43 @@ impl EngineApi for RealEngine {
         credentials_json: String,
     ) -> BoxFuture<'_, anyhow::Result<Vec<CloudProgressDto>>> {
         Box::pin(async move {
-            let cookie = Self::cookie(&credentials_json)?;
+            let credentials = CloudCredentials::parse(&credentials_json)?;
             let body = self
-                .signed_cloud_get("/reading/bookapi/read_progress/list/v1/", &[], &cookie)
+                .signed_cloud_get(
+                    "/reading/bookapi/read_progress/list/v1/",
+                    &[("book_types", "2".to_string()), ("limit", "50".to_string())],
+                    &credentials,
+                )
                 .await?;
-            let rows = parse_history(&body).map_err(engine_error_to_anyhow)?;
+            let normalized = normalize_cloud_history(&body)?;
+            let mut rows = parse_history(&normalized).map_err(engine_error_to_anyhow)?;
+            for row in &mut rows {
+                // The cloud API is one-based; the Dart/UI boundary is zero-based.
+                row.vid_index = row.vid_index.saturating_sub(1);
+            }
+
+            let mut seen = BTreeSet::new();
+            let mut ids = Vec::new();
+            for row in &rows {
+                if (row.title.is_empty() || row.cover_url.is_empty())
+                    && is_numeric_series_id(&row.book_id)
+                    && seen.insert(row.book_id.clone())
+                {
+                    ids.push(row.book_id.clone());
+                }
+            }
+            let metadata = self.cloud_metadata(&credentials, ids).await;
+
             let mut out: Vec<CloudProgressDto> = Vec::with_capacity(rows.len());
-            // Rows upstream leaves blank still deserve a real title and poster:
-            // enrich the first ones best-effort from the detail endpoint (which
-            // reads `detail_cache` first). A deleted drama fails its own
-            // enrichment only — one bad row never blanks the whole list.
-            let mut enriched = 0usize;
             for row in rows {
                 let mut title = row.title.clone();
                 let mut cover_url = row.cover_url.clone();
-                if (title.is_empty() || cover_url.is_empty()) && enriched < 20 {
-                    enriched += 1;
-                    if let Ok(detail) = self.series_detail(row.book_id.clone()).await {
-                        if title.is_empty() {
-                            title = detail.title;
-                        }
-                        if cover_url.is_empty() {
-                            cover_url = detail.cover_url;
-                        }
+                if let Some(detail) = metadata.get(&row.book_id) {
+                    if title.is_empty() {
+                        title = detail.title.clone();
+                    }
+                    if cover_url.is_empty() {
+                        cover_url = detail.cover_url.clone();
                     }
                 }
                 out.push(CloudProgressDto {
@@ -3157,12 +3409,57 @@ impl EngineApi for RealEngine {
         online: bool,
     ) -> BoxFuture<'_, anyhow::Result<Vec<SeriesCardDto>>> {
         Box::pin(async move {
-            let cookie = Self::cookie(&credentials_json)?;
+            let credentials = CloudCredentials::parse(&credentials_json)?;
             let body = self
-                .signed_cloud_get("/reading/user/subscribe/list/v0/", &[], &cookie)
+                .signed_cloud_get(
+                    "/reading/user/subscribe/list/v0/",
+                    &[
+                        ("offset", "0".to_string()),
+                        ("limit", "20".to_string()),
+                        ("is_online", if online { "1" } else { "0" }.to_string()),
+                        ("tab_type", "13".to_string()),
+                        ("subscribe_order_type", "0".to_string()),
+                        ("swipe_type", "0".to_string()),
+                        ("need_calendar_schema", "false".to_string()),
+                        ("subscribe_offset", "0".to_string()),
+                    ],
+                    &credentials,
+                )
                 .await?;
-            let items = parse_reservations(&body, online).map_err(engine_error_to_anyhow)?;
-            Ok(items.into_iter().map(cloud_series_to_card).collect())
+            let normalized = normalize_cloud_reservations(&body)?;
+            let items = parse_reservations(&normalized, online).map_err(engine_error_to_anyhow)?;
+            let mut cards: Vec<SeriesCardDto> =
+                items.into_iter().map(cloud_series_to_card).collect();
+            for card in &mut cards {
+                card.upcoming |= !online;
+            }
+
+            let mut seen = BTreeSet::new();
+            let mut ids = Vec::new();
+            for card in &cards {
+                if is_numeric_series_id(&card.id) && seen.insert(card.id.clone()) {
+                    ids.push(card.id.clone());
+                }
+            }
+            let metadata = self.cloud_metadata(&credentials, ids).await;
+            for card in &mut cards {
+                let Some(detail) = metadata.get(&card.id) else {
+                    continue;
+                };
+                if card.title.is_empty() {
+                    card.title = detail.title.clone();
+                }
+                if card.cover_url.is_empty() {
+                    card.cover_url = detail.cover_url.clone();
+                }
+                if detail.episode_count > 0 {
+                    card.episode_count = detail.episode_count;
+                    if card.badge.is_empty() {
+                        card.badge = format!("全 {} 集", detail.episode_count);
+                    }
+                }
+            }
+            Ok(cards)
         })
     }
 
@@ -3173,18 +3470,36 @@ impl EngineApi for RealEngine {
         add: bool,
     ) -> BoxFuture<'_, anyhow::Result<()>> {
         Box::pin(async move {
-            let cookie = Self::cookie(&credentials_json)?;
+            let credentials = CloudCredentials::parse(&credentials_json)?;
+            numeric_series_id(&series_id)?;
+            let mut entry = serde_json::json!({
+                "book_id": series_id,
+                "book_type": 2,
+                "modify_time": now_ms().max(0),
+                "video_shelf_operate_type": if add { 0 } else { 1 },
+            });
+            if !add {
+                entry
+                    .as_object_mut()
+                    .expect("favourite entry is an object")
+                    .insert("group_name".into(), "".into());
+            }
             let payload = serde_json::json!({
-                "item_id": series_id,
-                "item_type": 3,
-                "op_type": if add { 1 } else { 2 },
-                "subscribe_source": 0,
+                "is_cancelled": false,
+                "update_bookshelf_video_list": [entry],
+                "shark_extra": {
+                    "enter_from": "MainFragmentActivity",
+                    "previous_page": "",
+                    "page_list": "MainFragmentActivity",
+                    "is_active_behavior": "true",
+                    "inactive_type": "0",
+                },
             })
             .to_string();
             self.signed_cloud_post(
                 "/reading/bookapi/bookshelf/video/update/v1/",
                 &[],
-                &cookie,
+                &credentials,
                 &payload,
             )
             .await?;
@@ -3198,19 +3513,24 @@ impl EngineApi for RealEngine {
         series_id: String,
     ) -> BoxFuture<'_, anyhow::Result<()>> {
         Box::pin(async move {
-            let cookie = Self::cookie(&credentials_json)?;
+            let credentials = CloudCredentials::parse(&credentials_json)?;
+            let item_id = numeric_series_id(&series_id)?;
             let payload = serde_json::json!({
-                "item_id": series_id,
+                "item_id": item_id,
                 "item_type": 3,
                 "op_type": 1,
                 "subscribe_source": 0,
             })
             .to_string();
-            self.signed_cloud_post(
+            let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
+            encoder.write_all(payload.as_bytes())?;
+            let compressed = encoder.finish()?;
+            self.signed_cloud_post_bytes(
                 "/reading/bookapi/search/uncover_subscribe/v1/",
                 &[],
-                &cookie,
-                &payload,
+                &credentials,
+                &compressed,
+                true,
             )
             .await?;
             Ok(())
@@ -3224,26 +3544,28 @@ impl EngineApi for RealEngine {
         episode_count: u32,
     ) -> BoxFuture<'_, anyhow::Result<()>> {
         Box::pin(async move {
-            let cookie = Self::cookie(&credentials_json)?;
+            let credentials = CloudCredentials::parse(&credentials_json)?;
             // `vid_index` is one-based upstream (CloudAccount.kt:336-361).
             let payload = serde_json::json!({
-                "book_id": progress.series_id,
-                "item_id": progress.episode_id,
-                "vid_index": progress.vid_index.max(1),
-                "current_play_time": progress.current_play_ms,
-                "current_total_time": progress.total_ms,
-                "episode_count": episode_count,
-                "read_timestamp_ms": progress.read_timestamp_ms,
-                "book_type": 2,
-                "progress_rate": progress.progress_rate,
-                "player_cumulative_total_duration": progress.total_ms,
+                "books": [{
+                    "book_id": progress.series_id,
+                    "item_id": progress.episode_id,
+                    "vid_index": progress.vid_index.saturating_add(1),
+                    "current_play_time": progress.current_play_ms,
+                    "current_total_time": progress.total_ms,
+                    "episode_count": episode_count,
+                    "read_timestamp_ms": progress.read_timestamp_ms,
+                    "book_type": 2,
+                    "progress_rate": progress.progress_rate.to_string(),
+                    "player_cumulative_total_duration": progress.current_play_ms,
+                }],
                 "write_mode": 1,
             })
             .to_string();
             self.signed_cloud_post(
                 "/reading/bookapi/read_progress/upload/v1/",
                 &[],
-                &cookie,
+                &credentials,
                 &payload,
             )
             .await?;
@@ -3323,6 +3645,77 @@ fn requested_height(max_quality: i32, max_height: u32) -> u32 {
         u32::MAX
     };
     quality.min(max_height).min(2160)
+}
+
+struct CloudMetadata {
+    title: String,
+    cover_url: String,
+    episode_count: u32,
+}
+
+fn is_numeric_series_id(value: &str) -> bool {
+    !value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit())
+}
+
+fn numeric_series_id(value: &str) -> anyhow::Result<u64> {
+    if !is_numeric_series_id(value) {
+        bail!("series id must contain decimal digits only");
+    }
+    value
+        .parse::<u64>()
+        .context("series id is outside the supported numeric range")
+}
+
+/// Parse every row returned by the single batched cloud `multi-detail` read.
+/// Invalid/deleted rows are skipped without discarding metadata for the others.
+fn cloud_metadata_from(body: &str) -> BTreeMap<String, CloudMetadata> {
+    let Ok(root) = serde_json::from_str::<serde_json::Value>(body) else {
+        return BTreeMap::new();
+    };
+    let data = root.get("data").unwrap_or(&root);
+    let rows: Vec<&serde_json::Value> = match data {
+        serde_json::Value::Array(rows) => rows.iter().collect(),
+        serde_json::Value::Object(_) => vec![data],
+        _ => Vec::new(),
+    };
+    let mut metadata = BTreeMap::new();
+    for row in rows {
+        let looks_like_app_book =
+            row.get("book_name").is_some() || row.get("original_book_name").is_some();
+        let wrapped = if looks_like_app_book {
+            serde_json::json!({"code": 0, "data": [row]})
+        } else {
+            let mut object = row.as_object().cloned().unwrap_or_default();
+            object.entry("code").or_insert_with(|| 0.into());
+            serde_json::Value::Object(object)
+        };
+        let Ok(detail) = detail_merge(&wrapped.to_string()) else {
+            continue;
+        };
+        let row_id = ["series_id", "book_id", "id"]
+            .iter()
+            .find_map(|key| {
+                row.get(*key).and_then(|value| match value {
+                    serde_json::Value::String(value) => Some(value.clone()),
+                    serde_json::Value::Number(value) => Some(value.to_string()),
+                    _ => None,
+                })
+            })
+            .unwrap_or_default();
+        let id = if row_id.is_empty() { detail.id } else { row_id };
+        if id.is_empty() {
+            continue;
+        }
+        metadata.insert(
+            id,
+            CloudMetadata {
+                title: detail.title,
+                cover_url: detail.cover_url,
+                episode_count: detail.total_episodes,
+            },
+        );
+    }
+    metadata
 }
 
 fn cloud_series_to_card(series: redfruit_engine::social::account::CloudSeries) -> SeriesCardDto {

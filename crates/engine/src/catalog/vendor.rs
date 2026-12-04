@@ -25,6 +25,25 @@ pub const DETAIL_HOST: &str = "api5-normal-sinfonlinec.fqnovel.com";
 const VERSION_CODE: &str = "73532";
 const VERSION_NAME: &str = "7.3.5.32";
 
+/// Version fingerprint for one signed request family.
+#[derive(Clone, Copy)]
+pub struct CatalogVersion {
+    pub code: &'static str,
+    pub name: &'static str,
+}
+
+/// CloudAccount's signed GET overlay.
+pub const CLOUD_GET_VERSION: CatalogVersion = CatalogVersion {
+    code: "72232",
+    name: "7.2.2.32",
+};
+
+/// CloudAccount's signed POST overlay.
+pub const CLOUD_POST_VERSION: CatalogVersion = CatalogVersion {
+    code: "73932",
+    name: "7.3.9.32",
+};
+
 /// The vendor device parameter set (`VendorConstants.device` overlay).
 fn device_params() -> Vec<(String, String)> {
     [
@@ -52,16 +71,33 @@ fn device_params() -> Vec<(String, String)> {
 /// one is known. `_rticket` is appended last by the caller so a retry always
 /// mints a fresh one (the Kotlin signer never re-uses a ticket).
 pub fn catalog_params(device: &BTreeMap<String, String>, now_ms: i64) -> Vec<(String, String)> {
+    catalog_params_with_version(
+        device,
+        now_ms,
+        CatalogVersion {
+            code: VERSION_CODE,
+            name: VERSION_NAME,
+        },
+    )
+}
+
+/// [`catalog_params`] with the method-specific app version overlay used by the
+/// cloud account endpoints.
+pub fn catalog_params_with_version(
+    device: &BTreeMap<String, String>,
+    now_ms: i64,
+    version: CatalogVersion,
+) -> Vec<(String, String)> {
     let mut params = device_params();
     let mut push = |key: &str, value: &str| {
         if !value.is_empty() {
             params.push((key.to_string(), value.to_string()));
         }
     };
-    push("version_code", VERSION_CODE);
-    push("version_name", VERSION_NAME);
-    push("manifest_version_code", VERSION_CODE);
-    push("update_version_code", VERSION_CODE);
+    push("version_code", version.code);
+    push("version_name", version.name);
+    push("manifest_version_code", version.code);
+    push("update_version_code", version.code);
     push(
         "device_id",
         device.get("device_id").map(String::as_str).unwrap_or(""),
@@ -90,7 +126,7 @@ pub fn catalog_params(device: &BTreeMap<String, String>, now_ms: i64) -> Vec<(St
             .unwrap_or("armeabi-v7a"),
     );
     params.push(("dragon_device_type".into(), "phone".into()));
-    params.push(("pv_player".into(), VERSION_CODE.into()));
+    params.push(("pv_player".into(), version.code.into()));
     params.push(("compliance_status".into(), "0".into()));
     params.push(("need_personal_recommend".into(), "1".into()));
     params.push(("player_so_load".into(), "1".into()));
@@ -405,7 +441,9 @@ pub fn discover_filter_body(
     let mut req_scene = "default";
     for (key, value) in selections {
         if !valid_filter_option_id(value)
-            || !DISCOVER_FILTER_LABELS.iter().any(|(known, _)| *known == key)
+            || !DISCOVER_FILTER_LABELS
+                .iter()
+                .any(|(known, _)| *known == key)
         {
             continue;
         }
@@ -545,12 +583,23 @@ pub fn signed_post(
     body: &str,
     device: &crate::crypto::DeviceMap,
 ) -> (String, Vec<(String, String)>) {
+    signed_post_bytes(signer, base, pairs, body.as_bytes(), device)
+}
+
+/// Sign a catalog POST whose wire body is already encoded (for example gzip).
+pub fn signed_post_bytes(
+    signer: &crate::crypto::Signer,
+    base: &str,
+    pairs: &[(String, String)],
+    body: &[u8],
+    device: &crate::crypto::DeviceMap,
+) -> (String, Vec<(String, String)>) {
     let query: crate::crypto::DeviceMap = pairs
         .iter()
         .filter(|(key, _)| key != "_rticket")
         .cloned()
         .collect();
-    let (url, headers, _) = signer.sign(base, &query, Some(body.as_bytes()), Some(device), false);
+    let (url, headers, _) = signer.sign(base, &query, Some(body), Some(device), false);
     (url, catalog_headers(&headers))
 }
 
@@ -630,6 +679,27 @@ fn process_nonce() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cloud_versions_override_every_version_parameter() {
+        for (version, code, name) in [
+            (CLOUD_GET_VERSION, "72232", "7.2.2.32"),
+            (CLOUD_POST_VERSION, "73932", "7.3.9.32"),
+        ] {
+            let params = catalog_params_with_version(&BTreeMap::new(), 1_700_000_000_000, version);
+            let get = |key: &str| {
+                params
+                    .iter()
+                    .find(|(candidate, _)| candidate == key)
+                    .map(|(_, value)| value.as_str())
+            };
+            assert_eq!(get("version_code"), Some(code));
+            assert_eq!(get("manifest_version_code"), Some(code));
+            assert_eq!(get("update_version_code"), Some(code));
+            assert_eq!(get("pv_player"), Some(code));
+            assert_eq!(get("version_name"), Some(name));
+        }
+    }
 
     #[test]
     fn search_params_carry_the_identity_and_fingerprint() {

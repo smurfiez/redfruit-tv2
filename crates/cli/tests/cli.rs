@@ -66,7 +66,7 @@ fn resolve_requires_a_video_id() {
 // Fetch-and-parse coverage against a local mock upstream (no real network).
 // ---------------------------------------------------------------------------
 
-use wiremock::matchers::{method, path};
+use wiremock::matchers::{header, method, path, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 /// Point one command at the mock upstream without touching process globals.
@@ -184,4 +184,64 @@ async fn resolve_with_hevc_allowed_prefers_highest_quality() {
         .assert()
         .success()
         .stdout(predicate::str::contains("hevc.mp4"));
+}
+
+#[tokio::test]
+async fn account_qr_prints_session_fields_without_cookies() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/passport/web/get_qrcode/"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_string(
+                    r#"{"data":{"token":"qr-token-123","qrcode_index_url":"https://passport.test/scan","expires_in":120}}"#,
+                )
+                .append_header(
+                    "set-cookie",
+                    "passport_csrf_token=super-secret-cookie; Path=/; HttpOnly",
+                ),
+        )
+        .mount(&server)
+        .await;
+
+    pointed(&server)
+        .env("REDFRUIT_PASSPORT_BASE", server.uri())
+        .args(["account", "qr", "--json"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("qr-token-123"))
+        .stdout(predicate::str::contains("https://passport.test/scan"))
+        .stdout(predicate::str::contains("expires_at_ms"))
+        .stdout(predicate::str::contains("super-secret-cookie").not())
+        .stdout(predicate::str::contains("passport_csrf_token").not());
+}
+
+#[tokio::test]
+async fn account_profile_uses_cloud_get_signing_and_never_prints_the_cookie() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/reading/user/info/v1/"))
+        .and(query_param("version_code", "72232"))
+        .and(query_param("version_name", "7.2.2.32"))
+        .and(header("cookie", "sessionid=super-secret-cookie"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(
+            r#"{"user_id":"u1","biz_user_id":"b7","name":"Viewer","avatar_url":"avatar.jpg"}"#,
+        ))
+        .mount(&server)
+        .await;
+
+    pointed(&server)
+        .args([
+            "account",
+            "profile",
+            "--cookie",
+            "sessionid=super-secret-cookie",
+        ])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("user_id: u1"))
+        .stdout(predicate::str::contains("name: Viewer"))
+        .stdout(predicate::str::contains("avatar_url: avatar.jpg"))
+        .stdout(predicate::str::contains("super-secret-cookie").not())
+        .stdout(predicate::str::contains("sessionid=").not());
 }

@@ -776,6 +776,12 @@ abstract class AppLocalizations {
   /// **'打开红果 App → 扫一扫'**
   String get accountScanInstructions;
 
+  /// No description provided for @accountCloudNotProvisioned.
+  ///
+  /// In zh, this message translates to:
+  /// **'此账号尚未开通云端同步。请先在红果官方 App 中登录一次，然后重试。'**
+  String get accountCloudNotProvisioned;
+
   /// No description provided for @accountLogoutConfirm.
   ///
   /// In zh, this message translates to:

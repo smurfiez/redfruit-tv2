@@ -23,6 +23,9 @@ use redfruit_engine::playback::{
     endpoint, select, DeviceCodecProfile, Endpoints, PlaybackResolver, StreamInfo, StreamLadder,
 };
 use redfruit_engine::scope::RequestScope;
+use redfruit_engine::social::account::{
+    profile as parse_account_profile, QrLogin, QrSession, PASSPORT_BASE,
+};
 
 const USAGE: &str = "\
 hongguo-cli — Redfruit TV engine command line
@@ -47,6 +50,9 @@ COMMANDS:
     comments <SERIES_ID> <EPISODE_ID>
                            Probe the app-comment (commentapi) endpoint
     register               Register a fresh anonymous device identity
+    account qr             Mint a QR login session (token, URL and expiry)
+    account profile --cookie <COOKIE>
+                           Fetch the signed cloud profile without printing the cookie
     help                   Show this message
 
 OPTIONS:
@@ -109,6 +115,74 @@ fn run(args: &[String]) -> Result<(), String> {
                 println!("more: {}", feed.has_more);
             }
             Ok(())
+        }
+        "account" => {
+            let subcommand = rest
+                .first()
+                .ok_or_else(|| "account: missing <qr|profile>".to_string())?;
+            let account_args = &rest[1..];
+            match subcommand.as_str() {
+                "qr" => {
+                    let session = fetch_account_qr_session()?;
+                    if json {
+                        println!(
+                            "{}",
+                            serde_json::to_string_pretty(&serde_json::json!({
+                                "token": session.session_token,
+                                "qr_url": session.qr_url,
+                                "expires_at_ms": session.expires_at_ms,
+                            }))
+                            .map_err(|e| e.to_string())?
+                        );
+                    } else {
+                        println!("token: {}", session.session_token);
+                        println!("qr_url: {}", session.qr_url);
+                        println!("expires_at_ms: {}", session.expires_at_ms);
+                    }
+                    Ok(())
+                }
+                "profile" => {
+                    let cookie = flag_value(account_args, "--cookie")
+                        .filter(|value| {
+                            !value.trim().is_empty()
+                                && !value.starts_with("--")
+                                && value.contains('=')
+                        })
+                        .ok_or_else(|| {
+                            "account profile: --cookie requires a non-empty name=value cookie"
+                                .to_string()
+                        })?;
+                    let profile = fetch_account_profile(cookie.trim())?;
+                    if profile.biz_user_id.is_empty() {
+                        return Err(
+                            "AccountNotProvisioned: log in once in the official App first"
+                                .to_string(),
+                        );
+                    }
+                    let user_id = if profile.user_id.is_empty() {
+                        profile.biz_user_id
+                    } else {
+                        profile.user_id
+                    };
+                    if json {
+                        println!(
+                            "{}",
+                            serde_json::to_string_pretty(&serde_json::json!({
+                                "user_id": user_id,
+                                "name": profile.name,
+                                "avatar_url": profile.avatar_url,
+                            }))
+                            .map_err(|e| e.to_string())?
+                        );
+                    } else {
+                        println!("user_id: {user_id}");
+                        println!("name: {}", profile.name);
+                        println!("avatar_url: {}", profile.avatar_url);
+                    }
+                    Ok(())
+                }
+                other => Err(format!("account: unknown command: {other}")),
+            }
         }
         "register" => {
             let registration = block_on(register::register_new()).map_err(|e| e.to_string())?;
@@ -529,7 +603,8 @@ fn run(args: &[String]) -> Result<(), String> {
             Ok(())
         }
         "danmaku" => {
-            let positional: Vec<&String> = rest.iter().filter(|arg| !arg.starts_with("--")).collect();
+            let positional: Vec<&String> =
+                rest.iter().filter(|arg| !arg.starts_with("--")).collect();
             let series_id = positional
                 .first()
                 .ok_or_else(|| "danmaku: missing <SERIES_ID>".to_string())?
@@ -549,10 +624,18 @@ fn run(args: &[String]) -> Result<(), String> {
                 .transpose()?
                 .unwrap_or(600_000);
             let raw = rest.iter().any(|flag| flag == "--raw");
-            probe_commentapi(series_id, episode_id, start_ms, duration_ms, raw, CommentProbe::Danmaku)
+            probe_commentapi(
+                series_id,
+                episode_id,
+                start_ms,
+                duration_ms,
+                raw,
+                CommentProbe::Danmaku,
+            )
         }
         "comments" => {
-            let positional: Vec<&String> = rest.iter().filter(|arg| !arg.starts_with("--")).collect();
+            let positional: Vec<&String> =
+                rest.iter().filter(|arg| !arg.starts_with("--")).collect();
             let series_id = positional
                 .first()
                 .ok_or_else(|| "comments: missing <SERIES_ID>".to_string())?
@@ -1031,6 +1114,42 @@ fn fetch_related(
     Ok(redfruit_engine::catalog::order_by_season(works))
 }
 
+fn fetch_account_qr_session() -> Result<QrSession, String> {
+    let client = build_http_client(8_000).map_err(|e| e.to_string())?;
+    let base =
+        std::env::var("REDFRUIT_PASSPORT_BASE").unwrap_or_else(|_| PASSPORT_BASE.to_string());
+    let login = block_on(QrLogin::begin(&client, &base)).map_err(|e| e.to_string())?;
+    Ok(login.session())
+}
+
+fn fetch_account_profile(
+    cookie: &str,
+) -> Result<redfruit_engine::social::account::AccountProfile, String> {
+    let (client, registered_device) = register_guest()?;
+    let mut device = device::default_device();
+    device.extend(registered_device);
+    let pairs =
+        vendor::catalog_params_with_version(&device, cli_now_ms(), vendor::CLOUD_GET_VERSION);
+    let device_values = device_vec(&device);
+    let base = format!(
+        "{}{}",
+        upstream_base().trim_end_matches('/'),
+        "/reading/user/info/v1/"
+    );
+    let (url, mut headers) = {
+        let signer = vendor::signer(&device_values);
+        vendor::signed_get_pairs(&signer, &base, &pairs, &device_values)
+    };
+    headers.push(("Cookie".to_string(), cookie.to_string()));
+    let fetch =
+        block_on(RequestScope::foreground().sign_and_fetch_with(&client, &url, None, &headers))
+            .map_err(|e| e.to_string())?;
+    if fetch.text.trim().is_empty() {
+        return Err("cloud profile upstream returned an empty response".to_string());
+    }
+    parse_account_profile(&fetch.text).map_err(|e| e.to_string())
+}
+
 fn register_guest() -> Result<(HttpClient, BTreeMap<String, String>), String> {
     let client = build_http_client(8_000).map_err(|e| e.to_string())?;
     let mut device = BTreeMap::new();
@@ -1293,8 +1412,7 @@ fn run_probe_diag(
         Some(path) if std::path::Path::new(path).exists() => {
             let raw = std::fs::read_to_string(path)
                 .map_err(|e| format!("failed to read identity file {path}: {e}"))?;
-            serde_json::from_str(&raw)
-                .map_err(|e| format!("invalid identity file {path}: {e}"))?
+            serde_json::from_str(&raw).map_err(|e| format!("invalid identity file {path}: {e}"))?
         }
         _ => {
             let reg = block_on(register_diag_identity(&device_base(), variant))
@@ -1475,7 +1593,11 @@ fn probe_source_channel(probe: CommentProbe) -> (&'static str, &'static str) {
 fn print_probe(label: &str, result: &Result<redfruit_engine::scope::Fetch, String>, raw: bool) {
     match result {
         Ok(fetch) => {
-            println!("=== {label} -> HTTP {} len={} ===", fetch.status, fetch.text.len());
+            println!(
+                "=== {label} -> HTTP {} len={} ===",
+                fetch.status,
+                fetch.text.len()
+            );
             if raw {
                 println!("{}", fetch.text);
             } else if !fetch.text.is_empty() {
@@ -1508,7 +1630,8 @@ fn probe_commentapi(
     let mut device = BTreeMap::new();
     let mut cookie = String::new();
     if std::env::var("REDFRUIT_API_BASE").is_err() {
-        let registered = block_on(register::register_new_with(&client)).map_err(|e| e.to_string())?;
+        let registered =
+            block_on(register::register_new_with(&client)).map_err(|e| e.to_string())?;
         device.insert("device_id".into(), registered.registered.device_id.clone());
         device.insert("iid".into(), registered.registered.install_id.clone());
         device.insert("cdid".into(), registered.identity.cdid.clone());
@@ -1592,13 +1715,15 @@ fn probe_commentapi(
         let mut pairs = vendor::catalog_params(&device, now);
         for (key, value) in pairs.iter_mut() {
             match key.as_str() {
-                "version_code" | "manifest_version_code" | "update_version_code"
-                | "pv_player" => *value = "74332".to_string(),
+                "version_code" | "manifest_version_code" | "update_version_code" | "pv_player" => {
+                    *value = "74332".to_string()
+                }
                 "version_name" => *value = "7.4.3.32".to_string(),
                 _ => {}
             }
         }
-        let device_vec: Vec<(String, String)> = device.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+        let device_vec: Vec<(String, String)> =
+            device.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
         let signer = vendor::signer(&device_vec);
         let (url, mut headers) = vendor::signed_post(&signer, &base, &pairs, &body, &device_vec);
         headers.push(("Comment-Source".to_string(), source.to_string()));
@@ -1606,7 +1731,11 @@ fn probe_commentapi(
         headers.push(("Cookie".to_string(), cookie.clone()));
         let result = block_on(scope.sign_and_fetch_with(&client, &url, Some(&body), &headers))
             .map_err(|e| e.to_string());
-        print_probe(&format!("guest+recommendationSigner POST {base}"), &result, raw);
+        print_probe(
+            &format!("guest+recommendationSigner POST {base}"),
+            &result,
+            raw,
+        );
     }
     Ok(())
 }

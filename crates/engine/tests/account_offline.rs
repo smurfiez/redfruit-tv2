@@ -21,10 +21,14 @@ fn qr_begin_parses_token_and_builds_a_landing_url() {
 #[test]
 fn qr_begin_without_token_is_an_explicit_error() {
     use redfruit_engine::social::account::parse_qr_begin;
-    let error = parse_qr_begin(r#"{"data":{"error_code":5}}"#, "https://passport.test").unwrap_err();
+    let error =
+        parse_qr_begin(r#"{"data":{"error_code":5}}"#, "https://passport.test").unwrap_err();
     let text = error.to_string();
     assert!(text.contains("no token"), "{text}");
-    assert!(text.contains("error_code"), "error should name the payload keys: {text}");
+    assert!(
+        text.contains("error_code"),
+        "error should name the payload keys: {text}"
+    );
 }
 
 #[test]
@@ -38,14 +42,39 @@ fn qr_poll_maps_every_status_and_only_authorizes_with_cookies() {
         parse_qr_poll(r#"{"data":{"status":1}}"#, &[], 200, false).unwrap(),
         QrStatus::Scanned
     ));
+    for status in ["2", "5", "expired"] {
+        assert!(matches!(
+            parse_qr_poll(
+                &serde_json::json!({"data":{"status":status}}).to_string(),
+                &[],
+                200,
+                false
+            )
+            .unwrap(),
+            QrStatus::Expired
+        ));
+    }
     assert!(matches!(
-        parse_qr_poll(r#"{"data":{"status":2}}"#, &[], 200, false).unwrap(),
-        QrStatus::Expired
+        parse_qr_poll(
+            r#"{"data":{"status":3}}"#,
+            &["sessionid=sess_3; Path=/".into()],
+            200,
+            false
+        )
+        .unwrap(),
+        QrStatus::Authorized { .. }
     ));
     assert!(matches!(
-        parse_qr_poll(r#"{"data":{"status":3}}"#, &[], 200, false).unwrap(),
-        QrStatus::Rejected
+        parse_qr_poll(
+            r#"{"data":{"status":"confirmed"}}"#,
+            &["sessionid_ss=sess_confirmed; Path=/".into()],
+            200,
+            false
+        )
+        .unwrap(),
+        QrStatus::Authorized { .. }
     ));
+    assert!(parse_qr_poll(r#"{"data":{"status":3}}"#, &[], 200, false).is_err());
     assert!(matches!(
         parse_qr_poll("", &[], 410, false).unwrap(),
         QrStatus::Expired
@@ -57,9 +86,16 @@ fn qr_poll_maps_every_status_and_only_authorizes_with_cookies() {
         QrStatus::Pending
     ));
 
-    match parse_qr_poll("", &["sid=abc; Path=/".into(), "uid=7; Path=/".into()], 302, true).unwrap() {
+    match parse_qr_poll(
+        "",
+        &["sessionid=abc; Path=/".into(), "uid=7; Path=/".into()],
+        302,
+        true,
+    )
+    .unwrap()
+    {
         QrStatus::Authorized { credentials_json } => {
-            assert!(credentials_json.contains("sid=abc"));
+            assert!(credentials_json.contains("sessionid=abc"));
             assert!(credentials_json.contains("uid=7"));
         }
         other => panic!("expected authorized, got {other:?}"),
@@ -76,9 +112,10 @@ async fn qr_begin_and_poll_round_trip_over_http() {
     let server = MockServer::start().await;
     Mock::given(method("GET"))
         .and(path_regex("get_qrcode"))
-        .respond_with(ResponseTemplate::new(200).set_body_string(
-            r#"{"data":{"token":"tok_9","expires_in":60}}"#,
-        ))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_string(r#"{"data":{"token":"tok_9","expires_in":60}}"#),
+        )
         .mount(&server)
         .await;
     Mock::given(method("GET"))
@@ -86,8 +123,13 @@ async fn qr_begin_and_poll_round_trip_over_http() {
         .respond_with(
             ResponseTemplate::new(302)
                 .insert_header("location", "/")
-                .insert_header("set-cookie", "sid=xyz; Path=/"),
+                .insert_header("set-cookie", "sessionid=xyz; Path=/"),
         )
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(wiremock::matchers::path("/"))
+        .respond_with(ResponseTemplate::new(200).set_body_string("ok"))
         .mount(&server)
         .await;
 
@@ -103,7 +145,10 @@ async fn qr_begin_and_poll_round_trip_over_http() {
         .unwrap()
     {
         QrStatus::Authorized { credentials_json } => {
-            assert!(credentials_json.contains("sid=xyz"), "cookie missing: {credentials_json}")
+            assert!(
+                credentials_json.contains("sessionid=xyz"),
+                "cookie missing: {credentials_json}"
+            )
         }
         other => panic!("expected authorized, got {other:?}"),
     }
@@ -121,9 +166,21 @@ fn token_never_leaks_in_any_stringified_output() {
     let display_caps = display_str.to_uppercase();
     let serialized_caps = serialized.to_uppercase();
     let forbidden = "SECRET_CREDENTIALS_JSON";
-    assert!(!debug_caps.contains(forbidden), "Debug leaks: {}", debug_str);
-    assert!(!display_caps.contains(forbidden), "Display leaks: {}", display_str);
-    assert!(!serialized_caps.contains(forbidden), "Serialized leaks: {}", serialized);
+    assert!(
+        !debug_caps.contains(forbidden),
+        "Debug leaks: {}",
+        debug_str
+    );
+    assert!(
+        !display_caps.contains(forbidden),
+        "Display leaks: {}",
+        display_str
+    );
+    assert!(
+        !serialized_caps.contains(forbidden),
+        "Serialized leaks: {}",
+        serialized
+    );
 }
 
 #[test]
@@ -169,15 +226,31 @@ fn set_favorite_and_reserve_send_expected_bodies_as_stable_json() {
     // validate expected API fields by round-tripping the canonical stub bodies through serde_json
     let fav_body = r#"{"item_id":"123","item_type":3,"op_type":1,"subscribe_source":0}"#;
     let parsed: serde_json::Value = serde_json::from_str(fav_body).unwrap();
-    let mut keys: Vec<&str> = parsed.as_object().unwrap().keys().map(|k| k.as_str()).collect();
+    let mut keys: Vec<&str> = parsed
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(|k| k.as_str())
+        .collect();
     keys.sort_unstable();
-    assert_eq!(keys, vec!["item_id", "item_type", "op_type", "subscribe_source"]);
+    assert_eq!(
+        keys,
+        vec!["item_id", "item_type", "op_type", "subscribe_source"]
+    );
 
     let res_body = r#"{"book_id":"b1","item_id":"i1","op_type":1,"subscribe_source":0}"#;
     let parsed2: serde_json::Value = serde_json::from_str(res_body).unwrap();
-    let mut keys2: Vec<&str> = parsed2.as_object().unwrap().keys().map(|k| k.as_str()).collect();
+    let mut keys2: Vec<&str> = parsed2
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(|k| k.as_str())
+        .collect();
     keys2.sort_unstable();
-    assert_eq!(keys2, vec!["book_id", "item_id", "op_type", "subscribe_source"]);
+    assert_eq!(
+        keys2,
+        vec!["book_id", "item_id", "op_type", "subscribe_source"]
+    );
 }
 
 #[test]
@@ -217,7 +290,7 @@ fn qr_begin_surfaces_error_code_and_description_when_token_missing() {
 async fn qr_begin_and_poll_send_web_passport_aid_and_sdk_source() {
     use redfruit_engine::http::build_http_client;
     use redfruit_engine::social::account::{qr_begin_at, qr_poll_at, QrStatus, PASSPORT_WEB_AID};
-    use wiremock::matchers::{method, path, query_param};
+    use wiremock::matchers::{header, method, path, query_param};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
     let server = MockServer::start().await;
@@ -227,7 +300,13 @@ async fn qr_begin_and_poll_send_web_passport_aid_and_sdk_source() {
         .and(path("/passport/web/get_qrcode/"))
         .and(query_param("aid", PASSPORT_WEB_AID))
         .and(query_param("account_sdk_source", "web"))
+        .and(query_param("passport_jssdk_version", "3.4.10"))
+        .and(query_param("passport_jssdk_type", "normal"))
+        .and(query_param("is_from_ttaccountsdk", "1"))
+        .and(query_param("language", "zh"))
         .and(query_param("next", expected_next.as_str()))
+        .and(header("referer", expected_next.as_str()))
+        .and(header("origin", server.uri()))
         .respond_with(ResponseTemplate::new(200).set_body_string(
             r#"{"data":{"token":"tok_aid","expires_in":120,"qrcode_index_url":"https://scan.test/qr"}}"#,
         ))
@@ -238,11 +317,15 @@ async fn qr_begin_and_poll_send_web_passport_aid_and_sdk_source() {
         .and(path("/passport/web/check_qrconnect/"))
         .and(query_param("aid", PASSPORT_WEB_AID))
         .and(query_param("account_sdk_source", "web"))
+        .and(query_param("passport_jssdk_version", "3.4.10"))
+        .and(query_param("passport_jssdk_type", "normal"))
+        .and(query_param("is_from_ttaccountsdk", "1"))
+        .and(query_param("language", "zh"))
         .and(query_param("next", expected_next.as_str()))
+        .and(header("referer", expected_next.as_str()))
+        .and(header("origin", server.uri()))
         .and(query_param("token", "tok_aid"))
-        .respond_with(
-            ResponseTemplate::new(200).set_body_string(r#"{"data":{"status":"new"}}"#),
-        )
+        .respond_with(ResponseTemplate::new(200).set_body_string(r#"{"data":{"status":"new"}}"#))
         .mount(&server)
         .await;
 
@@ -258,7 +341,66 @@ async fn qr_begin_and_poll_send_web_passport_aid_and_sdk_source() {
 }
 
 #[tokio::test]
-async fn qr_poll_follows_confirmed_redirect_url_and_merges_cookies() {
+async fn stateful_qr_login_carries_csrf_cookie_and_browser_headers() {
+    use redfruit_engine::http::build_http_client;
+    use redfruit_engine::social::account::{QrLogin, QrStatus};
+    use wiremock::matchers::{header, method, path, query_param};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/passport/web/get_qrcode/"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .append_header("set-cookie", "passport_csrf_token=csrf_secret; Path=/")
+                .append_header("set-cookie", "device_cookie=device_1; Path=/")
+                .set_body_string(
+                    r#"{"data":{"token":"tok_csrf","expires_in":60,"qrcode_index_url":"https://scan.test/csrf"}}"#,
+                ),
+        )
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/passport/web/check_qrconnect/"))
+        .and(query_param("token", "tok_csrf"))
+        .and(header("x-tt-passport-csrf-token", "csrf_secret"))
+        .and(header(
+            "cookie",
+            "device_cookie=device_1; passport_csrf_token=csrf_secret",
+        ))
+        .respond_with(ResponseTemplate::new(200).set_body_string(r#"{"data":{"status":0}}"#))
+        .mount(&server)
+        .await;
+
+    let client = build_http_client(2000).unwrap();
+    let mut login = QrLogin::begin(&client, &server.uri()).await.unwrap();
+    assert_eq!(login.session_token(), "tok_csrf");
+    assert_eq!(login.session().qr_url, "https://scan.test/csrf");
+    assert!(matches!(
+        login.poll(&client).await.unwrap(),
+        QrStatus::Pending
+    ));
+
+    let requests = server.received_requests().await.unwrap_or_default();
+    assert_eq!(requests.len(), 2);
+    for request in requests {
+        let user_agent = request.headers.get("user-agent").unwrap().to_str().unwrap();
+        assert!(user_agent.starts_with("Mozilla/5.0"), "{user_agent}");
+        assert!(user_agent.contains("Chrome/"), "{user_agent}");
+        let accept = request
+            .headers
+            .get_all("accept")
+            .iter()
+            .map(|value| value.to_str().unwrap())
+            .collect::<Vec<_>>()
+            .join(",");
+        assert!(accept.contains("application/json"), "{accept}");
+        assert!(accept.contains("text/javascript"), "{accept}");
+    }
+}
+
+#[tokio::test]
+async fn qr_poll_status_three_follows_redirect_and_merges_cookies() {
     use redfruit_engine::http::build_http_client;
     use redfruit_engine::social::account::{qr_poll_at, QrStatus};
     use wiremock::matchers::{header, method, path};
@@ -267,7 +409,7 @@ async fn qr_poll_follows_confirmed_redirect_url_and_merges_cookies() {
     let server = MockServer::start().await;
     let confirmed_body = serde_json::json!({
         "data": {
-            "status": "confirmed",
+            "status": 3,
             "redirect_url": "/passport/web/sso/callback?ticket=t1"
         },
         "message": "success"
@@ -299,7 +441,10 @@ async fn qr_poll_follows_confirmed_redirect_url_and_merges_cookies() {
 
     Mock::given(method("GET"))
         .and(path("/final"))
-        .and(header("cookie", "passport_csrf_token=fresh; sessionid=sess_123"))
+        .and(header(
+            "cookie",
+            "passport_csrf_token=fresh; sessionid=sess_123",
+        ))
         .respond_with(
             ResponseTemplate::new(200)
                 .insert_header("set-cookie", "uid_tt=uid_999; Path=/")
@@ -324,7 +469,7 @@ async fn qr_poll_follows_confirmed_redirect_url_and_merges_cookies() {
 }
 
 #[tokio::test]
-async fn qr_poll_confirmed_without_any_cookies_is_an_explicit_error() {
+async fn qr_poll_confirmed_without_a_session_cookie_is_an_explicit_error() {
     use redfruit_engine::http::build_http_client;
     use redfruit_engine::social::account::qr_poll_at;
     use wiremock::matchers::{method, path};
@@ -335,6 +480,7 @@ async fn qr_poll_confirmed_without_any_cookies_is_an_explicit_error() {
         .and(path("/passport/web/check_qrconnect/"))
         .respond_with(
             ResponseTemplate::new(200)
+                .insert_header("set-cookie", "sid=not_a_session; Path=/")
                 .set_body_string(r#"{"data":{"status":"confirmed","redirect_url":"/empty"}}"#),
         )
         .mount(&server)
@@ -352,22 +498,119 @@ async fn qr_poll_confirmed_without_any_cookies_is_an_explicit_error() {
     assert!(err.to_string().contains("cookie"), "{err}");
 }
 
+#[tokio::test]
+async fn qr_poll_rejects_cross_host_redirects_without_leaking_secrets() {
+    use redfruit_engine::http::build_http_client;
+    use redfruit_engine::social::account::qr_poll_at;
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/passport/web/check_qrconnect/"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("set-cookie", "passport_csrf_token=csrf_cross_secret; Path=/")
+                .set_body_string(
+                    r#"{"data":{"status":3,"redirect_url":"https://evil.test/collect?ticket=redirect_secret"}}"#,
+                ),
+        )
+        .mount(&server)
+        .await;
+
+    let client = build_http_client(2000).unwrap();
+    let error = qr_poll_at(&client, &server.uri(), "tok_cross_secret")
+        .await
+        .unwrap_err();
+    let text = error.to_string();
+    assert!(text.contains("passport origin"), "{text}");
+    for secret in ["tok_cross_secret", "csrf_cross_secret", "redirect_secret"] {
+        assert!(!text.contains(secret), "error leaked {secret}: {text}");
+    }
+    assert_eq!(
+        server.received_requests().await.unwrap_or_default().len(),
+        1
+    );
+}
+
+#[tokio::test]
+async fn stateful_qr_login_honors_local_expiry_without_polling() {
+    use redfruit_engine::http::build_http_client;
+    use redfruit_engine::social::account::{QrLogin, QrStatus};
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/passport/web/get_qrcode/"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_string(r#"{"data":{"token":"tok_expired","expire_time":1000000000}}"#),
+        )
+        .mount(&server)
+        .await;
+
+    let client = build_http_client(2000).unwrap();
+    let mut login = QrLogin::begin(&client, &server.uri()).await.unwrap();
+    assert!(matches!(
+        login.poll(&client).await.unwrap(),
+        QrStatus::Expired
+    ));
+    assert_eq!(
+        server.received_requests().await.unwrap_or_default().len(),
+        1
+    );
+}
+
+#[tokio::test]
+async fn qr_login_and_session_debug_output_redacts_tokens_and_cookies() {
+    use redfruit_engine::http::build_http_client;
+    use redfruit_engine::social::account::QrLogin;
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/passport/web/get_qrcode/"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("set-cookie", "passport_csrf_token=csrf_debug_secret; Path=/")
+                .set_body_string(
+                    r#"{"data":{"token":"tok_debug_secret","expires_in":60,"qrcode_index_url":"https://scan.test/?token=tok_debug_secret"}}"#,
+                ),
+        )
+        .mount(&server)
+        .await;
+
+    let client = build_http_client(2000).unwrap();
+    let login = QrLogin::begin(&client, &server.uri()).await.unwrap();
+    for output in [format!("{login:?}"), format!("{:?}", login.session())] {
+        assert!(!output.contains("tok_debug_secret"), "{output}");
+        assert!(!output.contains("csrf_debug_secret"), "{output}");
+        assert!(
+            output.contains("redacted") || output.contains("QrLogin"),
+            "{output}"
+        );
+    }
+}
+
 #[test]
 fn parse_qr_poll_handles_refused_cancel_5_and_error_code() {
     use redfruit_engine::social::account::{parse_qr_poll, QrStatus};
 
-    assert!(matches!(
-        parse_qr_poll(r#"{"data":{"status":"refused"}}"#, &[], 200, false).unwrap(),
-        QrStatus::Rejected
-    ));
-    assert!(matches!(
-        parse_qr_poll(r#"{"data":{"status":"cancel"}}"#, &[], 200, false).unwrap(),
-        QrStatus::Rejected
-    ));
-    assert!(matches!(
-        parse_qr_poll(r#"{"data":{"status":"canceled"}}"#, &[], 200, false).unwrap(),
-        QrStatus::Rejected
-    ));
+    for status in ["rejected", "refused", "cancel", "canceled"] {
+        assert!(matches!(
+            parse_qr_poll(
+                &serde_json::json!({"data":{"status":status}}).to_string(),
+                &[],
+                200,
+                false
+            )
+            .unwrap(),
+            QrStatus::Rejected
+        ));
+    }
+
     assert!(matches!(
         parse_qr_poll(r#"{"data":{"status":"5"}}"#, &[], 200, false).unwrap(),
         QrStatus::Expired
@@ -427,7 +670,8 @@ fn parse_passport_profile_parses_v2_and_rejects_errors() {
     let err = parse_passport_profile(err_json).unwrap_err();
     assert!(err.to_string().contains("13"), "{err}");
 
-    let zero_id = r#"{"data":{"user_id":0,"user_id_str":"0","screen_name":"Guest"},"message":"success"}"#;
+    let zero_id =
+        r#"{"data":{"user_id":0,"user_id_str":"0","screen_name":"Guest"},"message":"success"}"#;
     assert!(parse_passport_profile(zero_id).is_err());
 }
 

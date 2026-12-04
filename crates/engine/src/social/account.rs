@@ -5,12 +5,22 @@
 use crate::catalog::clean_url;
 use crate::error::EngineError;
 
-#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct QrSession {
     pub session_token: String,
     pub qr_url: String,
     pub app_auth_url: String,
     pub expires_at_ms: u64,
+}
+
+impl std::fmt::Debug for QrSession {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("QrSession")
+            .field("session_token", &"[redacted]")
+            .field("qr_url", &"[redacted]")
+            .field("expires_at_ms", &self.expires_at_ms)
+            .finish_non_exhaustive()
+    }
 }
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -114,10 +124,188 @@ pub const PASSPORT_BASE: &str = "https://hongguoduanju.com";
 
 /// Web passport application id required by `get_qrcode`, `check_qrconnect`,
 /// and `/passport/account/info/v2/`.
-pub const PASSPORT_WEB_AID: &str = "803683";
+pub const PASSPORT_WEB_AID: &str = "513755";
 
 /// Where the QR image/landing page for a freshly minted token can be fetched.
 const QR_PAGE: &str = "/passport/web/qrcode/";
+const PASSPORT_JSSDK_VERSION: &str = "3.4.10";
+const PASSPORT_JSSDK_TYPE: &str = "normal";
+const PASSPORT_USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+const MAX_QR_REDIRECTS: usize = 5;
+
+/// Stateful web-passport login. The cookie jar and token stay together for the
+/// whole QR flow; its `Debug` output deliberately excludes every secret value.
+pub struct QrLogin {
+    token: String,
+    csrf: Option<String>,
+    cookies: std::collections::BTreeMap<String, String>,
+    expires_at_ms: u64,
+    base: String,
+    qr_url: String,
+}
+
+impl std::fmt::Debug for QrLogin {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("QrLogin")
+            .field("base", &self.base)
+            .field("expires_at_ms", &self.expires_at_ms)
+            .field("has_csrf", &self.csrf.is_some())
+            .field("cookie_names", &self.cookies.keys().collect::<Vec<_>>())
+            .finish_non_exhaustive()
+    }
+}
+
+impl QrLogin {
+    /// Mint a QR session and retain its passport cookies for subsequent polls.
+    pub async fn begin(client: &crate::http::HttpClient, base: &str) -> Result<Self, EngineError> {
+        let base = base.trim_end_matches('/');
+        let url = passport_url(base, "/passport/web/get_qrcode/", None);
+        let fetch = crate::scope::RequestScope::foreground()
+            .sign_and_fetch_with(client, &url, None, &browser_headers(base))
+            .await?;
+        let session = parse_qr_begin(&fetch.text, base)?;
+        let mut login = Self {
+            token: session.session_token,
+            csrf: None,
+            cookies: std::collections::BTreeMap::new(),
+            expires_at_ms: session.expires_at_ms,
+            base: base.to_string(),
+            qr_url: session.qr_url,
+        };
+        login.merge_cookies(&fetch.set_cookies);
+        Ok(login)
+    }
+
+    /// Public session data for the FFI/UI layer. The token remains available as
+    /// a field on [`QrSession`], but neither it nor the QR URL appears in debug output.
+    pub fn session(&self) -> QrSession {
+        QrSession {
+            session_token: self.token.clone(),
+            qr_url: self.qr_url.clone(),
+            app_auth_url: format!("{}/passport/web/check_qrconnect/", self.base),
+            expires_at_ms: self.expires_at_ms,
+        }
+    }
+
+    /// Token used by the caller to reject polls for an older QR session.
+    pub fn session_token(&self) -> &str {
+        &self.token
+    }
+
+    /// Poll once, following a confirmed login through at most five same-origin
+    /// redirects and merging cookies from every response.
+    pub async fn poll(
+        &mut self,
+        client: &crate::http::HttpClient,
+    ) -> Result<QrStatus, EngineError> {
+        self.poll_inner(client)
+            .await
+            .map_err(|error| self.redact_error(error))
+    }
+
+    async fn poll_inner(
+        &mut self,
+        client: &crate::http::HttpClient,
+    ) -> Result<QrStatus, EngineError> {
+        if self.expires_at_ms != 0 && now_ms() >= self.expires_at_ms {
+            return Ok(QrStatus::Expired);
+        }
+
+        let url = passport_url(
+            &self.base,
+            "/passport/web/check_qrconnect/",
+            Some(&self.token),
+        );
+        let mut headers = browser_headers(&self.base);
+        let cookie = format_cookie_map(&self.cookies);
+        if !cookie.is_empty() {
+            headers.push(("Cookie".to_string(), cookie));
+        }
+        if let Some(csrf) = &self.csrf {
+            headers.push(("x-tt-passport-csrf-token".to_string(), csrf.clone()));
+        }
+        let fetch = match crate::scope::RequestScope::foreground()
+            .sign_and_fetch_with(client, &url, None, &headers)
+            .await
+        {
+            Ok(fetch) => fetch,
+            Err(EngineError::UpstreamRejected { code: 410 }) => return Ok(QrStatus::Expired),
+            Err(error) => return Err(error),
+        };
+        if fetch.status == 410 {
+            return Ok(QrStatus::Expired);
+        }
+        self.merge_cookies(&fetch.set_cookies);
+
+        let json_status = extract_json_status(&fetch.text);
+        let is_confirmed = matches!(
+            json_status.as_deref(),
+            Some("3") | Some("confirmed") | Some("4")
+        );
+        let is_redirect = (300..400).contains(&fetch.status);
+        if !is_confirmed && !is_redirect {
+            return parse_qr_poll(&fetch.text, &[], fetch.status, false);
+        }
+
+        let mut next_hop = fetch.location.clone().or_else(|| {
+            if is_confirmed {
+                extract_redirect_url(&fetch.text)
+            } else {
+                None
+            }
+        });
+        let mut current_url = url;
+        let mut hops = 0;
+        while let Some(location) = next_hop.take() {
+            if hops == MAX_QR_REDIRECTS {
+                return Err(EngineError::InvalidModel(
+                    "qr poll exceeded the redirect limit".into(),
+                ));
+            }
+            let resolved = resolve_redirect_url(&current_url, &location, &self.base)?;
+            let cookie = format_cookie_map(&self.cookies);
+            let mut headers = browser_headers(&self.base);
+            if !cookie.is_empty() {
+                headers.push(("Cookie".to_string(), cookie));
+            }
+            let hop = crate::scope::RequestScope::foreground()
+                .sign_and_fetch_with(client, &resolved, None, &headers)
+                .await?;
+            self.merge_cookies(&hop.set_cookies);
+            current_url = resolved;
+            next_hop = hop.location;
+            hops += 1;
+        }
+
+        if has_session_cookie(&self.cookies) {
+            Ok(QrStatus::Authorized {
+                credentials_json: credentials_json(&self.cookies),
+            })
+        } else if is_confirmed {
+            Err(EngineError::InvalidModel(
+                "qr poll confirmed without session cookies".into(),
+            ))
+        } else {
+            Err(EngineError::InvalidModel(
+                "qr poll redirect completed without session cookies".into(),
+            ))
+        }
+    }
+
+    fn merge_cookies(&mut self, set_cookies: &[String]) {
+        merge_set_cookies(&mut self.cookies, set_cookies);
+        self.csrf = self.cookies.get("passport_csrf_token").cloned();
+    }
+
+    fn redact_error(&self, error: EngineError) -> EngineError {
+        let mut secrets = vec![self.token.as_str()];
+        if let Some(csrf) = &self.csrf {
+            secrets.push(csrf);
+        }
+        secrets.extend(self.cookies.values().map(String::as_str));
+        redact_engine_error(error, &secrets)
+    }
+}
 
 /// Begin a QR login session against `base` (default [`PASSPORT_BASE`]).
 ///
@@ -129,16 +317,9 @@ pub async fn qr_begin_at(
     client: &crate::http::HttpClient,
     base: &str,
 ) -> Result<QrSession, EngineError> {
-    let base = base.trim_end_matches('/');
-    let next = format!("{base}/");
-    let url = format!(
-        "{base}/passport/web/get_qrcode/?aid={PASSPORT_WEB_AID}&next={}&account_sdk_source=web",
-        urlencoding::encode(&next)
-    );
-    let fetch = crate::scope::RequestScope::foreground()
-        .sign_and_fetch_with(client, &url, None, &[])
-        .await?;
-    parse_qr_begin(&fetch.text, base)
+    QrLogin::begin(client, base)
+        .await
+        .map(|login| login.session())
 }
 
 /// Parse `get_qrcode` JSON into a [`QrSession`].
@@ -205,7 +386,10 @@ pub fn parse_qr_begin(body: &str, base: &str) -> Result<QrSession, EngineError> 
         now_ms().saturating_add(120_000)
     };
     Ok(QrSession {
-        app_auth_url: format!("{}/passport/web/check_qrconnect/", base.trim_end_matches('/')),
+        app_auth_url: format!(
+            "{}/passport/web/check_qrconnect/",
+            base.trim_end_matches('/')
+        ),
         session_token: token,
         qr_url,
         expires_at_ms,
@@ -224,84 +408,15 @@ pub async fn qr_poll_at(
     base: &str,
     session_token: &str,
 ) -> Result<QrStatus, EngineError> {
-    let base = base.trim_end_matches('/');
-    let next = format!("{base}/");
-    let url = format!(
-        "{base}/passport/web/check_qrconnect/?aid={PASSPORT_WEB_AID}&next={}&account_sdk_source=web&token={}",
-        urlencoding::encode(&next),
-        urlencoding::encode(session_token),
-    );
-    let fetch = crate::scope::RequestScope::foreground()
-        .sign_and_fetch_with(client, &url, None, &[])
-        .await?;
-    if fetch.status == 410 {
-        return Ok(QrStatus::Expired);
-    }
-
-    let mut cookies = std::collections::BTreeMap::new();
-    merge_set_cookies(&mut cookies, &fetch.set_cookies);
-
-    let json_status = extract_json_status(&fetch.text);
-    let is_confirmed = matches!(json_status.as_deref(), Some("confirmed") | Some("4"));
-    let redirect_url = if is_confirmed {
-        extract_redirect_url(&fetch.text)
-    } else {
-        None
+    let mut login = QrLogin {
+        token: session_token.to_string(),
+        csrf: None,
+        cookies: std::collections::BTreeMap::new(),
+        expires_at_ms: 0,
+        base: base.trim_end_matches('/').to_string(),
+        qr_url: String::new(),
     };
-
-    let mut next_hop = fetch.location.clone().or(redirect_url);
-    let mut current_url = url;
-    let mut redirected = fetch.location.is_some();
-
-    for _ in 0..5 {
-        let Some(location) = next_hop.take() else {
-            break;
-        };
-        let resolved = resolve_redirect_url(&current_url, &location, base)?;
-        let cookie_str = format_cookie_map(&cookies);
-        let headers: Vec<(String, String)> = if cookie_str.is_empty() {
-            Vec::new()
-        } else {
-            vec![("Cookie".to_string(), cookie_str)]
-        };
-        match crate::scope::RequestScope::foreground()
-            .sign_and_fetch_with(client, &resolved, None, &headers)
-            .await
-        {
-            Ok(hop) => {
-                merge_set_cookies(&mut cookies, &hop.set_cookies);
-                if hop.location.is_some() {
-                    redirected = true;
-                }
-                current_url = resolved;
-                next_hop = hop.location;
-            }
-            Err(err) => {
-                if !cookies.is_empty() {
-                    break;
-                }
-                return Err(err);
-            }
-        }
-    }
-
-    let merged_cookie_header = format_cookie_map(&cookies);
-    if (redirected || is_confirmed) && !merged_cookie_header.is_empty() {
-        return Ok(QrStatus::Authorized {
-            credentials_json: serde_json::json!({ "cookie": merged_cookie_header }).to_string(),
-        });
-    }
-    if is_confirmed {
-        return Err(EngineError::InvalidModel(
-            "qr poll confirmed without session cookies".into(),
-        ));
-    }
-
-    let merged_set_cookies: Vec<String> = cookies
-        .iter()
-        .map(|(name, value)| format!("{name}={value}"))
-        .collect();
-    parse_qr_poll(&fetch.text, &merged_set_cookies, fetch.status, redirected)
+    login.poll(client).await
 }
 
 /// Map a `check_qrconnect` response onto a [`QrStatus`].
@@ -315,11 +430,18 @@ pub fn parse_qr_poll(
         // Gone: the upstream token expired and no longer exists.
         return Ok(QrStatus::Expired);
     }
-    let cookies = cookie_header(set_cookies);
-    if redirected && !cookies.is_empty() {
-        return Ok(QrStatus::Authorized {
-            credentials_json: serde_json::json!({ "cookie": cookies }).to_string(),
-        });
+    let mut cookies = std::collections::BTreeMap::new();
+    merge_set_cookies(&mut cookies, set_cookies);
+    if redirected {
+        return if has_session_cookie(&cookies) {
+            Ok(QrStatus::Authorized {
+                credentials_json: credentials_json(&cookies),
+            })
+        } else {
+            Err(EngineError::InvalidModel(
+                "qr poll redirect completed without session cookies".into(),
+            ))
+        };
     }
     let value: serde_json::Value = serde_json::from_str(body).unwrap_or_default();
     let data = value.get("data").unwrap_or(&value);
@@ -328,18 +450,18 @@ pub fn parse_qr_poll(
         Some("0") | Some("new") => Ok(QrStatus::Pending),
         Some("1") | Some("scanned") => Ok(QrStatus::Scanned),
         Some("2") | Some("expired") | Some("5") => Ok(QrStatus::Expired),
-        Some("3") | Some("rejected") | Some("refused") | Some("cancel") | Some("canceled") => {
+        Some("rejected") | Some("refused") | Some("cancel") | Some("canceled") => {
             Ok(QrStatus::Rejected)
         }
-        Some("confirmed") | Some("4") => {
-            if cookies.is_empty() {
+        Some("3") | Some("confirmed") | Some("4") => {
+            if has_session_cookie(&cookies) {
+                Ok(QrStatus::Authorized {
+                    credentials_json: credentials_json(&cookies),
+                })
+            } else {
                 Err(EngineError::InvalidModel(
                     "qr poll confirmed without session cookies".into(),
                 ))
-            } else {
-                Ok(QrStatus::Authorized {
-                    credentials_json: serde_json::json!({ "cookie": cookies }).to_string(),
-                })
             }
         }
         None => {
@@ -365,9 +487,7 @@ pub fn parse_qr_poll(
                 return Err(EngineError::InvalidModel(if description.is_empty() {
                     format!("qr poll failed (error_code: {error_code})")
                 } else {
-                    format!(
-                        "qr poll failed (error_code: {error_code}, description: {description})"
-                    )
+                    format!("qr poll failed (error_code: {error_code}, description: {description})")
                 }));
             }
             Ok(QrStatus::Pending)
@@ -375,6 +495,63 @@ pub fn parse_qr_poll(
         Some(other) => Err(EngineError::InvalidModel(format!(
             "unrecognised qr status {other}"
         ))),
+    }
+}
+
+fn passport_url(base: &str, path: &str, token: Option<&str>) -> String {
+    let next = format!("{base}/");
+    let mut url = format!(
+        "{base}{path}?aid={PASSPORT_WEB_AID}&passport_jssdk_version={PASSPORT_JSSDK_VERSION}&passport_jssdk_type={PASSPORT_JSSDK_TYPE}&account_sdk_source=web&is_from_ttaccountsdk=1&language=zh&next={}",
+        urlencoding::encode(&next)
+    );
+    if let Some(token) = token {
+        url.push_str("&token=");
+        url.push_str(&urlencoding::encode(token));
+    }
+    url
+}
+
+fn browser_headers(base: &str) -> Vec<(String, String)> {
+    vec![
+        ("User-Agent".to_string(), PASSPORT_USER_AGENT.to_string()),
+        ("Referer".to_string(), format!("{base}/")),
+        ("Origin".to_string(), base.to_string()),
+        (
+            "Accept".to_string(),
+            "application/json, text/javascript".to_string(),
+        ),
+    ]
+}
+
+fn has_session_cookie(cookies: &std::collections::BTreeMap<String, String>) -> bool {
+    cookies.contains_key("sessionid") || cookies.contains_key("sessionid_ss")
+}
+
+fn credentials_json(cookies: &std::collections::BTreeMap<String, String>) -> String {
+    serde_json::json!({ "cookie": format_cookie_map(cookies) }).to_string()
+}
+
+fn redact_engine_error(error: EngineError, secrets: &[&str]) -> EngineError {
+    fn redact(text: String, secrets: &[&str]) -> String {
+        let mut text = text;
+        for secret in secrets.iter().filter(|secret| !secret.is_empty()) {
+            text = text.replace(secret, "[redacted]");
+            let encoded = urlencoding::encode(secret);
+            if encoded != *secret {
+                text = text.replace(encoded.as_ref(), "[redacted]");
+            }
+        }
+        text
+    }
+
+    match error {
+        EngineError::Http(text) => EngineError::Http(redact(text, secrets)),
+        EngineError::TransientNetwork(text) => EngineError::TransientNetwork(redact(text, secrets)),
+        EngineError::RequestTimeout(text) => EngineError::RequestTimeout(redact(text, secrets)),
+        EngineError::InvalidModel(text) => EngineError::InvalidModel(redact(text, secrets)),
+        EngineError::Crypto(text) => EngineError::Crypto(redact(text, secrets)),
+        EngineError::BuildClient(text) => EngineError::BuildClient(redact(text, secrets)),
+        other => other,
     }
 }
 
@@ -407,14 +584,27 @@ fn extract_redirect_url(body: &str) -> Option<String> {
         .map(str::to_string)
 }
 
-fn resolve_redirect_url(current_url: &str, location: &str, base: &str) -> Result<String, EngineError> {
-    let base_url = url::Url::parse(current_url)
-        .or_else(|_| url::Url::parse(base))
+fn resolve_redirect_url(
+    current_url: &str,
+    location: &str,
+    base: &str,
+) -> Result<String, EngineError> {
+    let current = url::Url::parse(current_url)
         .map_err(|e| EngineError::InvalidModel(format!("invalid redirect base url: {e}")))?;
-    base_url
+    let allowed = url::Url::parse(base)
+        .map_err(|e| EngineError::InvalidModel(format!("invalid passport base url: {e}")))?;
+    let resolved = current
         .join(location)
-        .map(|u| u.to_string())
-        .map_err(|e| EngineError::InvalidModel(format!("invalid redirect location {location}: {e}")))
+        .map_err(|e| EngineError::InvalidModel(format!("invalid redirect location: {e}")))?;
+    let same_origin = resolved.scheme() == allowed.scheme()
+        && resolved.host_str() == allowed.host_str()
+        && resolved.port_or_known_default() == allowed.port_or_known_default();
+    if !same_origin || !matches!(resolved.scheme(), "http" | "https") {
+        return Err(EngineError::InvalidModel(
+            "qr redirect left the passport origin".into(),
+        ));
+    }
+    Ok(resolved.to_string())
 }
 
 fn keys_of(value: &serde_json::Value) -> String {
@@ -426,18 +616,30 @@ fn keys_of(value: &serde_json::Value) -> String {
 
 fn merge_set_cookies(jar: &mut std::collections::BTreeMap<String, String>, set_cookies: &[String]) {
     for raw in set_cookies {
-        let Some(pair) = raw.split(';').next().map(str::trim) else {
-            continue;
-        };
-        let Some((name, value)) = pair.split_once('=') else {
+        let mut parts = raw.split(';');
+        let Some((name, value)) = parts.next().unwrap_or("").trim().split_once('=') else {
             continue;
         };
         let name = name.trim();
         let value = value.trim();
-        if name.is_empty() || value.is_empty() {
+        if name.is_empty() {
             continue;
         }
-        jar.insert(name.to_string(), value.to_string());
+        let expired = value.is_empty()
+            || parts.any(|attribute| {
+                attribute
+                    .trim()
+                    .split_once('=')
+                    .is_some_and(|(key, value)| {
+                        key.trim().eq_ignore_ascii_case("max-age")
+                            && value.trim().parse::<i64>().is_ok_and(|age| age <= 0)
+                    })
+            });
+        if expired {
+            jar.remove(name);
+        } else {
+            jar.insert(name.to_string(), value.to_string());
+        }
     }
 }
 
@@ -446,12 +648,6 @@ fn format_cookie_map(jar: &std::collections::BTreeMap<String, String>) -> String
         .map(|(name, value)| format!("{name}={value}"))
         .collect::<Vec<_>>()
         .join("; ")
-}
-
-fn cookie_header(set_cookies: &[String]) -> String {
-    let mut jar = std::collections::BTreeMap::new();
-    merge_set_cookies(&mut jar, set_cookies);
-    format_cookie_map(&jar)
 }
 
 fn now_ms() -> u64 {
@@ -463,12 +659,14 @@ fn now_ms() -> u64 {
 
 /// Parse a profile JSON body.
 pub fn profile(body: &str) -> Result<AccountProfile, EngineError> {
-    let j: serde_json::Value = serde_json::from_str(body).map_err(|_| EngineError::InvalidModel("bad json".into()))?;
+    let j: serde_json::Value =
+        serde_json::from_str(body).map_err(|_| EngineError::InvalidModel("bad json".into()))?;
+    let data = j.get("data").unwrap_or(&j);
     Ok(AccountProfile {
-        user_id: j.get("user_id").and_then(|v| v.as_str()).unwrap_or("").to_string(),
-        biz_user_id: j.get("biz_user_id").and_then(|v| v.as_str()).unwrap_or("").to_string(),
-        name: j.get("name").and_then(|v| v.as_str()).unwrap_or("").to_string(),
-        avatar_url: j.get("avatar_url").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+        user_id: string_of(data, &["user_id", "user_id_str"]),
+        biz_user_id: string_of(data, &["biz_user_id"]),
+        name: pick_string(&[data, &j], &["user_name", "screen_name", "name", "nickname"]),
+        avatar_url: clean_url(&pick_string(&[data, &j], &["avatar_url", "avatar"])),
     })
 }
 
@@ -545,6 +743,7 @@ pub fn favorites(body: &str) -> Result<Vec<CloudSeries>, EngineError> {
     let rows = find_rows(
         &j,
         &[
+            &["data", "video_shelf_info"],
             &["data", "video_shelf_info", "video_list"],
             &["data", "bookshelf_list"],
             &["data", "video_list"],
@@ -553,10 +752,7 @@ pub fn favorites(body: &str) -> Result<Vec<CloudSeries>, EngineError> {
             &["video_shelf_info", "video_list"],
         ],
     );
-    Ok(rows
-        .iter()
-        .filter_map(|row| favorite_series(row))
-        .collect())
+    Ok(rows.iter().filter_map(|row| favorite_series(row)).collect())
 }
 
 /// One favorites/bookshelf row → cloud series; rows without a usable id are skipped.
@@ -576,7 +772,10 @@ fn favorite_series(row: &serde_json::Value) -> Option<CloudSeries> {
     }
     Some(CloudSeries {
         id,
-        title: pick_string(&[obj, row], &["book_name", "series_name", "series_title", "title"]),
+        title: pick_string(
+            &[obj, row],
+            &["book_name", "series_name", "series_title", "title"],
+        ),
         cover_url: clean_url(&pick_string(
             &[obj, row],
             &[
@@ -587,7 +786,14 @@ fn favorite_series(row: &serde_json::Value) -> Option<CloudSeries> {
                 "cover",
             ],
         )),
-        progress_ms: pick_u64(&[obj, row], &["progress_ms", "current_play_time"]),
+        progress_ms: {
+            let collect_time = pick_u64(&[obj, row], &["collect_time"]);
+            if collect_time > 0 {
+                normalize_timestamp(collect_time)
+            } else {
+                pick_u64(&[obj, row], &["progress_ms", "current_play_time"])
+            }
+        },
     })
 }
 
@@ -599,6 +805,7 @@ pub fn history(body: &str) -> Result<Vec<CloudProgress>, EngineError> {
     let rows = find_rows(
         &j,
         &[
+            &["data", "video_data"],
             &["data", "list"],
             &["data", "progress_list"],
             &["data", "read_progress_list"],
@@ -641,9 +848,12 @@ fn history_progress(row: &serde_json::Value) -> Option<CloudProgress> {
         ),
         read_timestamp_ms: normalize_timestamp(pick_u64(
             &[obj, row],
-            &["read_timestamp_ms", "read_time", "update_time"],
+            &["read_timestamp_ms", "read_time", "last_watch_time", "update_time"],
         )),
-        title: pick_string(&[obj, row], &["book_name", "series_name", "series_title", "title"]),
+        title: pick_string(
+            &[obj, row],
+            &["book_name", "series_name", "series_title", "title"],
+        ),
         cover_url: clean_url(&pick_string(
             &[obj, row],
             &["thumb_url", "series_cover", "cover_url", "cover"],
@@ -663,6 +873,7 @@ pub fn reservations(body: &str, online: bool) -> Result<Vec<CloudSeries>, Engine
     let rows = find_rows(
         &j,
         &[
+            &["data", "subscribe_items"],
             &["data", "subscribe_list"],
             &["data", "list"],
             &["data", "video_shelf_info", "video_list"],
@@ -676,14 +887,14 @@ pub fn reservations(body: &str, online: bool) -> Result<Vec<CloudSeries>, Engine
             Some(flag) => flag == online,
             None => true,
         })
-        .filter_map(|row| favorite_series(row))
+        .filter_map(|row| reservation_series(row))
         .collect())
 }
 
 /// Parse an upload-progress response; a non-zero `code` is a failure.
 pub fn upload_progress(body: &str) -> Result<(), EngineError> {
-    let j: serde_json::Value = serde_json::from_str(body)
-        .map_err(|_| EngineError::InvalidModel("bad json".into()))?;
+    let j: serde_json::Value =
+        serde_json::from_str(body).map_err(|_| EngineError::InvalidModel("bad json".into()))?;
     check_cloud_code(&j)
 }
 
@@ -709,10 +920,7 @@ fn check_cloud_code(j: &serde_json::Value) -> Result<(), EngineError> {
 
 /// First array found under the candidate paths (fallback chains only, so a
 /// changed upstream shape degrades to an empty list rather than an error).
-fn find_rows<'a>(
-    value: &'a serde_json::Value,
-    paths: &[&[&str]],
-) -> Vec<&'a serde_json::Value> {
+fn find_rows<'a>(value: &'a serde_json::Value, paths: &[&[&str]]) -> Vec<&'a serde_json::Value> {
     for path in paths {
         let mut cursor = value;
         let mut ok = true;
@@ -736,10 +944,28 @@ fn find_rows<'a>(
 
 /// A row may nest the usable object under `video_data` or `book_info`.
 fn unwrap_row(row: &serde_json::Value) -> &serde_json::Value {
-    row.get("video_data")
+    row.get("subscribe_data")
+        .or_else(|| row.get("video_data"))
         .or_else(|| row.get("book_info"))
         .filter(|value| value.is_object())
         .unwrap_or(row)
+}
+
+/// Reservation rows with only an unpublished `item_id` stay addressable in the
+/// UI as `reservation:<id>`; rows that already carry a series/book id are left
+/// untouched so favourites and reservations share the same card identity.
+fn reservation_series(row: &serde_json::Value) -> Option<CloudSeries> {
+    let mut series = favorite_series(row)?;
+    let obj = unwrap_row(row);
+    let has_series_id = !string_of(row, &["book_id", "series_id"]).is_empty()
+        || !string_of(obj, &["book_id", "series_id"]).is_empty();
+    if !has_series_id {
+        let item_id = pick_string(&[obj, row], &["item_id"]);
+        if !item_id.is_empty() {
+            series.id = format!("reservation:{item_id}");
+        }
+    }
+    Some(series)
 }
 
 /// Online/upcoming status of a row: `true` for `1` / `"1"` / `"true"` spellings.
@@ -748,7 +974,7 @@ fn online_flag(row: &serde_json::Value) -> Option<bool> {
     ["is_online", "online_status", "upcoming"]
         .iter()
         .find_map(|key| {
-            let value = obj.get(*key)?;
+            let value = row.get(*key).or_else(|| obj.get(*key))?;
             match value {
                 serde_json::Value::Bool(flag) => Some(*flag),
                 serde_json::Value::Number(number) => Some(number.as_i64().unwrap_or(0) != 0),
@@ -811,7 +1037,9 @@ fn u64_of(value: &serde_json::Value, keys: &[&str]) -> u64 {
             continue;
         };
         let parsed = match number {
-            serde_json::Value::Number(number) => number.as_u64().or_else(|| number.as_i64().map(|n| n.max(0) as u64)),
+            serde_json::Value::Number(number) => number
+                .as_u64()
+                .or_else(|| number.as_i64().map(|n| n.max(0) as u64)),
             serde_json::Value::String(raw) => raw.trim().parse::<u64>().ok(),
             _ => None,
         };

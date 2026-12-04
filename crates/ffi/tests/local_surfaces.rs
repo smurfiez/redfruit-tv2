@@ -348,7 +348,10 @@ impl Respond for RangeCdn {
         let last = end.min(self.body.len().saturating_sub(1));
         ResponseTemplate::new(206)
             .insert_header("content-type", "video/mp4")
-            .insert_header("content-range", format!("bytes {start}-{last}/{}", self.body.len()))
+            .insert_header(
+                "content-range",
+                format!("bytes {start}-{last}/{}", self.body.len()),
+            )
             .set_body_bytes(self.body[start..=last].to_vec())
     }
 }
@@ -482,8 +485,12 @@ async fn preload_stream_proxy_caches_decrypted_episode_and_start_serves_from_dis
         );
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
-    wait_for_cached(&cache_dir.join("video_cache"), &expected_disk_key("2001", 1080, 1080), total)
-        .await;
+    wait_for_cached(
+        &cache_dir.join("video_cache"),
+        &expected_disk_key("2001", 1080, 1080),
+        total,
+    )
+    .await;
 
     // Playback for the preloaded stream must not ask the network again.
     let cdn_before = cdn_hits.load(Ordering::SeqCst);
@@ -510,7 +517,10 @@ async fn preload_stream_proxy_caches_decrypted_episode_and_start_serves_from_dis
         .expect("stop disk-served stream");
 
     let freed = api::clear_image_cache().await.expect("clear");
-    assert!(freed >= total, "expected the episode bytes freed, got {freed}");
+    assert!(
+        freed >= total,
+        "expected the episode bytes freed, got {freed}"
+    );
     let diagnostics = api::diagnostics_snapshot().await.expect("diagnostics");
     assert_eq!(0, diagnostics.cache_bytes);
 
@@ -830,23 +840,22 @@ async fn phone_input_accepts_a_query_from_the_lan_form() {
 // ------------------------------------------------------------------ cloud sync
 
 #[tokio::test]
-async fn cloud_favorites_profile_and_progress_carry_the_cookie() {
+async fn cloud_favorites_profile_and_progress_use_the_saved_device_and_wire_contract() {
     let _guard = seam().await;
     let server = MockServer::start().await;
     Mock::given(method("GET"))
         .and(path("/reading/user/info/v1/"))
         .and(header("cookie", "sid=abc"))
-        .respond_with(
-            ResponseTemplate::new(200)
-                .set_body_string(r#"{"user_id":"u7","biz_user_id":"b7","name":"Viewer"}"#),
-        )
+        .respond_with(ResponseTemplate::new(200).set_body_string(
+            r#"{"data":{"biz_user_id":"b7","user_name":"Viewer","avatar_url":"avatar.jpg"}}"#,
+        ))
         .mount(&server)
         .await;
     Mock::given(method("GET"))
         .and(path("/reading/bookapi/bookshelf/video/info/v1/"))
         .and(header("cookie", "sid=abc"))
         .respond_with(ResponseTemplate::new(200).set_body_string(
-            r#"{"video_shelf_info":{"video_list":[{"item_id":"s1","title":"Shelf Drama","cover_url":"c.jpg"}]}}"#,
+            r#"{"data":{"video_shelf_info":[{"series_id":"123","series_title":"Shelf Drama","series_cover_url":"c.jpg","collect_time":1700000000}]}}"#,
         ))
         .mount(&server)
         .await;
@@ -858,13 +867,25 @@ async fn cloud_favorites_profile_and_progress_carry_the_cookie() {
         .await;
 
     std::env::set_var("REDFRUIT_API_BASE", server.uri());
-    let credentials = serde_json::json!({ "cookie": "sid=abc" }).to_string();
+    let credentials = serde_json::json!({
+        "cookie": "sid=abc",
+        "deviceId": "123456",
+        "installId": "654321",
+        "device": {
+            "device_id": "stale-device",
+            "iid": "stale-install",
+            "cdid": "saved-cdid",
+            "openudid": "saved-openudid"
+        }
+    })
+    .to_string();
 
     let profile = api::account_profile(credentials.clone())
         .await
         .expect("profile");
-    assert_eq!("u7", profile.user_id);
+    assert_eq!("b7", profile.user_id);
     assert_eq!("Viewer", profile.name);
+    assert_eq!("avatar.jpg", profile.avatar_url);
 
     let favorites = api::cloud_favorites(credentials.clone())
         .await
@@ -875,44 +896,73 @@ async fn cloud_favorites_profile_and_progress_carry_the_cookie() {
     api::upload_cloud_progress(
         credentials,
         CloudProgressDto {
-            series_id: "s1".into(),
-            episode_id: "e2".into(),
-            vid_index: 0,
-            current_play_ms: 1000,
-            total_ms: 4000,
-            progress_rate: 0.25,
-            read_timestamp_ms: 99,
+            series_id: "123".into(),
+            episode_id: "456".into(),
+            vid_index: 2,
+            current_play_ms: 12_000,
+            total_ms: 90_000,
+            progress_rate: 0.1333,
+            read_timestamp_ms: 1_700_000_000_000,
             title: String::new(),
             cover_url: String::new(),
         },
-        24,
+        40,
     )
     .await
     .expect("upload progress");
+
+    let requests = recorded(&server).await;
+    let profile_request = requests
+        .iter()
+        .find(|request| request.url.path() == "/reading/user/info/v1/")
+        .expect("profile request");
+    assert_cloud_version(profile_request, "72232", "7.2.2.32");
+    assert_eq!("123456", query_of(profile_request, "device_id"));
+    assert_eq!("654321", query_of(profile_request, "iid"));
+    assert_eq!("saved-cdid", query_of(profile_request, "cdid"));
+    assert_eq!("saved-openudid", query_of(profile_request, "openudid"));
+    assert_eq!("", query_of(profile_request, "user_is_login"));
+
+    let upload = requests
+        .iter()
+        .find(|request| request.url.path() == "/reading/bookapi/read_progress/upload/v1/")
+        .expect("upload request");
+    assert_cloud_version(upload, "73932", "7.3.9.32");
+    assert_eq!("", query_of(upload, "user_is_login"));
+    let body: serde_json::Value = serde_json::from_slice(&upload.body).expect("upload JSON");
+    assert_eq!(
+        body,
+        serde_json::json!({
+            "books": [{
+                "book_id": "123",
+                "item_id": "456",
+                "vid_index": 3,
+                "current_play_time": 12_000,
+                "current_total_time": 90_000,
+                "episode_count": 40,
+                "read_timestamp_ms": 1_700_000_000_000_i64,
+                "book_type": 2,
+                "progress_rate": "0.1333",
+                "player_cumulative_total_duration": 12_000
+            }],
+            "write_mode": 1
+        })
+    );
 
     std::env::remove_var("REDFRUIT_API_BASE");
 }
 
 #[tokio::test]
-async fn account_profile_falls_back_to_passport_v2_when_reading_user_info_lacks_biz_id() {
+async fn account_profile_reports_a_distinct_error_when_cloud_account_is_not_provisioned() {
     let _guard = seam().await;
     let server = MockServer::start().await;
     Mock::given(method("GET"))
         .and(path("/reading/user/info/v1/"))
         .and(header("cookie", "sessionid=s1"))
-        .respond_with(ResponseTemplate::new(200).set_body_string(r#"{"user_id":"","biz_user_id":""}"#))
-        .mount(&server)
-        .await;
-    Mock::given(method("GET"))
-        .and(path("/passport/account/info/v2/"))
-        .and(wiremock::matchers::query_param(
-            "aid",
-            redfruit_engine::social::account::PASSPORT_WEB_AID,
-        ))
-        .and(header("cookie", "sessionid=s1"))
-        .respond_with(ResponseTemplate::new(200).set_body_string(
-            r#"{"data":{"user_id":9876,"user_id_str":"9876","screen_name":"Passport Viewer","avatar_url":"https://p3-sign.byteimg.com/av.png"},"message":"success"}"#,
-        ))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_string(r#"{"data":{"biz_user_id":"","user_name":"Passport Viewer"}}"#),
+        )
         .mount(&server)
         .await;
 
@@ -920,12 +970,16 @@ async fn account_profile_falls_back_to_passport_v2_when_reading_user_info_lacks_
     std::env::set_var("REDFRUIT_PASSPORT_BASE", server.uri());
     let credentials = serde_json::json!({ "cookie": "sessionid=s1" }).to_string();
 
-    let profile = api::account_profile(credentials)
+    let error = api::account_profile(credentials)
         .await
-        .expect("passport fallback profile");
-    assert_eq!("9876", profile.user_id);
-    assert_eq!("Passport Viewer", profile.name);
-    assert_eq!("https://p3-sign.byteimg.com/av.png", profile.avatar_url);
+        .expect_err("an empty biz id must not fall back to passport");
+    assert!(
+        error.to_string().contains("AccountNotProvisioned"),
+        "{error}"
+    );
+    let requests = recorded(&server).await;
+    assert_eq!(1, requests.len());
+    assert_eq!("/reading/user/info/v1/", requests[0].url.path());
 
     std::env::remove_var("REDFRUIT_API_BASE");
     std::env::remove_var("REDFRUIT_PASSPORT_BASE");
@@ -938,6 +992,314 @@ async fn cloud_calls_without_a_cookie_fail_loudly() {
         .await
         .expect_err("no cookie means no account call");
     assert!(error.to_string().contains("no cookie"), "{error}");
+}
+
+#[tokio::test]
+async fn authorized_qr_credentials_include_the_device_signing_identity() {
+    let _guard = seam().await;
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/passport/web/get_qrcode/"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("set-cookie", "passport_csrf_token=csrf-secret; Path=/; HttpOnly")
+                .set_body_string(
+                    r#"{"data":{"token":"qr-token","qrcode_index_url":"https://hongguoduanju.com/qr","expire_time":120}}"#,
+                ),
+        )
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/passport/web/check_qrconnect/"))
+        .and(header("cookie", "passport_csrf_token=csrf-secret"))
+        .and(header("x-tt-passport-csrf-token", "csrf-secret"))
+        .respond_with(
+            ResponseTemplate::new(302)
+                .insert_header("set-cookie", "sessionid=qr-session; Path=/; HttpOnly"),
+        )
+        .mount(&server)
+        .await;
+    std::env::set_var("REDFRUIT_PASSPORT_BASE", server.uri());
+
+    let session = api::qr_begin().await.expect("QR session");
+    assert_eq!("qr-token", session.session_token);
+    let status = api::qr_poll(session.session_token)
+        .await
+        .expect("authorized QR status");
+    assert_eq!("authorized", status.state);
+    let rendered = format!("{status:?}");
+    assert!(!rendered.contains("qr-session"), "{rendered}");
+    let credentials: serde_json::Value = serde_json::from_str(
+        &status
+            .credentials_json
+            .expect("authorized status carries credentials"),
+    )
+    .expect("credentials JSON");
+    assert!(credentials["cookie"]
+        .as_str()
+        .is_some_and(|cookie| cookie.contains("sessionid=qr-session")));
+    assert!(credentials["deviceId"]
+        .as_str()
+        .is_some_and(|id| !id.is_empty()));
+    assert!(credentials["installId"]
+        .as_str()
+        .is_some_and(|id| !id.is_empty()));
+    assert_eq!(credentials["deviceId"], credentials["device"]["device_id"]);
+    let persisted_install = credentials["device"]
+        .get("install_id")
+        .or_else(|| credentials["device"].get("iid"))
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or_default();
+    assert_eq!(credentials["installId"].as_str(), Some(persisted_install));
+
+    let error = api::qr_poll("qr-token".into())
+        .await
+        .expect_err("authorized sessions are dropped after delivering credentials");
+    assert!(error.to_string().contains("QrSessionMismatch"), "{error}");
+    assert_eq!(2, recorded(&server).await.len());
+
+    std::env::remove_var("REDFRUIT_PASSPORT_BASE");
+}
+
+#[tokio::test]
+async fn qr_poll_rejects_a_stale_token_without_discarding_the_active_session() {
+    let _guard = seam().await;
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/passport/web/get_qrcode/"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(
+            r#"{"data":{"token":"current-token","qrcode_index_url":"https://hongguoduanju.com/qr","expire_time":120}}"#,
+        ))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/passport/web/check_qrconnect/"))
+        .and(query_param("token", "current-token"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(
+            r#"{"data":{"status":"0"}}"#,
+        ))
+        .mount(&server)
+        .await;
+    std::env::set_var("REDFRUIT_PASSPORT_BASE", server.uri());
+
+    let session = api::qr_begin().await.expect("QR session");
+    let error = api::qr_poll("stale-secret-token".into())
+        .await
+        .expect_err("a stale poll must not use the active cookie jar");
+    assert!(error.to_string().contains("QrSessionMismatch"), "{error}");
+    assert!(!error.to_string().contains("stale-secret-token"), "{error}");
+    let status = api::qr_poll(session.session_token)
+        .await
+        .expect("the current session survives a stale poll");
+    assert_eq!("pending", status.state);
+
+    std::env::remove_var("REDFRUIT_PASSPORT_BASE");
+}
+
+#[tokio::test]
+async fn cloud_favourite_and_reservation_mutations_use_exact_bodies() {
+    let _guard = seam().await;
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/reading/bookapi/bookshelf/video/update/v1/"))
+        .respond_with(ResponseTemplate::new(200).set_body_string("{}"))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/reading/bookapi/search/uncover_subscribe/v1/"))
+        .respond_with(ResponseTemplate::new(200).set_body_string("{}"))
+        .mount(&server)
+        .await;
+    std::env::set_var("REDFRUIT_API_BASE", server.uri());
+    let credentials = "sid=mutate".to_string();
+
+    api::set_cloud_favorite(credentials.clone(), "123".into(), true)
+        .await
+        .expect("add favourite");
+    api::set_cloud_favorite(credentials.clone(), "123".into(), false)
+        .await
+        .expect("remove favourite");
+    let error = api::set_cloud_favorite(credentials.clone(), "series-123".into(), true)
+        .await
+        .expect_err("non-numeric favourite id");
+    assert!(error.to_string().contains("decimal digits"), "{error}");
+    api::reserve_upcoming(credentials, "123".into())
+        .await
+        .expect("reserve upcoming");
+
+    let requests = recorded(&server).await;
+    assert_eq!(3, requests.len(), "invalid ids never reach upstream");
+    let favourites: Vec<&Request> = requests
+        .iter()
+        .filter(|request| request.url.path() == "/reading/bookapi/bookshelf/video/update/v1/")
+        .collect();
+    assert_eq!(2, favourites.len());
+    for request in &favourites {
+        assert_cloud_version(request, "73932", "7.3.9.32");
+        assert_eq!("", query_of(request, "user_is_login"));
+    }
+
+    let add: serde_json::Value = serde_json::from_slice(&favourites[0].body).expect("add JSON");
+    let add_entry = &add["update_bookshelf_video_list"][0];
+    let modify_time = add_entry["modify_time"]
+        .as_i64()
+        .expect("numeric modify time");
+    assert!(modify_time > 0);
+    assert_eq!(
+        add,
+        serde_json::json!({
+            "is_cancelled": false,
+            "update_bookshelf_video_list": [{
+                "book_id": "123",
+                "book_type": 2,
+                "modify_time": modify_time,
+                "video_shelf_operate_type": 0
+            }],
+            "shark_extra": {
+                "enter_from": "MainFragmentActivity",
+                "previous_page": "",
+                "page_list": "MainFragmentActivity",
+                "is_active_behavior": "true",
+                "inactive_type": "0"
+            }
+        })
+    );
+    let remove: serde_json::Value =
+        serde_json::from_slice(&favourites[1].body).expect("remove JSON");
+    assert_eq!(Some(false), remove["is_cancelled"].as_bool());
+    assert_eq!(
+        1,
+        remove["update_bookshelf_video_list"][0]["video_shelf_operate_type"]
+    );
+    assert_eq!("", remove["update_bookshelf_video_list"][0]["group_name"]);
+    assert!(add_entry.get("group_name").is_none());
+
+    let reserve = requests
+        .iter()
+        .find(|request| request.url.path() == "/reading/bookapi/search/uncover_subscribe/v1/")
+        .expect("reserve request");
+    assert_eq!(
+        Some("gzip"),
+        reserve
+            .headers
+            .get("content-encoding")
+            .and_then(|value| value.to_str().ok())
+    );
+    assert_ne!(
+        reserve.body,
+        br#"{"item_id":123,"item_type":3,"op_type":1,"subscribe_source":0}"#
+    );
+    use std::io::Read as _;
+    let mut decoder = flate2::read::GzDecoder::new(reserve.body.as_slice());
+    let mut decoded = String::new();
+    decoder.read_to_string(&mut decoded).expect("gzip JSON");
+    let reserve_body: serde_json::Value = serde_json::from_str(&decoded).expect("reserve JSON");
+    assert_eq!(
+        reserve_body,
+        serde_json::json!({
+            "item_id": 123,
+            "item_type": 3,
+            "op_type": 1,
+            "subscribe_source": 0
+        })
+    );
+
+    std::env::remove_var("REDFRUIT_API_BASE");
+}
+
+#[tokio::test]
+async fn cloud_favorites_sort_by_collect_time_and_keep_the_newest_duplicate() {
+    let _guard = seam().await;
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/reading/bookapi/bookshelf/video/info/v1/"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(
+            r#"{"data":{"video_shelf_info":[
+                {"series_id":"1","series_title":"Old One","collect_time":1700000000},
+                {"series_id":"2","series_title":"Two","collect_time":1700000300},
+                {"series_id":"1","series_title":"New One","collect_time":1700000200}
+            ]}}"#,
+        ))
+        .mount(&server)
+        .await;
+    std::env::set_var("REDFRUIT_API_BASE", server.uri());
+
+    let cards = api::cloud_favorites("sid=favourites".into())
+        .await
+        .expect("favourites");
+    let ids: Vec<&str> = cards.iter().map(|card| card.id.as_str()).collect();
+    assert_eq!(["2", "1"], ids.as_slice());
+    assert_eq!("New One", cards[1].title);
+
+    std::env::remove_var("REDFRUIT_API_BASE");
+}
+
+#[tokio::test]
+async fn cloud_reservations_send_all_params_namespace_unpublished_and_batch_badges() {
+    let _guard = seam().await;
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/reading/user/subscribe/list/v0/"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(
+            r#"{"code":0,"data":{"subscribe_items":[
+                {"is_online":true,"subscribe_data":{"series_id":"700","video_data":{"series_id":"700","series_title":"Online Drama","cover":"https://cdn.test/700.jpg"}}},
+                {"is_online":false,"subscribe_data":{"item_id":"701","video_data":{"title":"Unpublished Drama","cover":"https://cdn.test/701.jpg"}},"expected_rec_text":"Soon"}
+            ]}}"#,
+        ))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/reading/bookapi/multi-detail/v1/"))
+        .and(query_param("book_id", "700"))
+        .and(query_param("book_type", "2"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(
+            r#"{"code":0,"data":[{"book_id":"700","book_name":"Online Drama","thumb_url":"https://cdn.test/700.jpg","chapter_number":18}]}"#,
+        ))
+        .mount(&server)
+        .await;
+    std::env::set_var("REDFRUIT_API_BASE", server.uri());
+
+    let online = api::cloud_reservations("sid=reservations".into(), true)
+        .await
+        .expect("online reservations");
+    assert_eq!(1, online.len());
+    assert_eq!("700", online[0].id);
+    assert_eq!(18, online[0].episode_count);
+    assert_eq!("全 18 集", online[0].badge);
+
+    let offline = api::cloud_reservations("sid=reservations".into(), false)
+        .await
+        .expect("unpublished reservations");
+    assert_eq!(1, offline.len());
+    assert_eq!("reservation:701", offline[0].id);
+    assert!(offline[0].upcoming);
+
+    let requests = recorded(&server).await;
+    let reservations: Vec<&Request> = requests
+        .iter()
+        .filter(|request| request.url.path() == "/reading/user/subscribe/list/v0/")
+        .collect();
+    assert_eq!(2, reservations.len());
+    for (request, is_online) in reservations.iter().zip(["1", "0"]) {
+        assert_eq!("0", query_of(request, "offset"));
+        assert_eq!("20", query_of(request, "limit"));
+        assert_eq!(is_online, query_of(request, "is_online"));
+        assert_eq!("13", query_of(request, "tab_type"));
+        assert_eq!("0", query_of(request, "subscribe_order_type"));
+        assert_eq!("0", query_of(request, "swipe_type"));
+        assert_eq!("false", query_of(request, "need_calendar_schema"));
+        assert_eq!("0", query_of(request, "subscribe_offset"));
+    }
+    assert_eq!(
+        1,
+        requests
+            .iter()
+            .filter(|request| request.url.path() == "/reading/bookapi/multi-detail/v1/")
+            .count(),
+        "namespaced item-only reservations are not sent to multi-detail"
+    );
+
+    std::env::remove_var("REDFRUIT_API_BASE");
 }
 
 // ------------------------------------------------------------ device identity
@@ -981,6 +1343,14 @@ fn query_of(request: &Request, key: &str) -> String {
         .find(|(name, _)| name == key)
         .map(|(_, value)| value.to_string())
         .unwrap_or_default()
+}
+
+fn assert_cloud_version(request: &Request, code: &str, name: &str) {
+    assert_eq!(code, query_of(request, "version_code"));
+    assert_eq!(code, query_of(request, "manifest_version_code"));
+    assert_eq!(code, query_of(request, "update_version_code"));
+    assert_eq!(code, query_of(request, "pv_player"));
+    assert_eq!(name, query_of(request, "version_name"));
 }
 
 /// The tab bootstrap screen the home page-1 chain reads first: two pinned
@@ -1126,12 +1496,16 @@ async fn ranking_continues_offset_session_and_seen_across_pages() {
         format!("{}/service/2/device_register/", server.uri()),
     );
 
-    let page1 = api::ranking("all".into(), None, 1).await.expect("rank page 1");
+    let page1 = api::ranking("all".into(), None, 1)
+        .await
+        .expect("rank page 1");
     let ids1: Vec<&str> = page1.items.iter().map(|card| card.id.as_str()).collect();
     assert_eq!(ids1, ["8801", "8802"]);
     assert!(page1.has_more);
 
-    let page2 = api::ranking("all".into(), None, 2).await.expect("rank page 2");
+    let page2 = api::ranking("all".into(), None, 2)
+        .await
+        .expect("rank page 2");
     let ids2: Vec<&str> = page2.items.iter().map(|card| card.id.as_str()).collect();
     assert_eq!(ids2, ["8803"]);
 
@@ -1214,29 +1588,35 @@ async fn search_paginates_with_next_offset_search_id_and_passback() {
     std::env::remove_var("REDFRUIT_DEVICE_BASE");
 }
 
-/// Bug 5: cloud history maps the upstream `title` / `cover_url` / `vid_index`,
-/// and a blank row is enriched best-effort from the detail endpoint while the
-/// rest of the list survives.
+/// Cloud history uses the current video_data envelope, converts upstream's
+/// one-based index through the engine parser, and performs one batched metadata
+/// read for all rows that need a title or cover.
 #[tokio::test]
-async fn cloud_history_maps_title_cover_and_enriches_missing_rows() {
+async fn cloud_history_maps_video_data_and_enriches_with_one_batched_detail_read() {
     let _guard = seam().await;
     let server = MockServer::start().await;
     Mock::given(method("GET"))
         .and(path("/reading/bookapi/read_progress/list/v1/"))
         .and(header("cookie", "sid=hist"))
+        .and(query_param("book_types", "2"))
+        .and(query_param("limit", "50"))
         .respond_with(ResponseTemplate::new(200).set_body_string(
-            r#"{"code":0,"data":{"list":[
-                {"book_id":"900","item_id":"e1","vid_index":3,"current_play_time":1000,"current_total_time":4000,"read_timestamp_ms":1700000000000,"title":"Cloud Drama","cover_url":"https://cdn.test/900.jpg"},
-                {"book_id":"901","item_id":"e2","current_play_time":10,"current_total_time":20,"read_timestamp_ms":1700000000}
+            r#"{"code":0,"data":{"video_data":[
+                {"series_id":"900","vid":"8001","vid_index":4,"current_play_time":1000,"current_total_time":4000,"last_watch_time":1700000000000,"series_title":"Cloud Drama"},
+                {"book_id":"901","vid":"8002","vid_index":1,"current_play_time":10,"current_total_time":20,"last_watch_time":1700000000}
             ]}}"#,
         ))
         .mount(&server)
         .await;
     Mock::given(method("GET"))
         .and(path("/reading/bookapi/multi-detail/v1/"))
-        .and(query_param("book_id", "901"))
+        .and(query_param("book_id", "900,901"))
+        .and(query_param("book_type", "2"))
         .respond_with(ResponseTemplate::new(200).set_body_string(
-            r#"{"code":0,"id":"901","series_title":"Detail Title","series_cover":"https://cdn.test/901.jpg","total_episodes":1,"episodes":[{"id":"e9","number":1,"title":"One"}]}"#,
+            r#"{"code":0,"data":[
+                {"book_id":"900","book_name":"Detail Override","thumb_url":"https://cdn.test/900.jpg","chapter_number":30},
+                {"book_id":"901","book_name":"Detail Title","thumb_url":"https://cdn.test/901.jpg","chapter_number":12}
+            ]}"#,
         ))
         .mount(&server)
         .await;
@@ -1247,12 +1627,30 @@ async fn cloud_history_maps_title_cover_and_enriches_missing_rows() {
     assert_eq!(2, rows.len());
     assert_eq!("Cloud Drama", rows[0].title);
     assert_eq!("https://cdn.test/900.jpg", rows[0].cover_url);
+    assert_eq!("8001", rows[0].episode_id);
     assert_eq!(3, rows[0].vid_index);
-    // The blank row is enriched from the detail read, including the
-    // second-precision timestamp upstream may hand back.
     assert_eq!("Detail Title", rows[1].title);
     assert_eq!("https://cdn.test/901.jpg", rows[1].cover_url);
+    assert_eq!(0, rows[1].vid_index);
     assert_eq!(1_700_000_000_000, rows[1].read_timestamp_ms);
+
+    let requests = recorded(&server).await;
+    assert_eq!(
+        1,
+        requests
+            .iter()
+            .filter(|request| request.url.path() == "/reading/bookapi/multi-detail/v1/")
+            .count()
+    );
+    assert!(requests
+        .iter()
+        .all(|request| request.url.path() != "/novel/player/video_detail/v1/"));
+    let history = requests
+        .iter()
+        .find(|request| request.url.path() == "/reading/bookapi/read_progress/list/v1/")
+        .expect("history request");
+    assert_cloud_version(history, "72232", "7.2.2.32");
+    assert_eq!("", query_of(history, "user_is_login"));
 
     std::env::remove_var("REDFRUIT_API_BASE");
 }

@@ -39,7 +39,12 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
   Future<void> _bootstrap() async {
     await ref.read(sessionProvider.notifier).restore();
     if (!mounted) return;
-    if (!ref.read(sessionProvider).signedIn) {
+    await _controller.validateRestoredSession(
+      ref.read(sessionProvider).credentialsJson,
+    );
+    if (!mounted) return;
+    if (!ref.read(sessionProvider).signedIn &&
+        _controller.phase == QrLoginPhase.idle) {
       await _controller.begin();
     }
   }
@@ -73,7 +78,10 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
 
     // Keep the QR flow in sync with the session: signed in stops polling,
     // signing out starts a fresh code.
-    ref.listen<SessionState>(sessionProvider, (SessionState? previous, SessionState next) {
+    ref.listen<SessionState>(sessionProvider, (
+      SessionState? previous,
+      SessionState next,
+    ) {
       if (next.signedIn) {
         _controller.stop();
       } else if (previous?.signedIn ?? false) {
@@ -99,22 +107,24 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
               ),
               const SizedBox(height: 18),
               Expanded(
-                child: session.signedIn
-                    ? _SignedInPanel(
-                        displayName: session.displayName,
-                        avatarUrl: session.avatarUrl,
-                        signOutLabel: l10n.accountSignOut,
-                        fallbackLabel: l10n.navAccount,
-                        onSignOut: _confirmSignOut,
-                      )
-                    : ListenableBuilder(
-                        listenable: _controller,
-                        builder: (BuildContext context, Widget? child) =>
-                            _SignedOutPanel(
+                child: ListenableBuilder(
+                  listenable: _controller,
+                  builder: (BuildContext context, Widget? child) =>
+                      session.signedIn
+                      ? _SignedInPanel(
+                          displayName: session.displayName,
+                          avatarUrl: session.avatarUrl,
+                          signOutLabel: l10n.accountSignOut,
+                          fallbackLabel: l10n.navAccount,
+                          cloudAccountNotProvisioned:
+                              _controller.cloudAccountNotProvisioned,
+                          onSignOut: _confirmSignOut,
+                        )
+                      : _SignedOutPanel(
                           controller: _controller,
                           onRefresh: _controller.begin,
                         ),
-                      ),
+                ),
               ),
             ],
           ),
@@ -330,6 +340,7 @@ class _SignedInPanel extends ConsumerWidget {
     required this.avatarUrl,
     required this.signOutLabel,
     required this.fallbackLabel,
+    required this.cloudAccountNotProvisioned,
     required this.onSignOut,
   });
 
@@ -337,6 +348,7 @@ class _SignedInPanel extends ConsumerWidget {
   final String? avatarUrl;
   final String signOutLabel;
   final String fallbackLabel;
+  final bool cloudAccountNotProvisioned;
   final Future<void> Function() onSignOut;
 
   @override
@@ -360,6 +372,15 @@ class _SignedInPanel extends ConsumerWidget {
                   color: tokens.labelPrimary,
                 ),
               ),
+              if (cloudAccountNotProvisioned) ...<Widget>[
+                const SizedBox(height: 16),
+                Text(
+                  AppLocalizations.of(context).accountCloudNotProvisioned,
+                  key: const ValueKey<String>('account-cloud-not-provisioned'),
+                  textAlign: TextAlign.center,
+                  style: TextStyle(fontSize: 16, color: tokens.labelSecondary),
+                ),
+              ],
               const SizedBox(height: 30),
               _AccountAction(
                 key: const ValueKey<String>('account-sign-out'),
@@ -397,9 +418,9 @@ class _Avatar extends ConsumerWidget {
         child: url == null || url.isEmpty
             ? ColoredBox(color: tokens.bgGrouped, child: placeholder)
             : FutureBuilder<String>(
-                future: ref.read(bridgeProvider).imageProxyUrl(
-                  rawHttpsUrl: url,
-                ),
+                future: ref
+                    .read(bridgeProvider)
+                    .imageProxyUrl(rawHttpsUrl: url),
                 builder: (BuildContext context, AsyncSnapshot<String> snap) {
                   final proxied = snap.data;
                   if (proxied == null || proxied.isEmpty) {
@@ -478,8 +499,9 @@ class _AccountActionState extends State<_AccountAction> {
       child: GestureDetector(
         onTap: widget.onPressed,
         child: AnimatedContainer(
-          duration:
-              disableAnimations ? Duration.zero : const Duration(milliseconds: 150),
+          duration: disableAnimations
+              ? Duration.zero
+              : const Duration(milliseconds: 150),
           padding: EdgeInsets.symmetric(
             horizontal: widget.dense ? 18 : 26,
             vertical: widget.dense ? 10 : 14,
@@ -499,7 +521,9 @@ class _AccountActionState extends State<_AccountAction> {
                 Icon(
                   widget.icon,
                   size: widget.dense ? 18 : 20,
-                  color: widget.dense ? tokens.labelPrimary : tokens.accentOnFill,
+                  color: widget.dense
+                      ? tokens.labelPrimary
+                      : tokens.accentOnFill,
                 ),
                 const SizedBox(width: 8),
               ],
@@ -508,8 +532,9 @@ class _AccountActionState extends State<_AccountAction> {
                 style: TextStyle(
                   fontSize: widget.dense ? 15 : 17,
                   fontWeight: FontWeight.w600,
-                  color:
-                      widget.dense ? tokens.labelPrimary : tokens.accentOnFill,
+                  color: widget.dense
+                      ? tokens.labelPrimary
+                      : tokens.accentOnFill,
                 ),
               ),
             ],

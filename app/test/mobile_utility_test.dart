@@ -353,6 +353,28 @@ void main() {
       expect(find.text('Link copied'), findsOneWidget);
     });
 
+    testWidgets('shows cloud setup guidance without dropping the session', (
+      WidgetTester tester,
+    ) async {
+      final harness = TestHarness(
+        formFactor: AppFormFactor.mobile,
+        secureStore: InMemorySecureStore('cookie=fake-session'),
+      );
+      harness.bridge.failWith(
+        'account_profile',
+        StateError('AnyhowException(AccountNotProvisioned)'),
+      );
+
+      await harness.pumpMobile(tester, const MobileAccountScreen());
+
+      expect(_key('mobile-account-cloud-not-provisioned'), findsOneWidget);
+      expect(harness.container.read(sessionProvider).signedIn, isTrue);
+      expect(
+        await harness.secureStore.readCredentials(),
+        'cookie=fake-session',
+      );
+    });
+
     testWidgets('signs out only after the destructive confirmation', (
       WidgetTester tester,
     ) async {

@@ -8,6 +8,16 @@ import 'package:flutter/foundation.dart';
 import '../../core/bridge.dart';
 import '../../core/session.dart';
 
+/// Stable Rust account error markers, independent of localized UI text.
+const accountNotProvisionedErrorMarker = 'AccountNotProvisioned';
+const accountSessionExpiredErrorMarker = 'AccountSessionExpired';
+
+bool isAccountNotProvisionedError(Object error) =>
+    error.toString().contains(accountNotProvisionedErrorMarker);
+
+bool isAccountSessionExpiredError(Object error) =>
+    error.toString().contains(accountSessionExpiredErrorMarker);
+
 /// Where the QR sign-in flow currently stands.
 enum QrLoginPhase {
   /// Nothing started yet.
@@ -53,6 +63,8 @@ class AccountController extends ChangeNotifier {
 
   QrLoginPhase _phase = QrLoginPhase.idle;
   QrSessionDto? _qr;
+  AccountProfileDto? _profile;
+  bool _cloudAccountNotProvisioned = false;
   bool _busy = false;
   bool _disposed = false;
   Timer? _timer;
@@ -62,6 +74,11 @@ class AccountController extends ChangeNotifier {
   /// The current QR session, `null` before the first `qrBegin` answers.
   QrSessionDto? get qr => _qr;
 
+  AccountProfileDto? get profile => _profile;
+
+  /// Whether Rust reported that this login has no cloud account yet.
+  bool get cloudAccountNotProvisioned => _cloudAccountNotProvisioned;
+
   /// `true` while a poll is scheduled or running.
   bool get polling => _timer != null || _busy;
 
@@ -69,6 +86,15 @@ class AccountController extends ChangeNotifier {
       _phase == QrLoginPhase.loading ||
       _phase == QrLoginPhase.waitingScan ||
       _phase == QrLoginPhase.scanned;
+
+  /// Validates restored credentials and refreshes their cloud profile.
+  ///
+  /// Only a definite session-expired marker clears restored credentials. A
+  /// network failure or an unprovisioned cloud account leaves the login intact.
+  Future<void> validateRestoredSession(String? credentialsJson) async {
+    if (_disposed || credentialsJson == null) return;
+    await _loadProfile(credentialsJson, signOutOnExpired: true);
+  }
 
   /// Begins (or restarts) the QR session and starts polling.
   Future<void> begin() async {
@@ -156,19 +182,42 @@ class AccountController extends ChangeNotifier {
     }
     await _session.signIn(credentialsJson: credentialsJson);
     if (_disposed) return;
+    _profile = null;
+    _cloudAccountNotProvisioned = false;
     _phase = QrLoginPhase.authorized;
     _notify();
+    await _loadProfile(credentialsJson);
+  }
+
+  Future<void> _loadProfile(
+    String credentialsJson, {
+    bool signOutOnExpired = false,
+  }) async {
     try {
       final profile = await _bridge.accountProfile(
         credentialsJson: credentialsJson,
       );
       if (_disposed) return;
+      _profile = profile;
+      _cloudAccountNotProvisioned = false;
       _session.updateProfile(
         displayName: profile.name,
         avatarUrl: profile.avatarUrl,
       );
-    } catch (_) {
-      // The profile is cosmetic — the credentials are already persisted.
+      _notify();
+    } catch (error) {
+      if (_disposed) return;
+      if (signOutOnExpired && isAccountSessionExpiredError(error)) {
+        _profile = null;
+        _cloudAccountNotProvisioned = false;
+        await _session.signOut();
+        if (_disposed) return;
+        _notify();
+        return;
+      }
+      _cloudAccountNotProvisioned = isAccountNotProvisionedError(error);
+      _notify();
+      // Other profile failures are cosmetic — the credentials stay persisted.
     }
   }
 

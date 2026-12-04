@@ -357,6 +357,10 @@ class AppLocalizationsZh extends AppLocalizations {
   String get accountScanInstructions => '打开红果 App → 扫一扫';
 
   @override
+  String get accountCloudNotProvisioned =>
+      '此账号尚未开通云端同步。请先在红果官方 App 中登录一次，然后重试。';
+
+  @override
   String get accountLogoutConfirm => '退出后本机的收藏和观看记录不会被删除。';
 
   @override

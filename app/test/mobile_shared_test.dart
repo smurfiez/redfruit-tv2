@@ -192,6 +192,70 @@ void main() {
       expect(persisted, isEmpty);
     });
 
+    testWidgets('signed_in_pause_uploads_cloud_progress', (
+      WidgetTester tester,
+    ) async {
+      final vm = PlayerViewModel(
+        bridge: bridge,
+        player: player,
+        database: database,
+        codecProbe: FakeCodecProbe(),
+        persistSettings: (AppSettings Function(AppSettings) change) async {
+          persisted.add(change);
+        },
+        settings: const AppSettings(),
+        seriesId: 's1',
+        episodeId: 's1-e1',
+        credentialsProvider: () => '{"cookie":"sessionid=test"}',
+      );
+      addTearDown(vm.dispose);
+      await vm.initialize();
+      await tester.pumpAndSettle();
+
+      player.emit(
+        player.current.copyWith(
+          state: PlayerLifecycle.playing,
+          position: const Duration(seconds: 30),
+          duration: const Duration(minutes: 1),
+        ),
+      );
+      await tester.pump();
+
+      await vm.pause();
+      await tester.pump();
+
+      final CloudProgressDto? progress = bridge.uploadedProgress;
+      expect(progress, isNotNull);
+      expect(progress!.seriesId, 's1');
+      expect(progress.episodeId, 's1-e1');
+      expect(progress.vidIndex, 0);
+      expect(progress.currentPlayMs, 30000);
+      expect(progress.totalMs, 60000);
+      expect(progress.progressRate, closeTo(0.5, 0.0001));
+      expect(bridge.uploadedEpisodeCount, 2);
+    });
+
+    testWidgets('signed_out_pause_never_uploads_cloud_progress', (
+      WidgetTester tester,
+    ) async {
+      final vm = build();
+      addTearDown(vm.dispose);
+      await vm.initialize();
+      await tester.pumpAndSettle();
+
+      player.emit(
+        player.current.copyWith(
+          state: PlayerLifecycle.playing,
+          position: const Duration(seconds: 30),
+          duration: const Duration(minutes: 1),
+        ),
+      );
+      await tester.pump();
+      await vm.pause();
+
+      expect(bridge.uploadedProgress, isNull);
+    });
+
     testWidgets('handleRemoteCommand maps every transport command', (
       WidgetTester tester,
     ) async {
