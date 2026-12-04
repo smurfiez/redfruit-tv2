@@ -251,10 +251,10 @@ class AppLocalizationsZh extends AppLocalizations {
   String get searchBackspace => '删除';
 
   @override
-  String get searchPhoneTitle => '用手机输入';
+  String get searchPhoneTitle => '在手机上搜索';
 
   @override
-  String get searchPhoneHint => '在同一 Wi-Fi 下扫码，用手机键盘搜索';
+  String get searchPhoneHint => '同一 Wi-Fi 下扫码，选好剧集直接在电视上播放';
 
   @override
   String get searchPhoneUnavailable => '未检测到局域网地址';

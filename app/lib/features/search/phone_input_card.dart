@@ -9,16 +9,13 @@ import '../../design/theme_tokens.dart';
 import '../../l10n/app_localizations.dart';
 import 'phone_search_receiver.dart';
 
-/// Lets the viewer type the query on a phone on the same Wi-Fi.
+/// Shows the QR for the app-wide phone page on the same Wi-Fi.
 ///
 /// The card only renders the session owned by [phoneSearchReceiverProvider].
 /// The server is never stopped here: it is a device-wide receiver that must
 /// outlive this widget, including navigation away from the search screen.
 class PhoneInputCard extends ConsumerStatefulWidget {
-  const PhoneInputCard({super.key, required this.onQuery});
-
-  /// A complete query typed on the phone (used when mounted standalone).
-  final ValueChanged<String> onQuery;
+  const PhoneInputCard({super.key});
 
   @override
   ConsumerState<PhoneInputCard> createState() => _PhoneInputCardState();
@@ -35,23 +32,6 @@ class _PhoneInputCardState extends ConsumerState<PhoneInputCard> {
   Widget build(BuildContext context) {
     final PhoneSearchReceiverState state = ref.watch(
       phoneSearchReceiverProvider,
-    );
-
-    // Under `RedfruitApp` the app-level listener already navigates with the
-    // delivered query; only a standalone card drives `onQuery` directly.
-    ref.listen<PhoneSearchReceiverState>(
-      phoneSearchReceiverProvider,
-      (PhoneSearchReceiverState? previous, PhoneSearchReceiverState next) {
-        if (next.seq == previous?.seq) return;
-        final String? query = next.lastQuery;
-        if (query == null || query.trim().isEmpty) return;
-        if (!ref
-            .read(phoneSearchReceiverProvider.notifier)
-            .claimDelivery(next.seq)) {
-          return;
-        }
-        widget.onQuery(query);
-      },
     );
 
     final RedfruitTokens tokens = RedfruitTokens.of(context);

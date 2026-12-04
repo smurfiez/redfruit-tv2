@@ -1,5 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // App-wide static phone-search receiver: one LAN session, one 400 ms poll.
+//
+// The TV owns the vendor search, so a query typed on the phone is searched
+// here and its result snapshot is published back to the phone page. A pick
+// (a series tapped on the phone) never searches: it surfaces as state so the
+// app root can open the player on the TV.
 
 import 'dart:async';
 
@@ -14,8 +19,8 @@ class PhoneSearchReceiverState {
   const PhoneSearchReceiverState({
     this.session,
     this.unavailable = false,
-    this.lastQuery,
-    this.seq = 0,
+    this.lastPick,
+    this.pickSeq = 0,
   });
 
   /// The static QR session, or `null` until the LAN address is known.
@@ -24,32 +29,32 @@ class PhoneSearchReceiverState {
   /// No RFC1918 address or the engine refused to start the server.
   final bool unavailable;
 
-  /// Most recent non-empty answer typed on the phone.
-  final String? lastQuery;
+  /// Series the user tapped on the phone page.
+  final PhoneInputPickDto? lastPick;
 
-  /// Monotonic counter: every delivered answer bumps it by one.
-  final int seq;
+  /// Monotonic counter: every delivered pick bumps it by one.
+  final int pickSeq;
 
   static const Object _noChange = Object();
 
   PhoneSearchReceiverState copyWith({
     PhoneInputSessionDto? session,
     bool? unavailable,
-    Object? lastQuery = _noChange,
-    int? seq,
+    Object? lastPick = _noChange,
+    int? pickSeq,
   }) {
     return PhoneSearchReceiverState(
       session: session ?? this.session,
       unavailable: unavailable ?? this.unavailable,
-      lastQuery: identical(lastQuery, _noChange)
-          ? this.lastQuery
-          : lastQuery as String?,
-      seq: seq ?? this.seq,
+      lastPick: identical(lastPick, _noChange)
+          ? this.lastPick
+          : lastPick as PhoneInputPickDto?,
+      pickSeq: pickSeq ?? this.pickSeq,
     );
   }
 }
 
-/// Starts the static engine receiver once and drains its latest answer.
+/// Starts the static engine receiver once and drains its deliveries.
 ///
 /// Disposing this controller cancels the timer but deliberately leaves the
 /// engine server running: the receiver is a device-wide capability, not a
@@ -67,7 +72,9 @@ class PhoneSearchReceiverController
   bool _polling = false;
   bool _pollingNow = false;
   bool _disposed = false;
-  int _claimedSeq = -1;
+
+  /// Newest query the phone submitted; an older answer is dropped.
+  int _searchSeq = 0;
 
   /// Idempotent: safe to call from the app root and from every search screen.
   void ensureStarted() {
@@ -119,14 +126,19 @@ class PhoneSearchReceiverController
       final PhoneInputPollDto? poll = await _ref
           .read(bridgeProvider)
           .pollPhoneInput(token: token);
-      if (_disposed) return;
-      // Compile shim for this task: only typed queries travel through the
-      // receiver; taps (`poll.pick`) are wired in the follow-up task.
-      final String? answer = poll?.query?.query;
-      if (answer == null) return;
-      final String trimmed = answer.trim();
-      if (trimmed.isEmpty) return;
-      state = state.copyWith(lastQuery: trimmed, seq: state.seq + 1);
+      if (_disposed || poll == null) return;
+      final PhoneInputQueryDto? query = poll.query;
+      if (query != null) {
+        final String trimmed = query.query.trim();
+        if (trimmed.isNotEmpty) {
+          await _runSearch(token, query.seq, trimmed);
+        }
+        return;
+      }
+      final PhoneInputPickDto? pick = poll.pick;
+      if (pick != null) {
+        state = state.copyWith(lastPick: pick, pickSeq: state.pickSeq + 1);
+      }
     } catch (_) {
       // One failed poll must never kill the receiver; the next tick retries.
     } finally {
@@ -134,14 +146,48 @@ class PhoneSearchReceiverController
     }
   }
 
-  /// Claim one delivery so exactly one consumer acts on a given [seq].
+  /// Searches for the phone and publishes the snapshot it polls for.
   ///
-  /// The app-level listener (navigation) and a standalone [PhoneInputCard]
-  /// (direct callback) both call this; whichever gets there first wins.
-  bool claimDelivery(int seq) {
-    if (_claimedSeq >= seq) return false;
-    _claimedSeq = seq;
-    return true;
+  /// The TV's own search state is untouched: results belong to the phone. A
+  /// slower answer for an older query is dropped so the phone never sees a
+  /// stale snapshot overwrite a newer one.
+  Future<void> _runSearch(String token, int seq, String query) async {
+    final int searchSeq = ++_searchSeq;
+    List<PhoneResultItemDto> items = const <PhoneResultItemDto>[];
+    String? error;
+    try {
+      final CatalogPageDto page = await _ref
+          .read(bridgeProvider)
+          .search(query: query, page: 1);
+      if (_disposed || searchSeq != _searchSeq) return;
+      items = page.items
+          .take(20)
+          .map(
+            (SeriesCardDto card) => PhoneResultItemDto(
+              seriesId: card.id,
+              title: card.title,
+              coverUrl: card.coverUrl,
+              episodeCount: card.episodeCount,
+              firstEpisodeId: card.firstEpisodeId ?? '',
+            ),
+          )
+          .toList(growable: false);
+    } catch (caught) {
+      if (_disposed || searchSeq != _searchSeq) return;
+      error = '$caught';
+    }
+    try {
+      await _ref
+          .read(bridgeProvider)
+          .publishPhoneResults(
+            token: token,
+            seq: seq,
+            items: items,
+            error: error,
+          );
+    } catch (_) {
+      // A failed publish is a lost snapshot, not a reason to stop polling.
+    }
   }
 
   @override

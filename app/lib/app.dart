@@ -1,10 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Root widget: themes, locale override and the router graph.
 
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'core/bridge.dart';
 import 'core/form_factor.dart';
+import 'core/playback_target.dart';
 import 'data/settings_store.dart';
 import 'design/theme_tokens.dart';
 import 'features/search/phone_search_receiver.dart';
@@ -20,30 +24,18 @@ class RedfruitApp extends ConsumerWidget {
     final router = ref.watch(routerProvider);
     final locale = settings.localeOverride;
 
-    // The phone receiver is device-wide, not tied to the search route. Any
-    // submitted query jumps to search from Home, Detail, Player, anywhere.
+    // The phone receiver is device-wide, not tied to the search route. A query
+    // is answered on the phone itself; only a pick opens playback, from Home,
+    // Detail, Player, anywhere.
     if (ref.watch(formFactorProvider) == AppFormFactor.tv) {
       ref.read(phoneSearchReceiverProvider.notifier).ensureStarted();
       ref.listen<PhoneSearchReceiverState>(
         phoneSearchReceiverProvider,
         (PhoneSearchReceiverState? previous, PhoneSearchReceiverState next) {
-          if (next.seq == previous?.seq) return;
-          final String? query = next.lastQuery;
-          if (query == null || query.trim().isEmpty) return;
-          if (!ref
-              .read(phoneSearchReceiverProvider.notifier)
-              .claimDelivery(next.seq)) {
-            return;
-          }
-          router.go(
-            Uri(
-              path: '/search',
-              queryParameters: <String, String>{
-                'q': query,
-                'seq': '${next.seq}',
-              },
-            ).toString(),
-          );
+          if (next.pickSeq == previous?.pickSeq) return;
+          final PhoneInputPickDto? pick = next.lastPick;
+          if (pick == null) return;
+          unawaited(openSeriesOnTv(ref: ref, router: router, pick: pick));
         },
       );
     }

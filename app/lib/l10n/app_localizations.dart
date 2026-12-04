@@ -563,13 +563,13 @@ abstract class AppLocalizations {
   /// No description provided for @searchPhoneTitle.
   ///
   /// In zh, this message translates to:
-  /// **'用手机输入'**
+  /// **'在手机上搜索'**
   String get searchPhoneTitle;
 
   /// No description provided for @searchPhoneHint.
   ///
   /// In zh, this message translates to:
-  /// **'在同一 Wi-Fi 下扫码，用手机键盘搜索'**
+  /// **'同一 Wi-Fi 下扫码，选好剧集直接在电视上播放'**
   String get searchPhoneHint;
 
   /// No description provided for @searchPhoneUnavailable.

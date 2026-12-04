@@ -252,11 +252,11 @@ class AppLocalizationsEn extends AppLocalizations {
   String get searchBackspace => 'Backspace';
 
   @override
-  String get searchPhoneTitle => 'Type on your phone';
+  String get searchPhoneTitle => 'Search on your phone';
 
   @override
   String get searchPhoneHint =>
-      'Scan on the same Wi-Fi to use your phone keyboard';
+      'Scan on the same Wi-Fi — pick a series and it plays on this TV';
 
   @override
   String get searchPhoneUnavailable => 'No local network address detected';

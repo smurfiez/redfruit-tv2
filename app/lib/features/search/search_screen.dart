@@ -15,7 +15,6 @@ import '../../design/theme_tokens.dart';
 import '../../design/tv_focus_card.dart';
 import '../../l10n/app_localizations.dart';
 import 'phone_input_card.dart';
-import 'phone_search_receiver.dart';
 import 'search_controller.dart';
 import 'tv_keyboard.dart';
 
@@ -24,13 +23,7 @@ const String _suggestionsLabel = 'Suggestions';
 
 /// Two-column search surface: input on the left, posters on the right.
 class SearchScreen extends ConsumerStatefulWidget {
-  const SearchScreen({super.key, this.initialQuery, this.searchSeq});
-
-  /// Query handed over by the app-level phone receiver via `/search?q=...`.
-  final String? initialQuery;
-
-  /// Monotonic delivery id; guards against replaying the same phone answer.
-  final String? searchSeq;
+  const SearchScreen({super.key});
 
   @override
   ConsumerState<SearchScreen> createState() => _SearchScreenState();
@@ -54,9 +47,6 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
   /// Bumped on every keystroke so a late response never steals focus.
   int _typingEpoch = 0;
 
-  /// Last phone delivery handled (route query param or card callback).
-  String? _handledSeq;
-
   /// True once focus left the input column, e.g. onto a suggestion chip.
   bool _userMovedFocus = false;
 
@@ -78,30 +68,6 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
         selection: TextSelection.collapsed(offset: initialQuery.length),
       );
     }
-    WidgetsBinding.instance.addPostFrameCallback((_) => _consumeInitialQuery());
-  }
-
-  @override
-  void didUpdateWidget(covariant SearchScreen oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.initialQuery == widget.initialQuery &&
-        oldWidget.searchSeq == widget.searchSeq) {
-      return;
-    }
-    WidgetsBinding.instance.addPostFrameCallback((_) => _consumeInitialQuery());
-  }
-
-  /// Runs once per phone delivery: navigate-with-query (app root) and
-  /// standalone card callbacks must never both submit the same answer.
-  void _consumeInitialQuery() {
-    if (!mounted) return;
-    final String? query = widget.initialQuery;
-    if (query == null || query.trim().isEmpty) return;
-    final String token = widget.searchSeq ?? query;
-    if (_handledSeq == token) return;
-    _handledSeq = token;
-    _typingEpoch++;
-    unawaited(_submit(query: query));
   }
 
   @override
@@ -204,16 +170,6 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
     if (_gridScrollController.hasClients) {
       _gridScrollController.jumpTo(0);
     }
-  }
-
-  void _onPhoneAnswer(String answer) {
-    final String trimmed = answer.trim();
-    if (trimmed.isEmpty) return;
-    final String seq = '${ref.read(phoneSearchReceiverProvider).seq}';
-    if (_handledSeq == seq) return;
-    _handledSeq = seq;
-    _typingEpoch++;
-    unawaited(_submit(query: trimmed));
   }
 
   /// Moves focus to the first poster, but never while the user keeps typing and
@@ -320,7 +276,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
               onSubmit: () => unawaited(_submit()),
             ),
           const Spacer(),
-          PhoneInputCard(onQuery: _onPhoneAnswer),
+          const PhoneInputCard(),
         ],
       ),
     );

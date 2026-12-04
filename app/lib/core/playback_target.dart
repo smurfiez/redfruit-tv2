@@ -2,9 +2,13 @@
 // Resolves a history row to a playable target, healing dead upstream ids.
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
 import '../data/database.dart';
+import '../di.dart';
 import 'bridge.dart';
+import 'session.dart';
 
 /// Resolved playback destination: canonical series, episode and resume point.
 class PlaybackTarget {
@@ -29,6 +33,50 @@ String playerRouteFor({
       path: '/player/$seriesId/$episodeId',
       queryParameters: <String, String>{'startMs': '$startMs'},
     ).toString();
+
+/// Opens [pick] on the TV: resolves its resume point, then pushes the player.
+///
+/// Used by the phone remote, where the phone selects a series but playback
+/// belongs to the TV. The newest local/cloud history row supplies the episode
+/// to resume; without one, the pick's first episode plays from the start.
+/// Takes the [GoRouter] as a parameter so this file never depends on
+/// `router.dart` (that would close the
+/// `library_screen.dart → router.dart` import cycle).
+Future<void> openSeriesOnTv({
+  required WidgetRef ref,
+  required GoRouter router,
+  required PhoneInputPickDto pick,
+}) async {
+  await ref.read(sessionProvider.notifier).restore();
+  final Bridge bridge = ref.read(bridgeProvider);
+  final AppDatabase database = ref.read(databaseProvider);
+  final String? credentialsJson = ref.read(sessionProvider).credentialsJson;
+  final String resumeEpisodeId =
+      await _resumeEpisodeId(
+        bridge: bridge,
+        database: database,
+        credentialsJson: credentialsJson,
+        seriesId: pick.seriesId,
+        title: pick.title,
+      ) ??
+      pick.firstEpisodeId;
+  final PlaybackTarget target = await resolvePlaybackTarget(
+    bridge: bridge,
+    database: database,
+    credentialsJson: credentialsJson,
+    seriesId: pick.seriesId,
+    title: pick.title,
+    episodeId: resumeEpisodeId,
+  );
+  if (target.episodeId.isEmpty) return;
+  router.push(
+    playerRouteFor(
+      seriesId: target.seriesId,
+      episodeId: target.episodeId,
+      startMs: target.startMs,
+    ),
+  );
+}
 
 /// Resolves a history row to a playable (canonical id, episode, start) triple.
 ///
@@ -144,6 +192,35 @@ LocalHistoryData? _localRow(
     if (normalizeHistoryTitle(row.title) == normalized) return row;
   }
   return null;
+}
+
+/// Episode the newest stored row for [seriesId] should resume, if any.
+///
+/// Local wins ties, matching [resolvePlaybackTarget]'s start-position rule so
+/// the episode and its resume point always come from the same row.
+Future<String?> _resumeEpisodeId({
+  required Bridge bridge,
+  required AppDatabase database,
+  required String? credentialsJson,
+  required String seriesId,
+  required String title,
+}) async {
+  final LocalHistoryData? local = _localRow(
+    await database.history(),
+    seriesId,
+    title,
+  );
+  final CloudProgressDto? cloud = await _cloudRow(
+    bridge,
+    credentialsJson,
+    seriesId,
+    title,
+  );
+  if (local == null) return cloud?.episodeId;
+  if (cloud == null || local.updatedAtMs >= cloud.readTimestampMs) {
+    return local.episodeId;
+  }
+  return cloud.episodeId;
 }
 
 Future<SeriesDetailDto?> _safeDetail(Bridge bridge, String seriesId) async {
