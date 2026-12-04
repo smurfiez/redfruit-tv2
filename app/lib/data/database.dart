@@ -54,6 +54,33 @@ class KvCache extends Table {
   Set<Column<Object>> get primaryKey => <Column<Object>>{key};
 }
 
+/// Collapses a history title into the key used to recognise one drama.
+///
+/// The vendor exposes one drama under several ids, so the title (trimmed,
+/// lowercased, whitespace runs squeezed to one space) is the primary identity.
+String normalizeHistoryTitle(String title) =>
+    title.trim().toLowerCase().replaceAll(RegExp(r'\s+'), ' ');
+
+/// Whether two history rows describe the same drama.
+///
+/// Both titles must be non-empty and equal once normalised; when both covers
+/// are non-empty they must match as well, while a single blank cover is
+/// tolerated. Seasons therefore stay apart and blank rows never merge.
+bool sameHistoryDrama({
+  required String titleA,
+  required String coverA,
+  required String titleB,
+  required String coverB,
+}) {
+  final String normalizedA = normalizeHistoryTitle(titleA);
+  final String normalizedB = normalizeHistoryTitle(titleB);
+  if (normalizedA.isEmpty || normalizedA != normalizedB) return false;
+  final String trimmedCoverA = coverA.trim();
+  final String trimmedCoverB = coverB.trim();
+  if (trimmedCoverA.isEmpty || trimmedCoverB.isEmpty) return true;
+  return trimmedCoverA == trimmedCoverB;
+}
+
 @DriftDatabase(
   tables: <Type>[LocalFavorites, LocalHistory, SearchHistory, KvCache],
 )
@@ -108,11 +135,26 @@ class AppDatabase extends _$AppDatabase {
   Future<void> removeFavorite(String seriesId) =>
       (delete(localFavorites)..where((t) => t.seriesId.equals(seriesId))).go();
 
-  Future<List<LocalHistoryData>> history() =>
-      (select(localHistory)..orderBy(<OrderClauseGenerator<$LocalHistoryTable>>[
-          (t) => OrderingTerm.desc(t.updatedAtMs),
-        ]))
-          .get();
+  Future<List<LocalHistoryData>> history() async {
+    final List<LocalHistoryData> rows = await (select(localHistory)
+          ..orderBy(<OrderClauseGenerator<$LocalHistoryTable>>[
+            (t) => OrderingTerm.desc(t.updatedAtMs),
+          ]))
+        .get();
+    final List<LocalHistoryData> kept = <LocalHistoryData>[];
+    for (final LocalHistoryData row in rows) {
+      final bool duplicate = kept.any(
+        (LocalHistoryData other) => sameHistoryDrama(
+          titleA: other.title,
+          coverA: other.coverUrl,
+          titleB: row.title,
+          coverB: row.coverUrl,
+        ),
+      );
+      if (!duplicate) kept.add(row);
+    }
+    return kept;
+  }
 
   Future<void> saveHistory({
     required String seriesId,
@@ -124,8 +166,24 @@ class AppDatabase extends _$AppDatabase {
     required int durationMs,
     int totalEpisodes = 0,
     int? updatedAtMs,
-  }) {
-    return into(localHistory).insertOnConflictUpdate(
+  }) async {
+    // Same drama, other id: drop the stale row before upserting the new one.
+    // There is no unique index on the title, so select-then-delete is the only
+    // portable way to prune.
+    final List<LocalHistoryData> rows = await select(localHistory).get();
+    for (final LocalHistoryData row in rows) {
+      if (row.seriesId == seriesId) continue;
+      final bool same = sameHistoryDrama(
+        titleA: row.title,
+        coverA: row.coverUrl,
+        titleB: title,
+        coverB: coverUrl,
+      );
+      if (!same) continue;
+      await (delete(localHistory)..where((t) => t.seriesId.equals(row.seriesId)))
+          .go();
+    }
+    await into(localHistory).insertOnConflictUpdate(
       LocalHistoryCompanion.insert(
         seriesId: seriesId,
         title: title,

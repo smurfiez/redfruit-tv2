@@ -111,6 +111,176 @@ void main() {
       expect(await db.history(), isEmpty);
     });
 
+    test('save_history_prunes_the_same_drama_under_another_id', () async {
+      await db.saveHistory(
+        seriesId: 'dead',
+        title: 'Drama',
+        coverUrl: 'https://cdn/c.jpg',
+        episodeId: 'dead-e1',
+        episodeIndex: 3,
+        positionMs: 5000,
+        durationMs: 60000,
+        updatedAtMs: 1000,
+      );
+      await db.saveHistory(
+        seriesId: 'canonical',
+        title: 'Drama',
+        coverUrl: 'https://cdn/c.jpg',
+        episodeId: 'canonical-e1',
+        episodeIndex: 4,
+        positionMs: 6000,
+        durationMs: 60000,
+        updatedAtMs: 2000,
+      );
+
+      // The old id is pruned from the table, not merely hidden on read.
+      final rows = await db.select(db.localHistory).get();
+      expect(rows.map((r) => r.seriesId), <String>['canonical']);
+      final visible = await db.history();
+      expect(visible.map((r) => r.seriesId), <String>['canonical']);
+      expect(visible.single.episodeId, 'canonical-e1');
+    });
+
+    test('save_history_keeps_distinct_seasons', () async {
+      await db.saveHistory(
+        seriesId: 'season-1',
+        title: 'Drama 第一季',
+        coverUrl: 'https://cdn/c.jpg',
+        episodeId: 'season-1-e1',
+        episodeIndex: 0,
+        positionMs: 1000,
+        durationMs: 60000,
+        updatedAtMs: 1000,
+      );
+      await db.saveHistory(
+        seriesId: 'season-2',
+        title: 'Drama 第二季',
+        coverUrl: 'https://cdn/c.jpg',
+        episodeId: 'season-2-e1',
+        episodeIndex: 0,
+        positionMs: 2000,
+        durationMs: 60000,
+        updatedAtMs: 2000,
+      );
+
+      expect(await db.history(), hasLength(2));
+    });
+
+    test('history_collapses_legacy_duplicates_on_read', () async {
+      // Rows written before the prune existed must collapse without a rewrite.
+      await db.into(db.localHistory).insert(
+        LocalHistoryCompanion.insert(
+          seriesId: 'legacy-old',
+          title: 'Drama',
+          coverUrl: 'https://cdn/c.jpg',
+          episodeId: 'legacy-old-e1',
+          episodeIndex: 0,
+          positionMs: 1000,
+          durationMs: 60000,
+          updatedAtMs: 1000,
+        ),
+      );
+      await db.into(db.localHistory).insert(
+        LocalHistoryCompanion.insert(
+          seriesId: 'legacy-new',
+          title: 'Drama',
+          coverUrl: 'https://cdn/c.jpg',
+          episodeId: 'legacy-new-e1',
+          episodeIndex: 1,
+          positionMs: 2000,
+          durationMs: 60000,
+          updatedAtMs: 2000,
+        ),
+      );
+
+      final rows = await db.history();
+      expect(rows, hasLength(1));
+      expect(rows.single.seriesId, 'legacy-new');
+      expect(rows.single.updatedAtMs, 2000);
+    });
+
+    test('history_never_collapses_rows_without_a_title_or_cover', () async {
+      await db.into(db.localHistory).insert(
+        LocalHistoryCompanion.insert(
+          seriesId: 'blank-a',
+          title: '',
+          coverUrl: '',
+          episodeId: 'blank-a-e1',
+          episodeIndex: 0,
+          positionMs: 1000,
+          durationMs: 60000,
+          updatedAtMs: 1000,
+        ),
+      );
+      await db.into(db.localHistory).insert(
+        LocalHistoryCompanion.insert(
+          seriesId: 'blank-b',
+          title: '',
+          coverUrl: '',
+          episodeId: 'blank-b-e1',
+          episodeIndex: 0,
+          positionMs: 2000,
+          durationMs: 60000,
+          updatedAtMs: 2000,
+        ),
+      );
+
+      expect(await db.history(), hasLength(2));
+    });
+
+    test('history_match_key_normalises_titles_and_respects_covers', () {
+      expect(normalizeHistoryTitle('  Drama \t 第一季 \n'), 'drama 第一季');
+      expect(normalizeHistoryTitle('DRAMA'), normalizeHistoryTitle('drama'));
+
+      expect(
+        sameHistoryDrama(
+          titleA: 'Drama',
+          coverA: 'https://cdn/c.jpg',
+          titleB: '  drama ',
+          coverB: 'https://cdn/c.jpg ',
+        ),
+        isTrue,
+      );
+      // A blank cover on one side is tolerated, two different covers are not.
+      expect(
+        sameHistoryDrama(
+          titleA: 'Drama',
+          coverA: '',
+          titleB: 'Drama',
+          coverB: 'https://cdn/c.jpg',
+        ),
+        isTrue,
+      );
+      expect(
+        sameHistoryDrama(
+          titleA: 'Drama',
+          coverA: 'https://cdn/a.jpg',
+          titleB: 'Drama',
+          coverB: 'https://cdn/b.jpg',
+        ),
+        isFalse,
+      );
+      // Seasons and blank titles never merge.
+      expect(
+        sameHistoryDrama(
+          titleA: 'Drama 第一季',
+          coverA: 'https://cdn/c.jpg',
+          titleB: 'Drama 第二季',
+          coverB: 'https://cdn/c.jpg',
+        ),
+        isFalse,
+      );
+      expect(
+        sameHistoryDrama(
+          titleA: '',
+          coverA: '',
+          titleB: '',
+          coverB: '',
+        ),
+        isFalse,
+      );
+    });
+
     test('search history keeps the newest 20 entries', () async {
       for (var i = 0; i < 25; i++) {
         await db.recordSearch('query-$i');

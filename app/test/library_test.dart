@@ -13,6 +13,19 @@ import 'package:redfruit_tv/features/library/library_screen.dart';
 
 import 'support/harness.dart';
 
+/// Number of cloud-history poster cards currently mounted.
+int _cloudHistoryCardCount(WidgetTester tester) {
+  return tester
+      .widgetList<Widget>(
+        find.byWidgetPredicate((Widget widget) {
+          final Key? key = widget.key;
+          return key is ValueKey<String> &&
+              key.value.startsWith('library-cloud-history-');
+        }),
+      )
+      .length;
+}
+
 void main() {
   test('library_controller_stays_local_until_the_user_selects_account', () async {
     final FakeBridge bridge = FakeBridge();
@@ -294,6 +307,77 @@ void main() {
       );
       expect(find.text('Ep 4 · 00:01'), findsOneWidget);
       expect(find.text('Ep 1 · 00:00'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'cloud_history_collapses_duplicate_rows',
+    (WidgetTester tester) async {
+      final h = TestHarness(
+        secureStore: InMemorySecureStore('cookie=fake-session'),
+      );
+      // One drama exposed under two vendor ids, plus a genuinely distinct row.
+      h.bridge.history.addAll(<CloudProgressDto>[
+        CloudProgressDto(
+          seriesId: 'dup-old',
+          episodeId: 'dup-old-e1',
+          vidIndex: 0,
+          currentPlayMs: 1000,
+          totalMs: 4000,
+          progressRate: 0.25,
+          readTimestampMs: 1700000000000,
+          title: 'Dup Drama',
+          coverUrl: 'https://cdn.test/dup.jpg',
+        ),
+        CloudProgressDto(
+          seriesId: 'dup-new',
+          episodeId: 'dup-new-e2',
+          vidIndex: 1,
+          currentPlayMs: 2000,
+          totalMs: 4000,
+          progressRate: 0.5,
+          readTimestampMs: 1700000009000,
+          title: 'Dup Drama',
+          coverUrl: 'https://cdn.test/dup.jpg',
+        ),
+        CloudProgressDto(
+          seriesId: 'other',
+          episodeId: 'other-e1',
+          vidIndex: 0,
+          currentPlayMs: 500,
+          totalMs: 4000,
+          progressRate: 0.1,
+          readTimestampMs: 1700000005000,
+          title: 'Other Drama',
+          coverUrl: 'https://cdn.test/other.jpg',
+        ),
+      ]);
+
+      await h.pump(tester, const LibraryScreen());
+      await tester.tap(
+        find.byKey(const ValueKey<String>('library-tab-account')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const ValueKey<String>('library-sub-cloud-history')),
+      );
+      await tester.pumpAndSettle();
+
+      expect(_cloudHistoryCardCount(tester), 2);
+      // The newer read timestamp wins the collapsed drama.
+      expect(
+        find.byKey(const ValueKey<String>('library-cloud-history-dup-new')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey<String>('library-cloud-history-dup-old')),
+        findsNothing,
+      );
+      expect(
+        find.byKey(const ValueKey<String>('library-cloud-history-other')),
+        findsOneWidget,
+      );
+      expect(find.text('Dup Drama'), findsOneWidget);
     },
   );
 

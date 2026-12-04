@@ -184,7 +184,7 @@ class LibraryController extends ChangeNotifier {
           credentialsJson: credentials,
         );
         if (_disposed) return;
-        _cloudHistory = rows;
+        _cloudHistory = _collapseCloudHistory(rows);
       } else {
         final List<SeriesCardDto> rows = await _bridge.cloudReservations(
           credentialsJson: credentials,
@@ -203,6 +203,33 @@ class LibraryController extends ChangeNotifier {
     }
     _cloudLoading = false;
     _notify();
+  }
+
+  /// Collapses cloud rows that describe one drama under several vendor ids.
+  ///
+  /// Rows are grouped by [CloudProgressDto.seriesId] first, then by drama title
+  /// and cover ([sameHistoryDrama]); the freshest `readTimestampMs` of each
+  /// group survives, at the position the group first appeared.
+  List<CloudProgressDto> _collapseCloudHistory(List<CloudProgressDto> rows) {
+    final List<CloudProgressDto> kept = <CloudProgressDto>[];
+    for (final CloudProgressDto row in rows) {
+      final int index = kept.indexWhere(
+        (CloudProgressDto other) =>
+            other.seriesId == row.seriesId ||
+            sameHistoryDrama(
+              titleA: other.title,
+              coverA: other.coverUrl,
+              titleB: row.title,
+              coverB: row.coverUrl,
+            ),
+      );
+      if (index < 0) {
+        kept.add(row);
+      } else if (row.readTimestampMs > kept[index].readTimestampMs) {
+        kept[index] = row;
+      }
+    }
+    return kept;
   }
 
   void _notify() {
