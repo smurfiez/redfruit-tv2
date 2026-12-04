@@ -18,6 +18,7 @@ import 'package:go_router/go_router.dart';
 import '../../../core/bridge.dart';
 import '../../../core/favorite_revision.dart';
 import '../../../core/haptics.dart';
+import '../../../core/playback_target.dart';
 import '../../../core/session.dart';
 import '../../../data/database.dart';
 import '../../../design/liquid_glass.dart';
@@ -76,20 +77,46 @@ class _MobileLibraryScreenState extends ConsumerState<MobileLibraryScreen> {
 
   void _openSeries(String seriesId) => context.push('/detail/$seriesId');
 
-  void _openPlayer(LocalHistoryData row) {
-    final uri = Uri(
-      path: '/player/${row.seriesId}/${row.episodeId}',
-      queryParameters: <String, String>{'startMs': '${row.positionMs}'},
+  Future<void> _openPlayer(LocalHistoryData row) async {
+    await ref.read(sessionProvider.notifier).restore();
+    if (!mounted) return;
+    final PlaybackTarget target = await resolvePlaybackTarget(
+      bridge: ref.read(bridgeProvider),
+      database: ref.read(databaseProvider),
+      credentialsJson: ref.read(sessionProvider).credentialsJson,
+      seriesId: row.seriesId,
+      title: row.title,
+      episodeId: row.episodeId,
     );
-    context.push(uri.toString());
+    if (!mounted) return;
+    context.push(
+      playerRouteFor(
+        seriesId: target.seriesId,
+        episodeId: target.episodeId,
+        startMs: target.startMs,
+      ),
+    );
   }
 
-  void _openCloudPlayer(CloudProgressDto row) {
-    final uri = Uri(
-      path: '/player/${row.seriesId}/${row.episodeId}',
-      queryParameters: <String, String>{'startMs': '${row.currentPlayMs}'},
+  Future<void> _openCloudPlayer(CloudProgressDto row) async {
+    await ref.read(sessionProvider.notifier).restore();
+    if (!mounted) return;
+    final PlaybackTarget target = await resolvePlaybackTarget(
+      bridge: ref.read(bridgeProvider),
+      database: ref.read(databaseProvider),
+      credentialsJson: ref.read(sessionProvider).credentialsJson,
+      seriesId: row.seriesId,
+      title: row.title.isNotEmpty ? row.title : row.seriesId,
+      episodeId: row.episodeId,
     );
-    context.push(uri.toString());
+    if (!mounted) return;
+    context.push(
+      playerRouteFor(
+        seriesId: target.seriesId,
+        episodeId: target.episodeId,
+        startMs: target.startMs,
+      ),
+    );
   }
 
   Future<void> _confirmRemoveFavorite(LocalFavorite row) async {
@@ -378,12 +405,14 @@ class _MobileLibraryScreenState extends ConsumerState<MobileLibraryScreen> {
             rowKey: ValueKey<String>('mobile-library-history-${row.seriesId}'),
             title: row.title,
             coverUrl: row.coverUrl,
-            episodeLabel: l10n.mobileEpisodeShort(row.episodeIndex + 1),
+            episodeLabel: l10n.mobileEpisodeShort(
+              row.episodeIndex > 0 ? row.episodeIndex : 1,
+            ),
             progress: row.durationMs <= 0
                 ? 0
                 : (row.positionMs / row.durationMs).clamp(0.0, 1.0).toDouble(),
             tokens: tokens,
-            onTap: () => _openPlayer(row),
+            onTap: () => unawaited(_openPlayer(row)),
           ),
         );
       },
@@ -562,7 +591,7 @@ class _MobileLibraryScreenState extends ConsumerState<MobileLibraryScreen> {
           episodeLabel: l10n.mobileEpisodeShort(row.vidIndex + 1),
           progress: progress,
           tokens: tokens,
-          onTap: () => _openCloudPlayer(row),
+          onTap: () => unawaited(_openCloudPlayer(row)),
         );
       },
     );

@@ -1248,4 +1248,40 @@ void main() {
       'player-error-retry',
     );
   });
+
+  testWidgets('playing_episode_three_stores_episode_number_3', (
+    WidgetTester tester,
+  ) async {
+    final h = TestHarness();
+    await h.pump(
+      tester,
+      const PlayerScreen(seriesId: 's3', episodeId: 's3-e3'),
+    );
+
+    h.player.emit(
+      const PlayerSnapshot(
+        state: PlayerLifecycle.playing,
+        position: Duration(seconds: 30),
+        duration: Duration(seconds: 60),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // Pausing forces a local save. The row must carry the 1-based display
+    // number, so the library badge and the "resume episode" text agree.
+    h.player.emit(h.player.current.copyWith(state: PlayerLifecycle.paused));
+    await tester.pumpAndSettle();
+
+    final rows = await h.database.history();
+    expect(rows.single.episodeId, 's3-e3');
+    expect(
+      rows.single.episodeIndex,
+      3,
+      reason: 'local history stores the 1-based display episode number',
+    );
+
+    // The cloud wire format is unchanged: still 0-based, and not uploaded at
+    // all while signed out.
+    expect(h.bridge.uploadedProgress, isNull);
+  });
 }

@@ -11,6 +11,7 @@ import 'package:go_router/go_router.dart';
 import '../../core/bridge.dart';
 import '../../core/cover_image_cache.dart';
 import '../../core/focus/remote_key_handler.dart';
+import '../../core/playback_target.dart';
 import '../../core/session.dart';
 import '../../data/database.dart';
 import '../../design/liquid_glass.dart';
@@ -55,19 +56,30 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
   void _openSeries(BuildContext context, String seriesId) =>
       context.push('/detail/$seriesId');
 
-  void _openPlayer(
-    BuildContext context, {
+  Future<void> _openPlayer({
+    required String title,
     required String seriesId,
     required String episodeId,
-    required int startMs,
-  }) =>
-      context.push(
-        playerRouteFor(
-          seriesId: seriesId,
-          episodeId: episodeId,
-          startMs: startMs,
-        ),
-      );
+  }) async {
+    await ref.read(sessionProvider.notifier).restore();
+    if (!mounted) return;
+    final PlaybackTarget target = await resolvePlaybackTarget(
+      bridge: ref.read(bridgeProvider),
+      database: ref.read(databaseProvider),
+      credentialsJson: ref.read(sessionProvider).credentialsJson,
+      seriesId: seriesId,
+      title: title,
+      episodeId: episodeId,
+    );
+    if (!mounted) return;
+    context.push(
+      playerRouteFor(
+        seriesId: target.seriesId,
+        episodeId: target.episodeId,
+        startMs: target.startMs,
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -245,11 +257,12 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
           progress: row.durationMs > 0
               ? (row.positionMs / row.durationMs).clamp(0.0, 1.0)
               : null,
-          onOpen: () => _openPlayer(
-            context,
-            seriesId: row.seriesId,
-            episodeId: row.episodeId,
-            startMs: row.positionMs,
+          onOpen: () => unawaited(
+            _openPlayer(
+              title: row.title,
+              seriesId: row.seriesId,
+              episodeId: row.episodeId,
+            ),
           ),
           removeKey: ValueKey<String>('library-history-clear-${row.seriesId}'),
           removeLabel: l10n.commonClear,
@@ -411,11 +424,12 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
           progress: row.totalMs > 0
               ? (row.currentPlayMs / row.totalMs).clamp(0.0, 1.0)
               : null,
-          onOpen: () => _openPlayer(
-            context,
-            seriesId: row.seriesId,
-            episodeId: row.episodeId,
-            startMs: row.currentPlayMs,
+          onOpen: () => unawaited(
+            _openPlayer(
+              title: row.title.isNotEmpty ? row.title : row.seriesId,
+              seriesId: row.seriesId,
+              episodeId: row.episodeId,
+            ),
           ),
         );
       },
@@ -474,17 +488,6 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
 // ---------------------------------------------------------------------------
 // Formatting
 // ---------------------------------------------------------------------------
-
-/// Player route that resumes [seriesId] at [startMs].
-String playerRouteFor({
-  required String seriesId,
-  required String episodeId,
-  required int startMs,
-}) =>
-    Uri(
-      path: '/player/$seriesId/$episodeId',
-      queryParameters: <String, String>{'startMs': '$startMs'},
-    ).toString();
 
 String _mmss(int ms) {
   final int seconds = ms <= 0 ? 0 : ms ~/ 1000;

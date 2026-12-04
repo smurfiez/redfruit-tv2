@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:redfruit_tv/bridge/dto.dart';
 import 'package:redfruit_tv/core/fake_bridge.dart';
+import 'package:redfruit_tv/core/playback_target.dart';
 import 'package:redfruit_tv/data/database.dart';
 import 'package:redfruit_tv/data/secure_store.dart';
 import 'package:redfruit_tv/features/library/library_controller.dart';
@@ -25,6 +26,58 @@ int _cloudHistoryCardCount(WidgetTester tester) {
       )
       .length;
 }
+
+/// A bridge whose `dead-*` ids answer with an empty detail, like the engine
+/// does for an upstream `series_id` used as a `book_id`.
+class _EmptyDeadIdBridge extends FakeBridge {
+  _EmptyDeadIdBridge({super.episodes});
+
+  @override
+  Future<SeriesDetailDto> seriesDetail({required String seriesId}) {
+    if (seriesId.startsWith('dead-')) {
+      return Future<SeriesDetailDto>.value(
+        SeriesDetailDto(
+          id: seriesId,
+          title: 'Series $seriesId',
+          coverUrl: '',
+          description: '',
+          tags: const <String>[],
+          statusLabel: '',
+          totalEpisodes: 0,
+          upcoming: false,
+          episodes: const <EpisodeRefDto>[],
+        ),
+      );
+    }
+    return super.seriesDetail(seriesId: seriesId);
+  }
+}
+
+FakeBridge _threeEpisodeBridge() => _EmptyDeadIdBridge(
+  episodes: <String, List<EpisodeRefDto>>{
+    ...FakeBridge.defaultEpisodes(),
+    's1': const <EpisodeRefDto>[
+      EpisodeRefDto(
+        id: 's1-e1',
+        number: 1,
+        title: 'Episode 1',
+        durationMs: 60000,
+      ),
+      EpisodeRefDto(
+        id: 's1-e2',
+        number: 2,
+        title: 'Episode 2',
+        durationMs: 60000,
+      ),
+      EpisodeRefDto(
+        id: 's1-e3',
+        number: 3,
+        title: 'Episode 3',
+        durationMs: 60000,
+      ),
+    ],
+  },
+);
 
 void main() {
   test('library_controller_stays_local_until_the_user_selects_account', () async {
@@ -56,6 +109,152 @@ void main() {
     expect(controller.cloudFavorites, isEmpty);
     expect(controller.cloudHistory, isEmpty);
     expect(controller.cloudReservations, isEmpty);
+  });
+
+  test(
+    'history_row_with_a_dead_id_heals_to_the_canonical_id',
+    () async {
+      final FakeBridge bridge = _threeEpisodeBridge();
+      final AppDatabase database = AppDatabase.memory();
+      addTearDown(database.close);
+      await database.saveHistory(
+        seriesId: 'dead-1',
+        title: 'Fake Drama One',
+        coverUrl: 'https://cdn.test/s1.jpg',
+        episodeId: 's1-e2',
+        episodeIndex: 2,
+        positionMs: 5000,
+        durationMs: 60000,
+        totalEpisodes: 3,
+      );
+
+      final PlaybackTarget target = await resolvePlaybackTarget(
+        bridge: bridge,
+        database: database,
+        credentialsJson: null,
+        seriesId: 'dead-1',
+        title: 'Fake Drama One',
+        episodeId: 's1-e2',
+      );
+
+      expect(target.seriesId, 's1');
+      expect(target.episodeId, 's1-e2');
+      expect(target.startMs, 5000);
+
+      // The repair sticks: the dead row is gone and the canonical row kept the
+      // resumed position.
+      final LocalHistoryData row = (await database.history()).single;
+      expect(row.seriesId, 's1');
+      expect(row.episodeId, 's1-e2');
+      expect(row.episodeIndex, 2);
+      expect(row.positionMs, 5000);
+    },
+  );
+
+  test('history_row_with_an_unknown_title_falls_through', () async {
+    final FakeBridge bridge = _threeEpisodeBridge();
+    final AppDatabase database = AppDatabase.memory();
+    addTearDown(database.close);
+    await database.saveHistory(
+      seriesId: 'dead-1',
+      title: 'Unknown Drama',
+      coverUrl: 'https://cdn.test/dead.jpg',
+      episodeId: 'gone-e9',
+      episodeIndex: 3,
+      positionMs: 7000,
+      durationMs: 60000,
+      totalEpisodes: 3,
+    );
+
+    final PlaybackTarget target = await resolvePlaybackTarget(
+      bridge: bridge,
+      database: database,
+      credentialsJson: null,
+      seriesId: 'dead-1',
+      title: 'Unknown Drama',
+      episodeId: 'gone-e9',
+    );
+
+    expect(target.seriesId, 'dead-1');
+    expect(target.episodeId, 'gone-e9');
+    expect(target.startMs, 7000);
+    expect((await database.history()).single.seriesId, 'dead-1');
+  });
+
+  test('history_row_without_a_known_episode_starts_episode_one', () async {
+    final FakeBridge bridge = _threeEpisodeBridge();
+    final AppDatabase database = AppDatabase.memory();
+    addTearDown(database.close);
+    await database.saveHistory(
+      seriesId: 's1',
+      title: 'Fake Drama One',
+      coverUrl: 'https://cdn.test/s1.jpg',
+      episodeId: 's1-e9',
+      episodeIndex: 0,
+      positionMs: 42000,
+      durationMs: 60000,
+      totalEpisodes: 3,
+    );
+
+    final PlaybackTarget target = await resolvePlaybackTarget(
+      bridge: bridge,
+      database: database,
+      credentialsJson: null,
+      seriesId: 's1',
+      title: 'Fake Drama One',
+      episodeId: 's1-e9',
+    );
+
+    expect(target.seriesId, 's1');
+    expect(target.episodeId, 's1-e1');
+    expect(target.startMs, 0);
+  });
+
+  test('history_row_prefers_the_newer_of_local_and_cloud', () async {
+    final FakeBridge bridge = _threeEpisodeBridge();
+    final AppDatabase database = AppDatabase.memory();
+    addTearDown(database.close);
+    await database.saveHistory(
+      seriesId: 's1',
+      title: 'Fake Drama One',
+      coverUrl: 'https://cdn.test/s1.jpg',
+      episodeId: 's1-e1',
+      episodeIndex: 1,
+      positionMs: 10000,
+      durationMs: 60000,
+      totalEpisodes: 3,
+      updatedAtMs: 1000,
+    );
+    bridge.history.add(
+      const CloudProgressDto(
+        seriesId: 's1',
+        episodeId: 's1-e1',
+        vidIndex: 0,
+        currentPlayMs: 42000,
+        totalMs: 60000,
+        progressRate: 0.7,
+        readTimestampMs: 2000,
+        title: 'Fake Drama One',
+        coverUrl: 'https://cdn.test/s1.jpg',
+      ),
+    );
+
+    final PlaybackTarget target = await resolvePlaybackTarget(
+      bridge: bridge,
+      database: database,
+      credentialsJson: '{"cookie":"sessionid=test"}',
+      seriesId: 's1',
+      title: 'Fake Drama One',
+      episodeId: 's1-e1',
+    );
+
+    expect(target.seriesId, 's1');
+    expect(target.episodeId, 's1-e1');
+    expect(
+      target.startMs,
+      42000,
+      reason: 'the cloud row is newer than the local row',
+    );
   });
 
   testWidgets(

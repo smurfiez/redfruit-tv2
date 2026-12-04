@@ -1165,7 +1165,7 @@ class PlayerViewModel extends ChangeNotifier {
         title: detail.title,
         coverUrl: detail.coverUrl,
         episodeId: episode.id,
-        episodeIndex: _state.episodeIndex,
+        episodeIndex: episode.number,
         positionMs: position.inMilliseconds,
         durationMs: duration.inMilliseconds,
         totalEpisodes: _state.totalEpisodes,
