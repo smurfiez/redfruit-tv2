@@ -4,11 +4,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:redfruit_tv/core/favorite_revision.dart';
+import 'package:redfruit_tv/core/favorites.dart';
 import 'package:redfruit_tv/core/form_factor.dart';
 import 'package:redfruit_tv/features/home/home_controller.dart';
 import 'package:redfruit_tv/features/mobile/home/mobile_home_screen.dart';
 import 'package:redfruit_tv/features/mobile/mobile_app_shell.dart';
-import 'package:redfruit_tv/features/mobile/mobile_favorites_provider.dart';
 
 import 'support/harness.dart';
 
@@ -126,7 +126,7 @@ void main() {
     // The shared revision tells Detail/Player to re-read their copy.
     expect(harness.container.read(favoriteRevisionProvider), 1);
     expect(find.byIcon(Icons.favorite_rounded), findsOneWidget);
-    expect(harness.container.read(mobileFavoritesProvider), contains('s1'));
+    expect(harness.container.read(favoritesProvider), contains('s1'));
   });
 
   testWidgets('leaving the Home branch pauses and detaches the preview', (

@@ -2,6 +2,7 @@
 // Discover widget tests: filter rows, selection semantics, cache and dedupe.
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:redfruit_tv/core/bridge.dart';
 import 'package:redfruit_tv/core/fake_bridge.dart';
@@ -142,6 +143,107 @@ class _StuckCursorBridge extends FakeBridge {
       forceRefresh: forceRefresh,
     );
   }
+}
+
+/// A full grid page (four rows at 1280x720) so the scroll view really scrolls.
+class _TallGridBridge extends FakeBridge {
+  @override
+  Future<DiscoverFilteredPageDto> discoverFiltered({
+    required List<DiscoverFilterSelectionDto> selections,
+    required int page,
+    String? cursor,
+    bool forceRefresh = false,
+  }) {
+    respond(
+      'discoverFiltered',
+      DiscoverFilteredPageDto(
+        items: <SeriesCardDto>[
+          for (var i = 0; i < 20; i++) _card('tall-$i'),
+        ],
+        groups: discoverFilterGroups,
+        page: page,
+        hasMore: false,
+      ),
+    );
+    return super.discoverFiltered(
+      selections: selections,
+      page: page,
+      cursor: cursor,
+      forceRefresh: forceRefresh,
+    );
+  }
+}
+
+/// Live-shaped taxonomy: 都市 is a genre label, 逆袭 a theme label.
+class _TagTaxonomyBridge extends FakeBridge {
+  _TagTaxonomyBridge()
+      : super(
+          discoverFilterGroups: const <DiscoverFilterGroupDto>[
+            DiscoverFilterGroupDto(
+              groupType: 'genre',
+              label: '类型',
+              options: <DiscoverFilterOptionDto>[
+                DiscoverFilterOptionDto(id: 'urban', label: '都市'),
+                DiscoverFilterOptionDto(id: 'costume', label: '古装'),
+              ],
+            ),
+            DiscoverFilterGroupDto(
+              groupType: 'category_dim_theme',
+              label: '主题',
+              options: <DiscoverFilterOptionDto>[
+                DiscoverFilterOptionDto(id: 'comeback', label: '逆袭'),
+              ],
+            ),
+          ],
+        );
+
+  @override
+  Future<DiscoverFilteredPageDto> discoverFiltered({
+    required List<DiscoverFilterSelectionDto> selections,
+    required int page,
+    String? cursor,
+    bool forceRefresh = false,
+  }) {
+    respond(
+      'discoverFiltered',
+      DiscoverFilteredPageDto(
+        items: <SeriesCardDto>[_card('tagged-1')],
+        groups: discoverFilterGroups,
+        page: page,
+        hasMore: false,
+      ),
+    );
+    return super.discoverFiltered(
+      selections: selections,
+      page: page,
+      cursor: cursor,
+      forceRefresh: forceRefresh,
+    );
+  }
+}
+
+String? _focusLabel(WidgetTester tester) =>
+    tester.binding.focusManager.primaryFocus?.debugLabel;
+
+FocusNode _chipNode(WidgetTester tester, String key) => tester
+    .widget<Focus>(
+      find
+          .descendant(
+            of: find.byKey(ValueKey<String>(key)),
+            matching: find.byType(Focus),
+          )
+          .first,
+    )
+    .focusNode!;
+
+Future<void> _focusChip(WidgetTester tester, String key) async {
+  _chipNode(tester, key).requestFocus();
+  await tester.pumpAndSettle();
+}
+
+Future<void> _press(WidgetTester tester, LogicalKeyboardKey key) async {
+  await tester.sendKeyEvent(key);
+  await tester.pumpAndSettle();
 }
 
 void main() {
@@ -339,5 +441,156 @@ void main() {
     expect(state.items.map((SeriesCardDto card) => card.id), contains('s3'));
     // The unfiltered entry cached by the first load is still fresh.
     expect(harness.bridge.callCount('discoverFiltered'), 3);
+  });
+
+  testWidgets('discover header scrolls away with the grid', (
+    WidgetTester tester,
+  ) async {
+    final harness = TestHarness(bridge: _TallGridBridge());
+    await harness.pump(tester, const DiscoverScreen());
+    expect(
+      tester.getTopLeft(
+        find.byKey(const ValueKey<String>('discover-genre-all')),
+      ).dy,
+      greaterThanOrEqualTo(0),
+    );
+
+    await tester.drag(
+      find.byType(CustomScrollView),
+      const Offset(0, -600),
+    );
+    await tester.pumpAndSettle();
+
+    final scroll = tester
+        .widget<CustomScrollView>(find.byType(CustomScrollView))
+        .controller!;
+    expect(scroll.offset, greaterThan(0));
+    // No fixed band: the header is gone from the viewport (and its sliver child
+    // is offstage/unmounted) once the grid scrolls up.
+    expect(
+      find.byKey(const ValueKey<String>('discover-genre-all')),
+      findsNothing,
+    );
+    expect(find.byKey(const ValueKey<String>('discover-summary')), findsNothing);
+
+    // Scrolling back restores it.
+    await tester.drag(find.byType(CustomScrollView), const Offset(0, 900));
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey<String>('discover-genre-all')),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('discover D-pad walks the genre rail into the actions', (
+    WidgetTester tester,
+  ) async {
+    final harness = TestHarness();
+    await harness.pump(tester, const DiscoverScreen());
+
+    await _focusChip(tester, 'discover-genre-all');
+    expect(_focusLabel(tester), 'discover-genre-0');
+
+    final genreCount = harness.container
+        .read(discoverControllerProvider)
+        .genreGroup!
+        .options
+        .length;
+    expect(genreCount, 4);
+    for (var index = 1; index <= genreCount; index++) {
+      await _press(tester, LogicalKeyboardKey.arrowRight);
+      expect(_focusLabel(tester), 'discover-genre-$index');
+    }
+    // RIGHT from the last genre chip enters the action row.
+    await _press(tester, LogicalKeyboardKey.arrowRight);
+    expect(_focusLabel(tester), 'discover-filters-toggle');
+    await _press(tester, LogicalKeyboardKey.arrowRight);
+    expect(_focusLabel(tester), 'discover-refresh');
+    // Nothing sits right of refresh.
+    await _press(tester, LogicalKeyboardKey.arrowRight);
+    expect(_focusLabel(tester), 'discover-refresh');
+
+    // LEFT retraces the same path back to the rail.
+    await _press(tester, LogicalKeyboardKey.arrowLeft);
+    expect(_focusLabel(tester), 'discover-filters-toggle');
+    for (var index = genreCount; index > 0; index--) {
+      await _press(tester, LogicalKeyboardKey.arrowLeft);
+      expect(_focusLabel(tester), 'discover-genre-$index');
+    }
+    await _press(tester, LogicalKeyboardKey.arrowLeft);
+    expect(_focusLabel(tester), 'discover-genre-0');
+    // All is the leftmost chip.
+    await _press(tester, LogicalKeyboardKey.arrowLeft);
+    expect(_focusLabel(tester), 'discover-genre-0');
+  });
+
+  testWidgets('discover reset and refresh are reachable and active', (
+    WidgetTester tester,
+  ) async {
+    final harness = TestHarness();
+    await harness.pump(tester, const DiscoverScreen());
+    await _tapKey(tester, 'discover-genre-drama');
+    expect(harness.bridge.callCount('discoverFiltered'), 2);
+
+    await _focusChip(tester, 'discover-filters-toggle');
+    await _press(tester, LogicalKeyboardKey.arrowRight);
+    expect(_focusLabel(tester), 'discover-reset');
+    await _press(tester, LogicalKeyboardKey.arrowRight);
+    expect(_focusLabel(tester), 'discover-refresh');
+    await _press(tester, LogicalKeyboardKey.arrowLeft);
+    expect(_focusLabel(tester), 'discover-reset');
+
+    // Activate resets through the cache instead of a fresh fetch.
+    await _press(tester, LogicalKeyboardKey.select);
+    DiscoverState state = harness.container.read(discoverControllerProvider);
+    expect(state.selections, isEmpty);
+    expect(find.byKey(const ValueKey<String>('discover-reset')), findsNothing);
+    // The focused chip vanished, so focus falls back to the toggle.
+    expect(_focusLabel(tester), 'discover-filters-toggle');
+
+    final before = harness.bridge.callCount('discoverFiltered');
+    await _focusChip(tester, 'discover-refresh');
+    await _press(tester, LogicalKeyboardKey.select);
+    expect(harness.bridge.callCount('discoverFiltered'), before + 1);
+    expect(
+      harness.bridge.callsTo('discoverFiltered').last.args['forceRefresh'],
+      isTrue,
+    );
+  });
+
+  testWidgets('discover ?tag= preselects the genre and shows it in summary', (
+    WidgetTester tester,
+  ) async {
+    final harness = TestHarness(bridge: _TagTaxonomyBridge());
+    await harness.pump(tester, const DiscoverScreen(initialTag: '都市'));
+
+    DiscoverState state = harness.container.read(discoverControllerProvider);
+    expect(state.selectedOption('genre'), 'urban');
+    expect(state.unmatchedTag, isNull);
+    final summary = tester.widget<Text>(
+      find.byKey(const ValueKey<String>('discover-summary')),
+    );
+    expect(summary.data, contains('都市'));
+    // One unfiltered load, one filtered: the tag never refetches in a loop.
+    expect(
+      harness.bridge.callCount('discoverFiltered'),
+      lessThanOrEqualTo(2),
+    );
+    expect(harness.navigations, isEmpty);
+    expect(_focusLabel(tester), 'discover-genre-1');
+  });
+
+  testWidgets('discover unmatched tag falls back to search', (
+    WidgetTester tester,
+  ) async {
+    final harness = TestHarness();
+    await harness.pump(tester, const DiscoverScreen(initialTag: '不存在'));
+
+    expect(harness.lastPath, '/search');
+    expect(harness.lastQuery['q'], '不存在');
+    expect(
+      harness.container.read(discoverControllerProvider).unmatchedTag,
+      '不存在',
+    );
   });
 }

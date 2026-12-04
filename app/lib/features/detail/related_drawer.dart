@@ -18,9 +18,6 @@ import '../../di.dart';
 import '../../l10n/app_localizations.dart';
 import 'episode_grid.dart';
 
-/// No localized "Season" key exists yet; kept here so the UI stays translatable.
-const String _seasonLabel = 'Season';
-
 /// Lists the franchise's other seasons with cover, upcoming badge and reserve.
 class RelatedDrawer extends ConsumerStatefulWidget {
   const RelatedDrawer({
@@ -153,7 +150,7 @@ class _RelatedDrawerState extends ConsumerState<RelatedDrawer> {
             children: <Widget>[
               Expanded(
                 child: Text(
-                  l10n.actionRelatedSeasons,
+                  l10n.actionRelatedWorks,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
@@ -163,6 +160,9 @@ class _RelatedDrawerState extends ConsumerState<RelatedDrawer> {
                   ),
                 ),
               ),
+              if (!_loading)
+                DetailMetaPill(label: l10n.actionRelatedCount(_works.length)),
+              const SizedBox(width: 8),
               DetailPill(
                 key: const ValueKey<String>('related-close'),
                 label: l10n.commonClose,
@@ -290,6 +290,7 @@ class _RelatedWorkRowState extends State<_RelatedWorkRow> {
     final tokens = RedfruitTokens.of(context);
     final l10n = AppLocalizations.of(context);
     final season = widget.work.seasonNumber;
+    final synopsis = widget.work.series.synopsis ?? '';
     final reserveLabel = widget.reserved
         ? l10n.detailReserved
         : (widget.signedIn ? l10n.detailReserve : l10n.detailSignInToReserve);
@@ -336,13 +337,31 @@ class _RelatedWorkRowState extends State<_RelatedWorkRow> {
                         color: tokens.labelPrimary,
                       ),
                     ),
+                    if (synopsis.isNotEmpty) ...<Widget>[
+                      const SizedBox(height: 4),
+                      Text(
+                        synopsis,
+                        key: ValueKey<String>(
+                          'related-synopsis-${widget.work.series.id}',
+                        ),
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 13,
+                          height: 1.25,
+                          color: tokens.labelSecondary,
+                        ),
+                      ),
+                    ],
                     const SizedBox(height: 6),
                     Wrap(
                       spacing: 6,
                       runSpacing: 4,
                       children: <Widget>[
                         if (season != null)
-                          DetailMetaPill(label: '$_seasonLabel $season'),
+                          DetailMetaPill(
+                            label: l10n.detailSeasonNumber(season),
+                          ),
                         if (widget.work.upcoming)
                           DetailMetaPill(label: l10n.detailUpcoming),
                       ],

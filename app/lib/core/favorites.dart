@@ -1,25 +1,26 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Favourites for the phone reels: Drift is the source of truth, the cloud is a
-// best-effort mirror, and `favoriteRevisionProvider` keeps every screen aligned.
+// Favourites are shared by Home, the phone reels, Detail and the player HUD:
+// Drift is the source of truth, the cloud is a best-effort mirror, and
+// `favoriteRevisionProvider` keeps every screen aligned.
 
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../core/bridge.dart';
-import '../../core/favorite_revision.dart';
-import '../../core/session.dart';
-import '../../data/database.dart';
-import '../../di.dart';
+import '../data/database.dart';
+import '../di.dart';
+import 'bridge.dart';
+import 'favorite_revision.dart';
+import 'session.dart';
 
-/// The set of series ids that are favourited, readable from any phone screen.
+/// The set of series ids that are favourited, readable from any screen.
 ///
 /// Deliberately the same storage contract as `DetailController`: local Drift
 /// rows win on read, and a signed-in toggle is mirrored with
-/// `bridge.setCloudFavorite` so the two screens never diverge.
-class MobileFavoritesNotifier extends StateNotifier<Set<String>> {
-  MobileFavoritesNotifier({
+/// `bridge.setCloudFavorite` so the screens never diverge.
+class FavoritesNotifier extends StateNotifier<Set<String>> {
+  FavoritesNotifier({
     required this.bridge,
     required this.database,
     required this.session,
@@ -96,20 +97,21 @@ class MobileFavoritesNotifier extends StateNotifier<Set<String>> {
       a.length == b.length && a.containsAll(b);
 }
 
-/// Shared phone favourite state; listening to `favoriteRevisionProvider` keeps
-/// it aligned with a toggle made on the detail screen or in the player HUD.
-final mobileFavoritesProvider =
-    StateNotifierProvider<MobileFavoritesNotifier, Set<String>>((ref) {
-      final notifier = MobileFavoritesNotifier(
-        bridge: ref.watch(bridgeProvider),
-        database: ref.watch(databaseProvider),
-        session: ref.watch(sessionProvider.notifier),
-        onChanged: () => ref.read(favoriteRevisionProvider.notifier).state++,
-      );
-      ref.listen<int>(
-        favoriteRevisionProvider,
-        (int? previous, int next) => unawaited(notifier.load()),
-      );
-      unawaited(notifier.load());
-      return notifier;
-    });
+/// Shared favourite state; listening to `favoriteRevisionProvider` keeps it
+/// aligned with a toggle made on the detail screen or in the player HUD.
+final favoritesProvider = StateNotifierProvider<FavoritesNotifier, Set<String>>(
+  (ref) {
+    final notifier = FavoritesNotifier(
+      bridge: ref.watch(bridgeProvider),
+      database: ref.watch(databaseProvider),
+      session: ref.watch(sessionProvider.notifier),
+      onChanged: () => ref.read(favoriteRevisionProvider.notifier).state++,
+    );
+    ref.listen<int>(
+      favoriteRevisionProvider,
+      (int? previous, int next) => unawaited(notifier.load()),
+    );
+    unawaited(notifier.load());
+    return notifier;
+  },
+);

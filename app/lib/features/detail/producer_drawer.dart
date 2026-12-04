@@ -16,6 +16,7 @@ import '../../design/theme_tokens.dart';
 import '../../di.dart';
 import '../../l10n/app_localizations.dart';
 import 'episode_grid.dart';
+import 'producer_works_controller.dart';
 
 /// Paginated producer catalogue behind the hero's producer pill.
 class ProducerDrawer extends ConsumerStatefulWidget {
@@ -40,95 +41,89 @@ class _ProducerDrawerState extends ConsumerState<ProducerDrawer> {
     debugLabel: 'producer-work-first',
   );
   final FocusNode _retryNode = FocusNode(debugLabel: 'producer-retry');
-  int _generation = 0;
-  bool _loading = true;
-  String? _error;
-  bool _hasMore = false;
-  int _page = 1;
-  List<SeriesCardDto> _works = const <SeriesCardDto>[];
+
+  late final (String, String) _key = (
+    widget.producerId,
+    widget.producerName,
+  );
 
   @override
   void initState() {
     super.initState();
-    unawaited(_fetch(page: 1, replace: true));
+    // The rail behind the drawer already asked for page 1; the controller
+    // dedupes, so opening the drawer never fetches it a second time.
+    ref.read(producerWorksProvider(_key).notifier).load();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final state = ref.read(producerWorksProvider(_key));
+      if (state.items.isNotEmpty) {
+        // Data is already here, so the close pill's own `autofocus` runs in
+        // this same frame's post-frame pass. Wait one more frame before
+        // stealing focus so it is the last request that wins.
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _focusFirstWork();
+        });
+      } else if (state.failed && _retryNode.canRequestFocus) {
+        _retryNode.requestFocus();
+      }
+    });
   }
 
   @override
   void dispose() {
-    // Bumps the generation so a response for a closed drawer is discarded.
-    _generation++;
     _closeNode.dispose();
     _firstWorkNode.dispose();
     _retryNode.dispose();
     super.dispose();
   }
 
-  Future<void> _fetch({required int page, required bool replace}) async {
-    final generation = ++_generation;
-    try {
-      final result = await ref
-          .read(bridgeProvider)
-          .producerWorks(
-            producerId: widget.producerId,
-            producerName: widget.producerName,
-            page: page,
-          );
-      if (!mounted || generation != _generation) return;
-      setState(() {
-        _loading = false;
-        _error = null;
-        _page = page;
-        _hasMore = result.hasMore;
-        _works = replace
-            ? List<SeriesCardDto>.of(result.items)
-            : <SeriesCardDto>[..._works, ...result.items];
-      });
-      if (replace && _works.isNotEmpty) {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          // Only jump to row 1 while focus is still parked on the close pill
-          // (or already on row 1): a slow page-1 answer must not yank focus
-          // back from a row the user has since reached with DOWN.
-          if (!mounted) return;
-          if ((_closeNode.hasFocus || _firstWorkNode.hasFocus) &&
-              _firstWorkNode.canRequestFocus) {
-            _firstWorkNode.requestFocus();
-          }
-        });
-      }
-    } catch (error) {
-      if (!mounted || generation != _generation) return;
-      setState(() {
-        _loading = false;
-        _error = '$error';
-      });
-      if (_works.isEmpty) {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted && _retryNode.canRequestFocus) {
-            _retryNode.requestFocus();
-          }
-        });
-      }
+  void _focusFirstWork() {
+    // Only jump while focus is still parked on the close pill (or already on
+    // row 1): a slow page-1 answer must not yank focus back from a row the user
+    // has since reached with DOWN.
+    if ((_closeNode.hasFocus || _firstWorkNode.hasFocus) &&
+        _firstWorkNode.canRequestFocus) {
+      _firstWorkNode.requestFocus();
     }
   }
 
-  void _retry() {
-    setState(() {
-      _loading = true;
-      _error = null;
+  void _onWorksChanged(
+    ProducerWorksState? previous,
+    ProducerWorksState next,
+  ) {
+    if (next.failed && next.items.isEmpty) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _retryNode.canRequestFocus) {
+          _retryNode.requestFocus();
+        }
+      });
+      return;
+    }
+    if (next.items.isEmpty) return;
+    if (previous != null && previous.items.isNotEmpty) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _focusFirstWork();
     });
-    unawaited(_fetch(page: 1, replace: true));
+  }
+
+  void _retry() {
+    unawaited(ref.read(producerWorksProvider(_key).notifier).retry());
   }
 
   void _loadMore() {
-    if (_loading || !_hasMore) return;
-    setState(() => _loading = true);
-    unawaited(_fetch(page: _page + 1, replace: false));
+    unawaited(ref.read(producerWorksProvider(_key).notifier).loadMore());
   }
 
   @override
   Widget build(BuildContext context) {
     final tokens = RedfruitTokens.of(context);
     final l10n = AppLocalizations.of(context);
+    final state = ref.watch(producerWorksProvider(_key));
+    ref.listen<ProducerWorksState>(
+      producerWorksProvider(_key),
+      _onWorksChanged,
+    );
+    final failedEmpty = state.failed && state.items.isEmpty;
 
     return LiquidGlassSurface(
       borderRadius: const BorderRadius.all(Radius.circular(26)),
@@ -172,21 +167,21 @@ class _ProducerDrawerState extends ConsumerState<ProducerDrawer> {
                 focusNode: _closeNode,
                 // Inert while the error branch is shown: only one autofocus
                 // wins per scope, so the retry pill gets focus explicitly.
-                autofocus: _error == null,
+                autofocus: !failedEmpty,
                 onActivate: widget.onClose,
               ),
             ],
           ),
           const SizedBox(height: 10),
-          Expanded(child: _buildBody(l10n)),
+          Expanded(child: _buildBody(l10n, state)),
         ],
       ),
     );
   }
 
-  Widget _buildBody(AppLocalizations l10n) {
+  Widget _buildBody(AppLocalizations l10n, ProducerWorksState state) {
     final tokens = RedfruitTokens.of(context);
-    if (_error != null && _works.isEmpty) {
+    if (state.failed && state.items.isEmpty) {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
@@ -197,13 +192,6 @@ class _ProducerDrawerState extends ConsumerState<ProducerDrawer> {
               fontWeight: FontWeight.w600,
               color: tokens.labelPrimary,
             ),
-          ),
-          const SizedBox(height: 6),
-          Text(
-            _error!,
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(fontSize: 13, color: tokens.labelSecondary),
           ),
           const SizedBox(height: 12),
           DetailPill(
@@ -217,22 +205,23 @@ class _ProducerDrawerState extends ConsumerState<ProducerDrawer> {
       );
     }
 
+    final works = state.items;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
         Expanded(
-          child: _works.isEmpty
+          child: works.isEmpty
               ? Text(
-                  _loading ? l10n.commonLoading : l10n.commonEmpty,
+                  state.loading ? l10n.commonLoading : l10n.commonEmpty,
                   style: TextStyle(fontSize: 14, color: tokens.labelSecondary),
                 )
               : ListView.separated(
                   padding: EdgeInsets.zero,
-                  itemCount: _works.length,
+                  itemCount: works.length,
                   separatorBuilder: (BuildContext context, int index) =>
                       const SizedBox(height: 8),
                   itemBuilder: (BuildContext context, int index) {
-                    final work = _works[index];
+                    final work = works[index];
                     return _ProducerWorkRow(
                       key: ValueKey<String>('producer-work-${work.id}'),
                       work: work,
@@ -242,7 +231,7 @@ class _ProducerDrawerState extends ConsumerState<ProducerDrawer> {
                   },
                 ),
         ),
-        if (_error != null) ...<Widget>[
+        if (state.failed) ...<Widget>[
           const SizedBox(height: 8),
           Text(
             l10n.errorTitle,
@@ -255,7 +244,7 @@ class _ProducerDrawerState extends ConsumerState<ProducerDrawer> {
             icon: Icons.refresh_rounded,
             onActivate: _retry,
           ),
-        ] else if (_hasMore) ...<Widget>[
+        ] else if (state.hasMore) ...<Widget>[
           const SizedBox(height: 8),
           DetailPill(
             key: const ValueKey<String>('producer-load-more'),
@@ -263,7 +252,7 @@ class _ProducerDrawerState extends ConsumerState<ProducerDrawer> {
             icon: Icons.expand_more_rounded,
             onActivate: _loadMore,
           ),
-        ] else if (_loading) ...<Widget>[
+        ] else if (state.loading || state.loadingMore) ...<Widget>[
           const SizedBox(height: 8),
           Text(
             l10n.commonLoading,

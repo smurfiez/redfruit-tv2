@@ -51,6 +51,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get actionRelatedSeasons => 'Related Seasons';
 
   @override
+  String get actionRelatedWorks => 'More Like This';
+
+  @override
   String get actionProducerWorks => 'Producer Works';
 
   @override
@@ -188,8 +191,26 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String actionRelatedCount(int n) {
-    return 'Related ($n)';
+    return 'More Like This ($n)';
   }
+
+  @override
+  String detailSeasonNumber(int n) {
+    return 'Season $n';
+  }
+
+  @override
+  String homeFavoritedToast(String title) {
+    return 'Added to Favorites · $title';
+  }
+
+  @override
+  String homeUnfavoritedToast(String title) {
+    return 'Removed from Favorites · $title';
+  }
+
+  @override
+  String get discoverTagUnmatched => 'No filter for this tag — showing search';
 
   @override
   String get discoverFilters => 'Filters';

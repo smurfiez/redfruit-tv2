@@ -19,8 +19,10 @@ import '../../design/theme_tokens.dart';
 import '../../di.dart';
 import '../../l10n/app_localizations.dart';
 import 'detail_controller.dart';
+import 'detail_rails.dart';
 import 'episode_grid.dart';
 import 'producer_drawer.dart';
+import 'producer_works_controller.dart';
 import 'related_drawer.dart';
 
 /// One right-edge drawer; only one can be open at a time.
@@ -46,9 +48,11 @@ class _DetailScreenState extends ConsumerState<DetailScreen> {
     debugLabel: 'detail-drawer-scope',
   );
 
+  /// One node per tag pill, grown lazily because tags arrive with the detail.
+  final List<FocusNode> _tagNodes = <FocusNode>[];
+
   _DetailDrawer? _drawer;
   bool _titleFocused = false;
-  bool _synopsisFocused = false;
 
   @override
   void initState() {
@@ -67,6 +71,9 @@ class _DetailScreenState extends ConsumerState<DetailScreen> {
     _relatedNode.dispose();
     _producerNode.dispose();
     _drawerScopeNode.dispose();
+    for (final FocusNode node in _tagNodes) {
+      node.dispose();
+    }
     super.dispose();
   }
 
@@ -220,9 +227,8 @@ class _DetailScreenState extends ConsumerState<DetailScreen> {
           onKeyEvent: _onRouteKey,
           child: LayoutBuilder(
             builder: (BuildContext context, BoxConstraints constraints) {
-              final baseHero = math.max(340.0, constraints.maxHeight * 0.44);
-              final heroHeight =
-                  state.synopsisExpanded ? baseHero + 160 : baseHero;
+              // The synopsis is static, so the hero has exactly one height.
+              final heroHeight = math.max(340.0, constraints.maxHeight * 0.44);
               return Stack(
                 children: <Widget>[
                   Positioned.fill(
@@ -259,7 +265,7 @@ class _DetailScreenState extends ConsumerState<DetailScreen> {
             child: _buildHero(state, detail),
           ),
           Padding(
-            padding: const EdgeInsets.fromLTRB(24, 2, 24, 24),
+            padding: const EdgeInsets.fromLTRB(24, 2, 24, 8),
             child: EpisodeGrid(
               seriesId: widget.seriesId,
               episodes: detail.episodes,
@@ -269,9 +275,84 @@ class _DetailScreenState extends ConsumerState<DetailScreen> {
               showJumpToEpisode: true,
             ),
           ),
+          _buildRelatedSection(state),
+          if (detail.producer != null)
+            _ProducerRailSection(
+              producer: detail.producer!,
+              onViewAll: () => _openDrawer(_DetailDrawer.producer),
+            ),
         ],
       ),
     );
+  }
+
+  /// Related works as a poster rail; the paginated drawer stays the full list.
+  Widget _buildRelatedSection(DetailSnapshot state) {
+    final l10n = AppLocalizations.of(context);
+    final tokens = RedfruitTokens.of(context);
+    final works = state.relatedWorks;
+    if (works.isEmpty && !state.relatedFailed) {
+      return const SizedBox.shrink();
+    }
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Row(
+            children: <Widget>[
+              Text(
+                l10n.actionRelatedWorks,
+                style: TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w600,
+                  color: tokens.labelPrimary,
+                ),
+              ),
+              const SizedBox(width: 10),
+              DetailMetaPill(label: l10n.actionRelatedCount(state.relatedCount)),
+              const Spacer(),
+              DetailPill(
+                key: const ValueKey<String>('detail-related-view-all'),
+                label: l10n.discoverAll,
+                icon: Icons.view_list_rounded,
+                compact: true,
+                onActivate: () => _openDrawer(_DetailDrawer.related),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          if (state.relatedFailed)
+            DetailPill(
+              key: const ValueKey<String>('detail-related-retry'),
+              label: l10n.errorRetry,
+              icon: Icons.refresh_rounded,
+              compact: true,
+              onActivate: _reload,
+            ),
+          if (works.isNotEmpty)
+            DetailPosterRail(
+              keyPrefix: 'detail-related',
+              items: <DetailRailItem>[
+                for (final RelatedWorkDto work in works)
+                  DetailRailItem(
+                    id: work.series.id,
+                    title: work.series.title,
+                    coverUrl: work.series.coverUrl,
+                    badge: _relatedBadge(l10n, work),
+                    onSelect: () => context.push('/detail/${work.series.id}'),
+                  ),
+              ],
+            ),
+        ],
+      ),
+    );
+  }
+
+  String? _relatedBadge(AppLocalizations l10n, RelatedWorkDto work) {
+    if (work.upcoming) return l10n.detailUpcoming;
+    final season = work.seasonNumber;
+    return season == null ? null : l10n.detailSeasonNumber(season);
   }
 
   Widget _buildHero(DetailSnapshot state, SeriesDetailDto detail) {
@@ -299,7 +380,7 @@ class _DetailScreenState extends ConsumerState<DetailScreen> {
                       const SizedBox(height: 8),
                       _buildMetaPills(detail, tokens),
                       const SizedBox(height: 10),
-                      _buildSynopsis(state, detail, tokens),
+                      _buildSynopsis(detail, tokens),
                       const SizedBox(height: 12),
                       _buildActions(state, detail),
                     ],
@@ -381,93 +462,79 @@ class _DetailScreenState extends ConsumerState<DetailScreen> {
   Widget _buildMetaPills(SeriesDetailDto detail, RedfruitTokens tokens) {
     final l10n = AppLocalizations.of(context);
     final producer = detail.producer;
-    return Wrap(
-      spacing: 8,
-      runSpacing: 6,
-      crossAxisAlignment: WrapCrossAlignment.center,
-      children: <Widget>[
-        DetailMetaPill(label: detail.statusLabel),
-        DetailMetaPill(label: l10n.detailTotalEpisodes(detail.totalEpisodes)),
-        for (final tag in detail.tags) DetailMetaPill(label: tag),
-        if (producer != null)
-          DetailPill(
-            key: const ValueKey<String>('detail-producer'),
-            label: l10n.detailProducer(producer.name),
-            icon: Icons.apartment_outlined,
-            compact: true,
-            focusNode: _producerNode,
-            onActivate: () => _openDrawer(_DetailDrawer.producer),
-          ),
-      ],
+    return FocusTraversalGroup(
+      policy: WidgetOrderTraversalPolicy(),
+      child: Wrap(
+        spacing: 8,
+        runSpacing: 6,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: <Widget>[
+          DetailMetaPill(label: detail.statusLabel),
+          DetailMetaPill(label: l10n.detailTotalEpisodes(detail.totalEpisodes)),
+          for (int i = 0; i < detail.tags.length; i++)
+            DetailPill(
+              key: ValueKey<String>('detail-tag-$i'),
+              label: detail.tags[i],
+              compact: true,
+              focusNode: _tagNode(i),
+              onActivate: () {
+                final tag = Uri.encodeComponent(detail.tags[i]);
+                // `go` keeps the tab bar on Discover and Back inside the shell.
+                context.go('/discover?tag=$tag');
+              },
+            ),
+          if (producer != null)
+            DetailPill(
+              key: const ValueKey<String>('detail-producer'),
+              label: l10n.detailProducer(producer.name),
+              icon: Icons.apartment_outlined,
+              compact: true,
+              focusNode: _producerNode,
+              onActivate: () => _openDrawer(_DetailDrawer.producer),
+            ),
+        ],
+      ),
     );
   }
 
-  Widget _buildSynopsis(
-    DetailSnapshot state,
-    SeriesDetailDto detail,
-    RedfruitTokens tokens,
-  ) {
+  /// Grows one FocusNode per tag pill; disposed with the screen.
+  FocusNode _tagNode(int index) {
+    while (_tagNodes.length <= index) {
+      _tagNodes.add(
+        FocusNode(debugLabel: 'detail-tag-${_tagNodes.length}'),
+      );
+    }
+    return _tagNodes[index];
+  }
+
+  Widget _buildSynopsis(SeriesDetailDto detail, RedfruitTokens tokens) {
     final l10n = AppLocalizations.of(context);
-    final expanded = state.synopsisExpanded;
-    return Focus(
-      key: const ValueKey<String>('detail-synopsis'),
-      onKeyEvent: (FocusNode node, KeyEvent event) {
-        if (event is! KeyDownEvent) return KeyEventResult.ignored;
-        if (remoteActionFor(event.logicalKey) == RemoteAction.activate) {
-          ref
-              .read(detailControllerProvider(widget.seriesId).notifier)
-              .toggleSynopsis();
-          return KeyEventResult.handled;
-        }
-        return KeyEventResult.ignored;
-      },
-      onFocusChange: (bool focused) {
-        setState(() => _synopsisFocused = focused);
-        if (focused) ensureFocusVisible(context, alignment: 0.3);
-      },
-      child: GestureDetector(
-        onTap: () => ref
-            .read(detailControllerProvider(widget.seriesId).notifier)
-            .toggleSynopsis(),
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(12),
-            border: Border.all(
-              color: _synopsisFocused ? tokens.focusRim : Colors.transparent,
-              width: 2,
-            ),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
-            children: <Widget>[
-              Text(
-                l10n.detailSynopsis,
-                style: TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w600,
-                  letterSpacing: 0.6,
-                  color: _synopsisFocused
-                      ? tokens.labelPrimary
-                      : tokens.labelTertiary,
-                ),
-              ),
-              const SizedBox(height: 4),
-              Text(
-                detail.description,
-                maxLines: expanded ? null : 3,
-                overflow: expanded ? TextOverflow.visible : TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: 15,
-                  height: 1.3,
-                  color: tokens.labelSecondary,
-                ),
-              ),
-            ],
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: <Widget>[
+        Text(
+          l10n.detailSynopsis,
+          style: TextStyle(
+            fontSize: 13,
+            fontWeight: FontWeight.w600,
+            letterSpacing: 0.6,
+            color: tokens.labelTertiary,
           ),
         ),
-      ),
+        const SizedBox(height: 4),
+        Text(
+          detail.description,
+          key: const ValueKey<String>('detail-synopsis'),
+          maxLines: 3,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(
+            fontSize: 15,
+            height: 1.3,
+            color: tokens.labelSecondary,
+          ),
+        ),
+      ],
     );
   }
 
@@ -525,45 +592,151 @@ class _DetailScreenState extends ConsumerState<DetailScreen> {
   Widget _buildDrawerLayer(BoxConstraints constraints, DetailSnapshot state) {
     final producer = state.detail?.producer;
     final drawer = _drawer;
-    return Stack(
-      children: <Widget>[
-        Positioned.fill(
-          child: GestureDetector(
-            onTap: _closeDrawer,
-            child: const ColoredBox(color: Color(0x73000000)),
+    // A platform BACK must always peel the drawer first. `BackButtonListener`
+    // handles it before the route pops, so the detail route stays mounted; the
+    // enclosing PopScope remains the fallback path.
+    return BackButtonListener(
+      onBackButtonPressed: () async {
+        _closeDrawer();
+        return true;
+      },
+      child: Stack(
+        children: <Widget>[
+          Positioned.fill(
+            child: GestureDetector(
+              onTap: _closeDrawer,
+              child: const ColoredBox(color: Color(0x73000000)),
+            ),
           ),
-        ),
-        Positioned(
-          top: 12,
-          right: 12,
-          bottom: 12,
-          child: FocusScope(
-            node: _drawerScopeNode,
-            autofocus: true,
-            onKeyEvent: _onDrawerScopeKey,
-            child: FocusTraversalGroup(
-              policy: ReadingOrderTraversalPolicy(),
-              child: SizedBox(
-                width: math.min(460.0, constraints.maxWidth - 80),
-                child: switch (drawer) {
-                  _DetailDrawer.related => RelatedDrawer(
-                      seriesId: widget.seriesId,
-                      onClose: _closeDrawer,
-                    ),
-                  _DetailDrawer.producer => producer == null
-                      ? const SizedBox.shrink()
-                      : ProducerDrawer(
-                          producerId: producer.id,
-                          producerName: producer.name,
-                          onClose: _closeDrawer,
-                        ),
-                  null => const SizedBox.shrink(),
-                },
+          Positioned(
+            top: 12,
+            right: 12,
+            bottom: 12,
+            child: FocusScope(
+              node: _drawerScopeNode,
+              autofocus: true,
+              onKeyEvent: _onDrawerScopeKey,
+              child: FocusTraversalGroup(
+                policy: ReadingOrderTraversalPolicy(),
+                child: SizedBox(
+                  width: math.min(460.0, constraints.maxWidth - 80),
+                  child: switch (drawer) {
+                    _DetailDrawer.related => RelatedDrawer(
+                        seriesId: widget.seriesId,
+                        onClose: _closeDrawer,
+                      ),
+                    _DetailDrawer.producer => producer == null
+                        ? const SizedBox.shrink()
+                        : ProducerDrawer(
+                            producerId: producer.id,
+                            producerName: producer.name,
+                            onClose: _closeDrawer,
+                          ),
+                    null => const SizedBox.shrink(),
+                  },
+                ),
               ),
             ),
           ),
-        ),
-      ],
+        ],
+      ),
+    );
+  }
+}
+
+/// Producer row on the detail page: the live rail plus a "view all" pill that
+/// opens the paginated drawer over the same provider.
+class _ProducerRailSection extends ConsumerStatefulWidget {
+  const _ProducerRailSection({required this.producer, required this.onViewAll});
+
+  final ProducerInfoDto producer;
+  final VoidCallback onViewAll;
+
+  @override
+  ConsumerState<_ProducerRailSection> createState() =>
+      _ProducerRailSectionState();
+}
+
+class _ProducerRailSectionState extends ConsumerState<_ProducerRailSection> {
+  late final (String, String) _key = (
+    widget.producer.id,
+    widget.producer.name,
+  );
+
+  @override
+  void initState() {
+    super.initState();
+    // Page 1 is fetched once for both this rail and the drawer.
+    ref.read(producerWorksProvider(_key).notifier).load();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
+    final tokens = RedfruitTokens.of(context);
+    final state = ref.watch(producerWorksProvider(_key));
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(24, 0, 24, 24),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Row(
+            children: <Widget>[
+              Flexible(
+                child: Text(
+                  l10n.detailProducer(widget.producer.name),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w600,
+                    color: tokens.labelPrimary,
+                  ),
+                ),
+              ),
+              const Spacer(),
+              DetailPill(
+                key: const ValueKey<String>('detail-producer-view-all'),
+                label: l10n.discoverAll,
+                icon: Icons.view_list_rounded,
+                compact: true,
+                onActivate: widget.onViewAll,
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          if (state.failed && state.items.isEmpty)
+            DetailPill(
+              key: const ValueKey<String>('detail-producer-rail-retry'),
+              label: l10n.errorRetry,
+              icon: Icons.refresh_rounded,
+              compact: true,
+              onActivate: () =>
+                  ref.read(producerWorksProvider(_key).notifier).retry(),
+            )
+          else if (state.loading && state.items.isEmpty)
+            Text(
+              l10n.commonLoading,
+              style: TextStyle(fontSize: 13, color: tokens.labelTertiary),
+            )
+          else
+            DetailPosterRail(
+              keyPrefix: 'detail-producer',
+              items: <DetailRailItem>[
+                for (final SeriesCardDto work in state.items)
+                  DetailRailItem(
+                    id: work.id,
+                    title: work.title,
+                    coverUrl: work.coverUrl,
+                    badge: work.badge.isNotEmpty
+                        ? work.badge
+                        : (work.upcoming ? l10n.detailUpcoming : null),
+                    onSelect: () => context.push('/detail/${work.id}'),
+                  ),
+              ],
+            ),
+        ],
+      ),
     );
   }
 }

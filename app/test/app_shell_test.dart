@@ -48,6 +48,28 @@ void main() {
     return ProviderScope.containerOf(tester.element(find.byType(RedfruitApp)));
   }
 
+  /// Focus the Discover tab through the pill bar and wait for its first load.
+  Future<void> openDiscover(WidgetTester tester) async {
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.select);
+    await tester.pumpAndSettle();
+    expect(find.byType(DiscoverScreen), findsOneWidget);
+  }
+
+  /// Put D-pad focus on a poster card, out of the Discover header.
+  void focusDiscoverCard(WidgetTester tester, String id) {
+    final Finder focus = find
+        .descendant(
+          of: find.byKey(ValueKey<String>('discover-card-$id')),
+          matching: find.byType(Focus),
+        )
+        .first;
+    tester.widget<Focus>(focus).focusNode!.requestFocus();
+  }
+
   testWidgets('starts on /home with the five primary tabs', (tester) async {
     await pumpApp(tester);
 
@@ -369,5 +391,49 @@ void main() {
       findsOneWidget,
     );
     expect(pops, isEmpty, reason: 'Stale exit window must not quit the app');
+  });
+
+  testWidgets('back on discover with grid focus keeps the tab and returns focus', (
+    tester,
+  ) async {
+    await pumpApp(tester);
+    final pops = capturePlatformPops(tester);
+    await openDiscover(tester);
+
+    focusDiscoverCard(tester, 's1');
+    await tester.pumpAndSettle();
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+
+    // Discover consumes the press: it scrolls up and returns focus to the rail.
+    expect(find.byType(DiscoverScreen), findsOneWidget);
+    expect(find.byType(HomeScreen), findsNothing);
+    final FocusNode? primary = tester.binding.focusManager.primaryFocus;
+    expect(primary?.debugLabel, startsWith('discover-genre'));
+    expect(pops, isEmpty, reason: 'Consumed Back must not leave the app');
+
+    // Now that the header owns focus, the next Back returns Home.
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(find.byType(HomeScreen), findsOneWidget);
+    expect(find.byType(DiscoverScreen), findsNothing);
+    expect(pops, isEmpty);
+  });
+
+  testWidgets('back on discover with header focus returns home', (
+    tester,
+  ) async {
+    await pumpApp(tester);
+    final pops = capturePlatformPops(tester);
+    await openDiscover(tester);
+
+    // The genre rail autofocuses, so the header already owns focus.
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+
+    expect(find.byType(HomeScreen), findsOneWidget);
+    expect(find.byType(DiscoverScreen), findsNothing);
+    expect(pops, isEmpty, reason: 'Back on a tab must not exit the app');
   });
 }

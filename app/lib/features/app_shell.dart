@@ -20,11 +20,17 @@ class AppShellFocus extends InheritedWidget {
     super.key,
     required this.focusNavBar,
     required this.registerContentFocus,
+    required this.registerBackHandler,
     required super.child,
   });
 
   final VoidCallback focusNavBar;
   final void Function(FocusNode? node) registerContentFocus;
+
+  /// Lets the focused tab consume Back. Returning `true` means the screen
+  /// handled it (e.g. Discover scrolls to its header) and the shell must not
+  /// leave the tab.
+  final void Function(bool Function()? handler) registerBackHandler;
 
   static AppShellFocus? maybeOf(BuildContext context) =>
       context.getInheritedWidgetOfExactType<AppShellFocus>();
@@ -49,6 +55,7 @@ class _AppShellState extends State<AppShell> {
     debugLabel: 'shell-content-scope',
   );
   FocusNode? _contentFocusNode;
+  bool Function()? _contentBackHandler;
 
   DateTime? _lastBackAt;
   bool _showExitHint = false;
@@ -99,6 +106,9 @@ class _AppShellState extends State<AppShell> {
       return;
     }
     _lastBackWasKey = fromKey;
+    // A screen inside the tab gets the first chance to consume Back; Discover
+    // uses it to scroll back to its header before the tab is left.
+    if (_contentBackHandler?.call() ?? false) return;
     final now = DateTime.now();
     if (widget.currentPath != '/home') {
       _resetExitHint();
@@ -128,6 +138,10 @@ class _AppShellState extends State<AppShell> {
 
   void _registerContentFocus(FocusNode? node) {
     _contentFocusNode = node;
+  }
+
+  void _registerBackHandler(bool Function()? handler) {
+    _contentBackHandler = handler;
   }
 
   void _focusContent() {
@@ -185,6 +199,7 @@ class _AppShellState extends State<AppShell> {
       child: AppShellFocus(
         focusNavBar: _focusNavBar,
         registerContentFocus: _registerContentFocus,
+        registerBackHandler: _registerBackHandler,
         child: Scaffold(
           body: Focus(
             skipTraversal: true,

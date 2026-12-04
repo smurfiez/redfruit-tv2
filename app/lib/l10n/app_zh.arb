@@ -20,6 +20,7 @@
   "actionJumpToEpisode": "跳转剧集",
   "actionFavorite": "收藏",
   "actionRelatedSeasons": "相关剧集",
+  "actionRelatedWorks": "相关推荐",
   "actionProducerWorks": "出品方作品",
   "actionViewFullTitle": "查看完整标题",
   "actionScanToSearch": "用手机扫码搜索",
@@ -65,7 +66,7 @@
   "homePlayEp1": "播放第 1 集",
   "homeUnfavorite": "取消收藏",
   "homeLoadingNextBatch": "正在加载下一批剧集…",
-  "actionRelatedCount": "相关剧集（{n}）",
+  "actionRelatedCount": "相关推荐（{n}）",
   "@actionRelatedCount": {
     "placeholders": {
       "n": {
@@ -73,6 +74,31 @@
       }
     }
   },
+  "detailSeasonNumber": "第 {n} 季",
+  "@detailSeasonNumber": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "homeFavoritedToast": "已收藏 · {title}",
+  "@homeFavoritedToast": {
+    "placeholders": {
+      "title": {
+        "type": "String"
+      }
+    }
+  },
+  "homeUnfavoritedToast": "已取消收藏 · {title}",
+  "@homeUnfavoritedToast": {
+    "placeholders": {
+      "title": {
+        "type": "String"
+      }
+    }
+  },
+  "discoverTagUnmatched": "该标签暂无筛选，已转到搜索",
   "discoverFilters": "筛选",
   "discoverAll": "全部",
   "discoverHideFilters": "收起筛选",

@@ -10,6 +10,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../core/bridge.dart';
+import '../../core/favorites.dart';
 import '../../core/focus/remote_key_handler.dart';
 import '../../core/player/player_controller.dart';
 import '../../core/player/player_factory.dart';
@@ -30,6 +31,8 @@ class HomeScreen extends ConsumerStatefulWidget {
 }
 
 class _HomeScreenState extends ConsumerState<HomeScreen> {
+  static const Duration _favoriteToastDuration = Duration(milliseconds: 1800);
+
   late final HomeController _controller;
   final FocusNode _heroNode = FocusNode(debugLabel: 'home-hero');
   final FocusNode _retryNode = FocusNode(debugLabel: 'home-retry');
@@ -42,6 +45,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   bool _heroFocused = false;
   bool _hasFocusedOnce = false;
   int? _lastIndex;
+  String? _favoriteToast;
+  Timer? _favoriteToastTimer;
 
   @override
   void initState() {
@@ -87,6 +92,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
 
   @override
   void dispose() {
+    _favoriteToastTimer?.cancel();
     _routerDelegate?.removeListener(_onRouteChanged);
     _routerDelegate = null;
     _shellFocus?.registerContentFocus(null);
@@ -109,9 +115,17 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     if (state.status != HomeFeedStatus.ready) return;
     final indexChanged = state.index != _lastIndex;
     _lastIndex = state.index;
+    if (indexChanged) _clearFavoriteToast();
     if (!_hasFocusedOnce || (indexChanged && _heroFocused)) {
       _requestHeroFocus();
     }
+  }
+
+  void _clearFavoriteToast() {
+    _favoriteToastTimer?.cancel();
+    _favoriteToastTimer = null;
+    if (_favoriteToast == null) return;
+    setState(() => _favoriteToast = null);
   }
 
   void _requestHeroFocus() {
@@ -149,6 +163,26 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
 
   void _onHeroActivate() => _openPrimary();
 
+  /// Favourites the focused drama and reports the persisted outcome.
+  Future<void> _toggleFavorite(SeriesCardDto card) async {
+    await ref.read(favoritesProvider.notifier).toggle(card);
+    if (!mounted || _disposing) return;
+    // Read after the awaited write so a rolled-back optimistic update reports
+    // the true state.
+    final favorited = ref.read(favoritesProvider).contains(card.id);
+    final l10n = AppLocalizations.of(context);
+    final message = favorited
+        ? l10n.homeFavoritedToast(card.title)
+        : l10n.homeUnfavoritedToast(card.title);
+    _favoriteToastTimer?.cancel();
+    setState(() => _favoriteToast = message);
+    _favoriteToastTimer = Timer(_favoriteToastDuration, () {
+      _favoriteToastTimer = null;
+      if (!mounted || _disposing) return;
+      setState(() => _favoriteToast = null);
+    });
+  }
+
   // ---------------------------------------------------------------------------
   // Build
   // ---------------------------------------------------------------------------
@@ -161,6 +195,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     final state = ref.watch(homeControllerProvider);
     final player = ref.watch(playerControllerProvider);
     final settings = ref.watch(settingsProvider);
+    final favorites = ref.watch(favoritesProvider);
     final tokens = RedfruitTokens.of(context);
     final l10n = AppLocalizations.of(context);
 
@@ -171,7 +206,15 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         children: <Widget>[
           _HomeBackdrop(card: state.current, tokens: tokens),
           SafeArea(
-            child: _body(context, state, player, settings, tokens, l10n),
+            child: _body(
+              context,
+              state,
+              player,
+              settings,
+              tokens,
+              l10n,
+              favorites,
+            ),
           ),
         ],
       ),
@@ -185,6 +228,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     AppSettings settings,
     RedfruitTokens tokens,
     AppLocalizations l10n,
+    Set<String> favorites,
   ) {
     if (state.items.isEmpty) {
       if (state.status == HomeFeedStatus.error) {
@@ -230,6 +274,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                       settings,
                       heroWidth: heroWidth,
                       heroHeight: heroHeight,
+                      favorites: favorites,
                     ),
                   );
                 },
@@ -254,6 +299,20 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               ),
             ),
           ),
+        if (_favoriteToast != null)
+          Positioned(
+            left: 0,
+            right: 0,
+            bottom: 36,
+            child: IgnorePointer(
+              child: Center(
+                child: _FavoriteToast(
+                  key: const ValueKey<String>('home-favorite-toast'),
+                  label: _favoriteToast!,
+                ),
+              ),
+            ),
+          ),
       ],
     );
   }
@@ -265,6 +324,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     AppSettings settings, {
     required double heroWidth,
     required double heroHeight,
+    required Set<String> favorites,
   }) {
     final card = state.current;
     if (card == null) return const SizedBox.shrink();
@@ -315,11 +375,13 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                   state.previewOpened &&
                   state.playerState == PlayerLifecycle.playing,
               showPlayHint: !state.previewOpened && !settings.homeAutoPlay,
+              favorited: favorites.contains(card.id),
               focusNode: _heroNode,
               onLeft: _controller.previousDrama,
               onRight: _controller.nextDrama,
               onDown: () => unawaited(_controller.refreshFeed()),
               onActivate: _onHeroActivate,
+              onLongPress: () => unawaited(_toggleFavorite(card)),
               onUp: () => AppShellFocus.maybeOf(context)?.focusNavBar(),
               onFocusChange: (focused) => _heroFocused = focused,
             ),
@@ -361,11 +423,7 @@ class _RefreshLoaderBanner extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         children: <Widget>[
           if (disableAnimations)
-            Icon(
-              Icons.refresh_rounded,
-              size: 18,
-              color: tokens.accent,
-            )
+            Icon(Icons.refresh_rounded, size: 18, color: tokens.accent)
           else
             SizedBox(
               width: 18,
@@ -375,6 +433,38 @@ class _RefreshLoaderBanner extends StatelessWidget {
                 color: tokens.accent,
               ),
             ),
+          const SizedBox(width: 10),
+          Text(
+            label,
+            style: TextStyle(
+              fontSize: 15,
+              fontWeight: FontWeight.w600,
+              color: tokens.labelPrimary,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Transient glass banner shown after a long-press favourite toggle. Wrapped in
+/// `IgnorePointer` by the caller so it never steals touch or focus.
+class _FavoriteToast extends StatelessWidget {
+  const _FavoriteToast({super.key, required this.label});
+
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = RedfruitTokens.of(context);
+    return LiquidGlassSurface(
+      borderRadius: const BorderRadius.all(Radius.circular(24)),
+      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          Icon(Icons.favorite_border_rounded, size: 18, color: tokens.accent),
           const SizedBox(width: 10),
           Text(
             label,

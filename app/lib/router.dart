@@ -30,8 +30,8 @@ import 'features/search/search_screen.dart';
 import 'features/settings/settings_screen.dart';
 
 /// One primary tab inside the pill navigation.
-GoRoute _tab(String path, Widget Function() build) {
-  return GoRoute(path: path, builder: (context, state) => build());
+GoRoute _tab(String path, Widget Function(GoRouterState state) build) {
+  return GoRoute(path: path, builder: (context, state) => build(state));
 }
 
 /// One phone tab inside the IndexedStack shell.
@@ -58,9 +58,14 @@ GoRouter _tvRouter() {
         builder: (context, state, child) =>
             AppShell(currentPath: state.uri.path, child: child),
         routes: <RouteBase>[
-          _tab('/home', () => const HomeScreen()),
-          _tab('/discover', () => const DiscoverScreen()),
-          _tab('/rankings', () => const RankingScreen()),
+          _tab('/home', (state) => const HomeScreen()),
+          _tab(
+            '/discover',
+            (state) => DiscoverScreen(
+              initialTag: state.uri.queryParameters['tag'],
+            ),
+          ),
+          _tab('/rankings', (state) => const RankingScreen()),
           GoRoute(
             path: '/search',
             builder: (context, state) => SearchScreen(
@@ -68,9 +73,9 @@ GoRouter _tvRouter() {
               searchSeq: state.uri.queryParameters['seq'],
             ),
           ),
-          _tab('/library', () => const LibraryScreen()),
-          _tab('/account', () => const AccountScreen()),
-          _tab('/settings', () => const SettingsScreen()),
+          _tab('/library', (state) => const LibraryScreen()),
+          _tab('/account', (state) => const AccountScreen()),
+          _tab('/settings', (state) => const SettingsScreen()),
         ],
       ),
       GoRoute(

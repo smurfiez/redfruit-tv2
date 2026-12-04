@@ -176,6 +176,12 @@ abstract class AppLocalizations {
   /// **'相关剧集'**
   String get actionRelatedSeasons;
 
+  /// No description provided for @actionRelatedWorks.
+  ///
+  /// In zh, this message translates to:
+  /// **'相关推荐'**
+  String get actionRelatedWorks;
+
   /// No description provided for @actionProducerWorks.
   ///
   /// In zh, this message translates to:
@@ -449,8 +455,32 @@ abstract class AppLocalizations {
   /// No description provided for @actionRelatedCount.
   ///
   /// In zh, this message translates to:
-  /// **'相关剧集（{n}）'**
+  /// **'相关推荐（{n}）'**
   String actionRelatedCount(int n);
+
+  /// No description provided for @detailSeasonNumber.
+  ///
+  /// In zh, this message translates to:
+  /// **'第 {n} 季'**
+  String detailSeasonNumber(int n);
+
+  /// No description provided for @homeFavoritedToast.
+  ///
+  /// In zh, this message translates to:
+  /// **'已收藏 · {title}'**
+  String homeFavoritedToast(String title);
+
+  /// No description provided for @homeUnfavoritedToast.
+  ///
+  /// In zh, this message translates to:
+  /// **'已取消收藏 · {title}'**
+  String homeUnfavoritedToast(String title);
+
+  /// No description provided for @discoverTagUnmatched.
+  ///
+  /// In zh, this message translates to:
+  /// **'该标签暂无筛选，已转到搜索'**
+  String get discoverTagUnmatched;
 
   /// No description provided for @discoverFilters.
   ///

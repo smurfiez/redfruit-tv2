@@ -51,6 +51,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get actionRelatedSeasons => '相关剧集';
 
   @override
+  String get actionRelatedWorks => '相关推荐';
+
+  @override
   String get actionProducerWorks => '出品方作品';
 
   @override
@@ -187,8 +190,26 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String actionRelatedCount(int n) {
-    return '相关剧集（$n）';
+    return '相关推荐（$n）';
   }
+
+  @override
+  String detailSeasonNumber(int n) {
+    return '第 $n 季';
+  }
+
+  @override
+  String homeFavoritedToast(String title) {
+    return '已收藏 · $title';
+  }
+
+  @override
+  String homeUnfavoritedToast(String title) {
+    return '已取消收藏 · $title';
+  }
+
+  @override
+  String get discoverTagUnmatched => '该标签暂无筛选，已转到搜索';
 
   @override
   String get discoverFilters => '筛选';

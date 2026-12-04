@@ -28,6 +28,7 @@ class DiscoverState {
     this.loadingMore = false,
     this.loadMoreFailed = false,
     this.errorMessage,
+    this.unmatchedTag,
   });
 
   /// Server-defined selector rows, in upstream order. `genre` is the top bar,
@@ -49,6 +50,10 @@ class DiscoverState {
   final bool loadingMore;
   final bool loadMoreFailed;
   final String? errorMessage;
+
+  /// A deep-linked tag (`/discover?tag=…`) that matches no filter option.
+  /// The screen turns this into a `/search?q=` fallback.
+  final String? unmatchedTag;
 
   /// The content-type row that owns the top chip bar.
   DiscoverFilterGroupDto? get genreGroup {
@@ -112,6 +117,8 @@ class DiscoverState {
     bool? loadMoreFailed,
     String? errorMessage,
     bool clearError = false,
+    String? unmatchedTag,
+    bool clearUnmatchedTag = false,
   }) {
     return DiscoverState(
       groups: groups ?? this.groups,
@@ -127,6 +134,8 @@ class DiscoverState {
       loadingMore: loadingMore ?? this.loadingMore,
       loadMoreFailed: loadMoreFailed ?? this.loadMoreFailed,
       errorMessage: clearError ? null : (errorMessage ?? this.errorMessage),
+      unmatchedTag:
+          clearUnmatchedTag ? null : (unmatchedTag ?? this.unmatchedTag),
     );
   }
 
@@ -144,7 +153,8 @@ class DiscoverState {
           other.status == status &&
           other.loadingMore == loadingMore &&
           other.loadMoreFailed == loadMoreFailed &&
-          other.errorMessage == errorMessage;
+          other.errorMessage == errorMessage &&
+          other.unmatchedTag == unmatchedTag;
 
   @override
   int get hashCode => Object.hash(
@@ -159,6 +169,7 @@ class DiscoverState {
         loadingMore,
         loadMoreFailed,
         errorMessage,
+        unmatchedTag,
       );
 }
 
@@ -300,6 +311,55 @@ class DiscoverController extends StateNotifier<DiscoverState> {
         clearError: true,
       ),
     );
+    _resolvePendingTag();
+  }
+
+  /// Group types a deep-linked tag may match, most specific first.
+  static const List<String> tagGroupPriority = <String>[
+    'genre',
+    'category_dim_theme',
+    'category_dim_role',
+    'category_dim_epoch',
+    'gender',
+    'online_time',
+    'creation_status',
+  ];
+
+  String? _pendingTag;
+
+  /// Remembers a deep-linked tag; resolved as soon as the filter taxonomy is
+  /// known. Explains the one loading frame before a tag selects a filter.
+  void applyTag(String? label) {
+    final tag = label?.trim();
+    if (tag == null || tag.isEmpty) return;
+    _pendingTag = tag;
+    _resolvePendingTag();
+  }
+
+  /// Selects the filter whose option label equals the pending tag, matching in
+  /// [_tagGroupPriority] order. A miss leaves selections alone and publishes
+  /// [DiscoverState.unmatchedTag] so the screen can fall back to search.
+  void _resolvePendingTag() {
+    final tag = _pendingTag;
+    if (_disposed || tag == null) return;
+    if (state.groups.isEmpty) return;
+    final needle = tag.toLowerCase();
+    for (final String groupType in tagGroupPriority) {
+      for (final DiscoverFilterGroupDto group in state.groups) {
+        if (group.groupType != groupType) continue;
+        for (final DiscoverFilterOptionDto option in group.options) {
+          if (option.label.trim().toLowerCase() != needle) continue;
+          _pendingTag = null;
+          if (state.unmatchedTag != null) {
+            _publish(state.copyWith(clearUnmatchedTag: true));
+          }
+          unawaited(selectFilter(group.groupType, option.id));
+          return;
+        }
+      }
+    }
+    _pendingTag = null;
+    _publish(state.copyWith(unmatchedTag: tag));
   }
 
   /// Picks an option (or `null` for "all") in one filter row.
@@ -388,6 +448,7 @@ class DiscoverController extends StateNotifier<DiscoverState> {
           status: DiscoverStatus.ready,
         ),
       );
+      _resolvePendingTag();
     } catch (error) {
       if (_disposed || generation != _generation) return;
       _publish(

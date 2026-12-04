@@ -15,11 +15,16 @@ import '../../core/focus/tv_focus_scope.dart';
 import '../../design/theme_tokens.dart';
 import '../../design/tv_focus_card.dart';
 import '../../l10n/app_localizations.dart';
+import '../app_shell.dart';
 import 'discover_controller.dart';
 
 /// The Discover tab: browse server-defined filters over a poster grid.
 class DiscoverScreen extends ConsumerStatefulWidget {
-  const DiscoverScreen({super.key});
+  const DiscoverScreen({super.key, this.initialTag});
+
+  /// A detail-page tag deep link (`/discover?tag=…`); applied once the filter
+  /// taxonomy is known and turned into a search when no row matches.
+  final String? initialTag;
 
   @override
   ConsumerState<DiscoverScreen> createState() => _DiscoverScreenState();
@@ -29,7 +34,31 @@ class _DiscoverScreenState extends ConsumerState<DiscoverScreen> {
   late final DiscoverController _controller;
   final List<FocusNode> _genreNodes = <FocusNode>[];
   final ScrollController _gridScrollController = ScrollController();
+
+  /// Ancestor of the genre rail and the action chips, so Back can tell whether
+  /// the header already owns focus.
+  final FocusNode _headerNode = FocusNode(
+    debugLabel: 'discover-header',
+    skipTraversal: true,
+  );
+  final FocusNode _filtersToggleNode = FocusNode(
+    debugLabel: 'discover-filters-toggle',
+  );
+  final FocusNode _resetNode = FocusNode(debugLabel: 'discover-reset');
+  final FocusNode _refreshNode = FocusNode(debugLabel: 'discover-refresh');
+
+  /// Measures the chrome above the grid so the short-page check keeps the same
+  /// 200 px slack it had when the grid owned the whole viewport.
+  final GlobalKey _headerKey = GlobalKey(debugLabel: 'discover-header-size');
+  final GlobalKey _panelKey = GlobalKey(debugLabel: 'discover-panel-size');
+  final GlobalKey _summaryKey = GlobalKey(debugLabel: 'discover-summary-size');
+
+  AppShellFocus? _shellFocus;
   bool _disposing = false;
+
+  /// Trimmed deep-linked tag while its filter selection is still settling.
+  String? _tag;
+  bool _tagHandled = false;
 
   @override
   void initState() {
@@ -37,11 +66,33 @@ class _DiscoverScreenState extends ConsumerState<DiscoverScreen> {
     _controller = ref.read(discoverControllerProvider.notifier);
     _gridScrollController.addListener(_onGridScroll);
     _controller.attach();
+    final tag = widget.initialTag?.trim();
+    _tag = (tag == null || tag.isEmpty) ? null : tag;
+    _controller.applyTag(_tag);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _shellFocus = AppShellFocus.maybeOf(context);
+    _shellFocus?.registerBackHandler(_handleBack);
+  }
+
+  @override
+  void didUpdateWidget(DiscoverScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.initialTag != widget.initialTag) {
+      final tag = widget.initialTag?.trim();
+      _tag = (tag == null || tag.isEmpty) ? null : tag;
+      _tagHandled = false;
+      _controller.applyTag(_tag);
+    }
   }
 
   @override
   void dispose() {
     _disposing = true;
+    _shellFocus?.registerBackHandler(null);
     _gridScrollController.removeListener(_onGridScroll);
     _gridScrollController.dispose();
     _controller.detach();
@@ -49,7 +100,40 @@ class _DiscoverScreenState extends ConsumerState<DiscoverScreen> {
       node.dispose();
     }
     _genreNodes.clear();
+    _headerNode.dispose();
+    _filtersToggleNode.dispose();
+    _resetNode.dispose();
+    _refreshNode.dispose();
     super.dispose();
+  }
+
+  /// Back inside the tab returns to the header before the shell can leave it.
+  bool _handleBack() {
+    if (_disposing) return false;
+    final offset = _gridScrollController.hasClients
+        ? _gridScrollController.offset
+        : 0.0;
+    if (offset <= 8 && _isHeaderFocused()) return false;
+    _resetGridScroll();
+    final state = ref.read(discoverControllerProvider);
+    final selected = state.selectedOption('genre');
+    final options =
+        state.genreGroup?.options ?? const <DiscoverFilterOptionDto>[];
+    var index = 0;
+    if (selected != null) {
+      final at = options.indexWhere(
+        (DiscoverFilterOptionDto option) => option.id == selected,
+      );
+      if (at >= 0) index = at + 1;
+    }
+    _genreNode(index).requestFocus();
+    return true;
+  }
+
+  bool _isHeaderFocused() {
+    final primary = FocusManager.instance.primaryFocus;
+    if (primary == null) return false;
+    return primary == _headerNode || primary.ancestors.contains(_headerNode);
   }
 
   void _onGridScroll() {
@@ -78,11 +162,16 @@ class _DiscoverScreenState extends ConsumerState<DiscoverScreen> {
     return _genreNodes[index];
   }
 
-  void _moveGenre(int from, int delta) {
-    final target = from + delta;
-    final count = (ref.read(discoverControllerProvider).genreGroup?.options.length ?? 0) + 1;
-    if (_disposing || target < 0 || target >= count) return;
-    _genreNode(target).requestFocus();
+  /// Index of the right-most genre chip (`All` plus every genre option).
+  int _lastGenreIndex(DiscoverState state) =>
+      (state.genreGroup?.options.length ?? 0);
+
+  /// Moves focus to an explicit target; a missing target is a no-op and lets
+  /// the caller report the arrow as unhandled.
+  void _moveGenre(FocusNode? target) {
+    if (_disposing) return;
+    if (target == null || !target.canRequestFocus) return;
+    target.requestFocus();
   }
 
   void _selectFilter(String groupType, String? optionId) {
@@ -90,23 +179,96 @@ class _DiscoverScreenState extends ConsumerState<DiscoverScreen> {
     unawaited(_controller.selectFilter(groupType, optionId));
   }
 
+  /// Turns a pending tag into the matching filter selection, or routes the miss
+  /// to search. Runs once per deep link, after the taxonomy is known.
+  void _handleDeepLinkTag(DiscoverState state) {
+    final tag = _tag;
+    if (tag == null || _tagHandled) return;
+    if (state.groups.isEmpty || state.status == DiscoverStatus.loading) return;
+    if (state.unmatchedTag == tag) {
+      _tagHandled = true;
+      final query = Uri.encodeQueryComponent(tag);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (_disposing || !mounted) return;
+        context.go('/search?q=$query');
+      });
+      return;
+    }
+    final group = _tagGroupOf(state, tag);
+    if (group == null) return;
+    _tagHandled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_disposing) return;
+      if (group == 'genre') {
+        final index = _genreOptionIndex(state, tag);
+        if (index >= 0) {
+          _genreNode(index + 1).requestFocus();
+          return;
+        }
+      }
+      _filtersToggleNode.requestFocus();
+    });
+  }
+
+  String? _tagGroupOf(DiscoverState state, String tag) {
+    final needle = tag.toLowerCase();
+    for (final String groupType in DiscoverController.tagGroupPriority) {
+      for (final DiscoverFilterGroupDto group in state.groups) {
+        if (group.groupType != groupType) continue;
+        for (final DiscoverFilterOptionDto option in group.options) {
+          if (option.label.trim().toLowerCase() == needle) return groupType;
+        }
+      }
+    }
+    return null;
+  }
+
+  int _genreOptionIndex(DiscoverState state, String tag) {
+    final options =
+        state.genreGroup?.options ?? const <DiscoverFilterOptionDto>[];
+    final needle = tag.toLowerCase();
+    for (var index = 0; index < options.length; index++) {
+      if (options[index].label.trim().toLowerCase() == needle) return index;
+    }
+    return -1;
+  }
+
   @override
   Widget build(BuildContext context) {
     final state = ref.watch(discoverControllerProvider);
     final tokens = RedfruitTokens.of(context);
     final l10n = AppLocalizations.of(context);
+    _handleDeepLinkTag(state);
+    // Reset only exists while filters are active; never strand focus when the
+    // focused chip disappears.
+    if (!state.hasActiveFilters && _resetNode.hasFocus) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!_disposing && mounted) _filtersToggleNode.requestFocus();
+      });
+    }
 
     return Scaffold(
       backgroundColor: tokens.bgBase,
       body: SafeArea(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: <Widget>[
-            _headerBar(context, state, l10n),
-            _filterPanel(context, state, l10n),
-            _summaryStrip(context, state, l10n),
-            Expanded(child: _grid(context, state, l10n)),
-          ],
+        child: LayoutBuilder(
+          builder: (BuildContext context, BoxConstraints constraints) {
+            return CustomScrollView(
+              controller: _gridScrollController,
+              slivers: <Widget>[
+                // The whole header band scrolls away with the grid; only the
+                // pill navigation floats (owned by the shell).
+                SliverToBoxAdapter(child: _headerBar(context, state, l10n)),
+                SliverToBoxAdapter(child: _filterPanel(context, state, l10n)),
+                SliverToBoxAdapter(child: _summaryStrip(context, state, l10n)),
+                ..._gridSlivers(
+                  context,
+                  state,
+                  l10n,
+                  width: constraints.maxWidth,
+                ),
+              ],
+            );
+          },
         ),
       ),
     );
@@ -118,15 +280,21 @@ class _DiscoverScreenState extends ConsumerState<DiscoverScreen> {
     DiscoverState state,
     AppLocalizations l10n,
   ) {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(18, 10, 18, 2),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.center,
-        children: <Widget>[
-          Expanded(child: _genreBar(context, state, l10n)),
-          const SizedBox(width: 12),
-          _actions(state, l10n),
-        ],
+    return Focus(
+      focusNode: _headerNode,
+      canRequestFocus: false,
+      skipTraversal: true,
+      child: Padding(
+        key: _headerKey,
+        padding: const EdgeInsets.fromLTRB(18, 10, 18, 2),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: <Widget>[
+            Expanded(child: _genreBar(context, state, l10n)),
+            const SizedBox(width: 12),
+            _actions(state, l10n),
+          ],
+        ),
       ),
     );
   }
@@ -137,6 +305,7 @@ class _DiscoverScreenState extends ConsumerState<DiscoverScreen> {
     AppLocalizations l10n,
   ) {
     final options = state.genreGroup?.options ?? const <DiscoverFilterOptionDto>[];
+    final lastIndex = options.length;
     return SizedBox(
       height: 54,
       child: SingleChildScrollView(
@@ -150,7 +319,9 @@ class _DiscoverScreenState extends ConsumerState<DiscoverScreen> {
               autofocus: state.selectedOption('genre') == null,
               focusNode: _genreNode(0),
               onSelect: () => _selectFilter('genre', null),
-              onMoveRight: () => _moveGenre(0, 1),
+              onMoveRight: () => _moveGenre(
+                lastIndex > 0 ? _genreNode(1) : _filtersToggleNode,
+              ),
             ),
             for (var index = 0; index < options.length; index++)
               Padding(
@@ -164,8 +335,12 @@ class _DiscoverScreenState extends ConsumerState<DiscoverScreen> {
                   focusNode: _genreNode(index + 1),
                   onSelect: () =>
                       _selectFilter('genre', options[index].id),
-                  onMoveLeft: () => _moveGenre(index + 1, -1),
-                  onMoveRight: () => _moveGenre(index + 1, 1),
+                  onMoveLeft: () => _moveGenre(_genreNode(index)),
+                  onMoveRight: () => _moveGenre(
+                    index + 2 <= lastIndex
+                        ? _genreNode(index + 2)
+                        : _filtersToggleNode,
+                  ),
                 ),
               ),
           ],
@@ -175,6 +350,7 @@ class _DiscoverScreenState extends ConsumerState<DiscoverScreen> {
   }
 
   Widget _actions(DiscoverState state, AppLocalizations l10n) {
+    final hasReset = state.hasActiveFilters;
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: <Widget>[
@@ -188,9 +364,15 @@ class _DiscoverScreenState extends ConsumerState<DiscoverScreen> {
               : Icons.tune_rounded,
           selected: state.filtersExpanded,
           compact: true,
+          focusNode: _filtersToggleNode,
           onSelect: _controller.toggleFilters,
+          onMoveLeft: () => _moveGenre(
+            _genreNode(_lastGenreIndex(state)),
+          ),
+          onMoveRight: () =>
+              _moveGenre(hasReset ? _resetNode : _refreshNode),
         ),
-        if (state.hasActiveFilters)
+        if (hasReset)
           Padding(
             padding: const EdgeInsets.only(left: 8),
             child: _TvChip(
@@ -199,10 +381,13 @@ class _DiscoverScreenState extends ConsumerState<DiscoverScreen> {
               icon: Icons.restart_alt_rounded,
               selected: false,
               compact: true,
+              focusNode: _resetNode,
               onSelect: () {
                 _resetGridScroll();
                 unawaited(_controller.resetFilters());
               },
+              onMoveLeft: () => _moveGenre(_filtersToggleNode),
+              onMoveRight: () => _moveGenre(_refreshNode),
             ),
           ),
         Padding(
@@ -213,7 +398,10 @@ class _DiscoverScreenState extends ConsumerState<DiscoverScreen> {
             icon: Icons.refresh_rounded,
             selected: false,
             compact: true,
+            focusNode: _refreshNode,
             onSelect: _controller.refresh,
+            onMoveLeft: () =>
+                _moveGenre(hasReset ? _resetNode : _filtersToggleNode),
           ),
         ),
       ],
@@ -233,6 +421,7 @@ class _DiscoverScreenState extends ConsumerState<DiscoverScreen> {
     final viewportHeight = MediaQuery.sizeOf(context).height;
     final maxHeight = math.min(260.0, viewportHeight * 0.42);
     return Padding(
+      key: _panelKey,
       padding: const EdgeInsets.fromLTRB(18, 6, 18, 2),
       child: ConstrainedBox(
         constraints: BoxConstraints(maxHeight: maxHeight),
@@ -314,6 +503,7 @@ class _DiscoverScreenState extends ConsumerState<DiscoverScreen> {
     AppLocalizations l10n,
   ) {
     return Padding(
+      key: _summaryKey,
       padding: const EdgeInsets.fromLTRB(20, 2, 20, 2),
       child: Text(
         '${state.summaryText(l10n.discoverAll)}  ·  ${state.items.length}',
@@ -328,40 +518,110 @@ class _DiscoverScreenState extends ConsumerState<DiscoverScreen> {
     );
   }
 
-  Widget _grid(
+  /// The poster grid as slivers: one sliver per state, so the header above it
+  /// stays part of the same scroll position.
+  List<Widget> _gridSlivers(
+    BuildContext context,
+    DiscoverState state,
+    AppLocalizations l10n, {
+    required double width,
+  }) {
+    final cards = state.items;
+    if (cards.isEmpty) {
+      return <Widget>[
+        SliverFillRemaining(
+          hasScrollBody: false,
+          child: _emptyBody(context, state, l10n),
+        ),
+      ];
+    }
+
+    final columns = width >= 1080 ? 5 : 4;
+    const double spacing = 6;
+    const double sidePadding = 18;
+    final available = math.max(width - sidePadding * 2, 120.0);
+    final cellWidth = (available - spacing * (columns - 1)) / columns;
+    final cellHeight = cellWidth / 0.72;
+    // AppleTvFocusCard reserves 10 px of breathing room on every side.
+    final cardWidth = math.max(cellWidth - 20, 40.0);
+    final cardHeight = math.max(cellHeight - 20, 40.0);
+    final showLoadMore = state.loadMoreFailed || state.loadingMore;
+    final itemCount = cards.length + (showLoadMore ? 1 : 0);
+
+    // A first page shorter than the viewport never scrolls, so the scroll
+    // listener never fires; top the grid up from a post-frame check. The
+    // header is a sliver now, so the grid's visible height shrinks by exactly
+    // the chrome above it: adding that chrome back preserves the old 200 px
+    // slack the check used when the grid owned the whole viewport.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_disposing || !_gridScrollController.hasClients) return;
+      if (state.status != DiscoverStatus.ready) return;
+      final position = _gridScrollController.position;
+      final chrome = (_headerKey.currentContext?.size?.height ?? 0) +
+          (_panelKey.currentContext?.size?.height ?? 0) +
+          (_summaryKey.currentContext?.size?.height ?? 0);
+      if (position.maxScrollExtent > chrome + 200) return;
+      unawaited(_controller.ensureViewportFilled());
+    });
+
+    return <Widget>[
+      SliverPadding(
+        padding: const EdgeInsets.fromLTRB(sidePadding, 6, sidePadding, 24),
+        sliver: SliverGrid(
+          key: const ValueKey<String>('discover-grid'),
+          gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+            crossAxisCount: columns,
+            mainAxisSpacing: spacing,
+            crossAxisSpacing: spacing,
+            childAspectRatio: cellWidth / cellHeight,
+          ),
+          delegate: SliverChildBuilderDelegate(
+            (BuildContext context, int index) {
+              if (index >= cards.length) {
+                return _LoadMoreCard(
+                  key: const ValueKey<String>('discover-load-more'),
+                  width: cardWidth,
+                  height: cardHeight,
+                  label: state.loadMoreFailed
+                      ? l10n.errorRetry
+                      : l10n.commonLoading,
+                  busy: state.loadingMore,
+                  onSelect: state.loadingMore
+                      ? null
+                      : () => state.loadMoreFailed
+                          ? _controller.retry()
+                          : _controller.loadMore(),
+                );
+              }
+              final card = cards[index];
+              return AppleTvFocusCard(
+                key: ValueKey<String>('discover-card-${card.id}'),
+                width: cardWidth,
+                height: cardHeight,
+                imageUrl: card.coverUrl,
+                title: card.title,
+                badge: card.badge.isEmpty ? null : card.badge,
+                onSelect: () => context.push('/detail/${card.id}'),
+                onFocused: () => _controller.onCardFocused(index, columns),
+              );
+            },
+            childCount: itemCount,
+          ),
+        ),
+      ),
+    ];
+  }
+
+  Widget _emptyBody(
     BuildContext context,
     DiscoverState state,
     AppLocalizations l10n,
   ) {
-    final cards = state.items;
-    if (cards.isEmpty) {
-      if (state.status == DiscoverStatus.loading) {
-        return Center(
-          child: Text(
-            l10n.commonLoading,
-            key: const ValueKey<String>('discover-loading'),
-            style: TextStyle(
-              fontSize: 16,
-              color: RedfruitTokens.of(context).labelSecondary,
-            ),
-          ),
-        );
-      }
-      if (state.status == DiscoverStatus.error) {
-        return Center(
-          child: _TvChip(
-            key: const ValueKey<String>('discover-retry'),
-            label: l10n.errorRetry,
-            icon: Icons.refresh_rounded,
-            autofocus: true,
-            selected: false,
-            onSelect: _controller.retry,
-          ),
-        );
-      }
+    if (state.status == DiscoverStatus.loading) {
       return Center(
         child: Text(
-          l10n.commonEmpty,
+          l10n.commonLoading,
+          key: const ValueKey<String>('discover-loading'),
           style: TextStyle(
             fontSize: 16,
             color: RedfruitTokens.of(context).labelSecondary,
@@ -369,76 +629,26 @@ class _DiscoverScreenState extends ConsumerState<DiscoverScreen> {
         ),
       );
     }
-
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final columns = constraints.maxWidth >= 1080 ? 5 : 4;
-        const double spacing = 6;
-        const double sidePadding = 18;
-        final available = math.max(
-          constraints.maxWidth - sidePadding * 2,
-          120.0,
-        );
-        final cellWidth = (available - spacing * (columns - 1)) / columns;
-        final cellHeight = cellWidth / 0.72;
-        // AppleTvFocusCard reserves 10 px of breathing room on every side.
-        final cardWidth = math.max(cellWidth - 20, 40.0);
-        final cardHeight = math.max(cellHeight - 20, 40.0);
-        final showLoadMore =
-            state.loadMoreFailed || state.loadingMore;
-        final itemCount = cards.length + (showLoadMore ? 1 : 0);
-
-        // A first page shorter than the viewport never scrolls, so the scroll
-        // listener never fires; top the grid up from a post-frame check.
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (_disposing || !_gridScrollController.hasClients) return;
-          if (state.status != DiscoverStatus.ready) return;
-          if (_gridScrollController.position.maxScrollExtent > 200) return;
-          unawaited(_controller.ensureViewportFilled());
-        });
-
-        return GridView.builder(
-          key: const ValueKey<String>('discover-grid'),
-          controller: _gridScrollController,
-          padding: const EdgeInsets.fromLTRB(sidePadding, 6, sidePadding, 24),
-          gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-            crossAxisCount: columns,
-            mainAxisSpacing: spacing,
-            crossAxisSpacing: spacing,
-            childAspectRatio: cellWidth / cellHeight,
-          ),
-          itemCount: itemCount,
-          itemBuilder: (context, index) {
-            if (index >= cards.length) {
-              return _LoadMoreCard(
-                key: const ValueKey<String>('discover-load-more'),
-                width: cardWidth,
-                height: cardHeight,
-                label: state.loadMoreFailed
-                    ? l10n.errorRetry
-                    : l10n.commonLoading,
-                busy: state.loadingMore,
-                onSelect: state.loadingMore
-                    ? null
-                    : () => state.loadMoreFailed
-                        ? _controller.retry()
-                        : _controller.loadMore(),
-              );
-            }
-            final card = cards[index];
-            return AppleTvFocusCard(
-              key: ValueKey<String>('discover-card-${card.id}'),
-              width: cardWidth,
-              height: cardHeight,
-              imageUrl: card.coverUrl,
-              title: card.title,
-              badge: card.badge.isEmpty ? null : card.badge,
-              onSelect: () => context.push('/detail/${card.id}'),
-              onFocused: () => _controller.onCardFocused(index, columns),
-            );
-          },
-        );
-      },
+    if (state.status == DiscoverStatus.error) {
+      return Center(
+        child: _TvChip(
+          key: const ValueKey<String>('discover-retry'),
+          label: l10n.errorRetry,
+          icon: Icons.refresh_rounded,
+          autofocus: true,
+          selected: false,
+          onSelect: _controller.retry,
+        ),
+      );
+    }
+    return Center(
+      child: Text(
+        l10n.commonEmpty,
+        style: TextStyle(
+          fontSize: 16,
+          color: RedfruitTokens.of(context).labelSecondary,
+        ),
+      ),
     );
   }
 }

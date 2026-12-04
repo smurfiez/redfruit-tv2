@@ -124,7 +124,11 @@ void main() {
     ];
     harness.bridge.respond(
       'home_feed',
-      CatalogPageDto(items: List<SeriesCardDto>.of(freshBatch), page: 1, hasMore: false),
+      CatalogPageDto(
+        items: List<SeriesCardDto>.of(freshBatch),
+        page: 1,
+        hasMore: false,
+      ),
     );
 
     await harness.press(tester, LogicalKeyboardKey.arrowDown);
@@ -207,39 +211,40 @@ void main() {
     expect(tester.binding.focusManager.primaryFocus?.debugLabel, 'home-hero');
   });
 
-  testWidgets('home_keeps_poster_during_buffering_and_shows_video_when_playing', (
-    tester,
-  ) async {
-    final harness = TestHarness();
-    await harness.pump(tester, const HomeScreen());
-    const surfaceKey = ValueKey<String>('fake-video-surface');
+  testWidgets(
+    'home_keeps_poster_during_buffering_and_shows_video_when_playing',
+    (tester) async {
+      final harness = TestHarness();
+      await harness.pump(tester, const HomeScreen());
+      const surfaceKey = ValueKey<String>('fake-video-surface');
 
-    // The cold-start preview was opened; the fake player reports loading, so
-    // the poster is still mounted and no live surface is shown.
-    expect(find.byKey(surfaceKey), findsNothing);
+      // The cold-start preview was opened; the fake player reports loading, so
+      // the poster is still mounted and no live surface is shown.
+      expect(find.byKey(surfaceKey), findsNothing);
 
-    // Buffering: poster stays visible, no video surface.
-    harness.player.emit(
-      const PlayerSnapshot(
-        state: PlayerLifecycle.buffering,
-        position: Duration.zero,
-        duration: Duration(seconds: 60),
-      ),
-    );
-    await tester.pump();
-    expect(find.byKey(surfaceKey), findsNothing);
+      // Buffering: poster stays visible, no video surface.
+      harness.player.emit(
+        const PlayerSnapshot(
+          state: PlayerLifecycle.buffering,
+          position: Duration.zero,
+          duration: Duration(seconds: 60),
+        ),
+      );
+      await tester.pump();
+      expect(find.byKey(surfaceKey), findsNothing);
 
-    // Playing: the live preview surface replaces the poster.
-    harness.player.emit(
-      const PlayerSnapshot(
-        state: PlayerLifecycle.playing,
-        position: Duration(seconds: 1),
-        duration: Duration(seconds: 60),
-      ),
-    );
-    await tester.pump();
-    expect(find.byKey(surfaceKey), findsOneWidget);
-  });
+      // Playing: the live preview surface replaces the poster.
+      harness.player.emit(
+        const PlayerSnapshot(
+          state: PlayerLifecycle.playing,
+          position: Duration(seconds: 1),
+          duration: Duration(seconds: 60),
+        ),
+      );
+      await tester.pump();
+      expect(find.byKey(surfaceKey), findsOneWidget);
+    },
+  );
 
   testWidgets(
     'home_switch_pauses_outgoing_and_suppresses_blur_during_loading',
@@ -528,5 +533,136 @@ void main() {
       harness.container.read(homeControllerProvider).playerState,
       PlayerLifecycle.playing,
     );
+  });
+
+  testWidgets('home_long_press_favorites_and_shows_toast', (tester) async {
+    final harness = TestHarness();
+    await harness.pump(tester, const HomeScreen());
+
+    await tester.longPress(find.byKey(const ValueKey<String>('home-hero')));
+    await tester.pumpAndSettle();
+
+    final rows = await harness.database.favorites();
+    expect(rows.single.seriesId, 's1');
+
+    final l10n = lookupAppLocalizations(const Locale('en'));
+    expect(
+      find.text(l10n.homeFavoritedToast('Fake Drama One')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey<String>('home-favorite-toast')),
+      findsOneWidget,
+    );
+    // The long-press must not also fire the tap navigation.
+    expect(harness.navigatedTo('/player/s1/s1-e1'), isFalse);
+
+    // Toast auto-dismisses without leaving a pending timer behind.
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey<String>('home-favorite-toast')),
+      findsNothing,
+    );
+  });
+
+  testWidgets('home_context_menu_toggles_without_navigating', (tester) async {
+    final harness = TestHarness();
+    await harness.pump(tester, const HomeScreen());
+
+    await harness.press(tester, LogicalKeyboardKey.contextMenu);
+    await tester.pumpAndSettle();
+
+    final rows = await harness.database.favorites();
+    expect(rows.single.seriesId, 's1');
+    expect(harness.navigations, isEmpty);
+
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('home_holding_select_toggles_and_does_not_navigate', (
+    tester,
+  ) async {
+    final harness = TestHarness();
+    await harness.pump(tester, const HomeScreen());
+
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.select);
+    await tester.pump(const Duration(milliseconds: 600));
+    await tester.pumpAndSettle();
+    // Releasing the held key must not turn the hold into a normal OK press.
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.select);
+    await tester.pumpAndSettle();
+
+    final rows = await harness.database.favorites();
+    expect(rows.single.seriesId, 's1');
+    expect(harness.navigatedTo('/player/s1/s1-e1'), isFalse);
+    expect(harness.navigations, isEmpty);
+
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('home_short_select_still_navigates', (tester) async {
+    final harness = TestHarness();
+    await harness.pump(tester, const HomeScreen());
+
+    await harness.press(tester, LogicalKeyboardKey.select);
+    await tester.pumpAndSettle();
+
+    expect(harness.lastPath, '/player/s1/s1-e1');
+    expect(await harness.database.favorites(), isEmpty);
+  });
+
+  testWidgets('home_second_toggle_removes_the_favorite_row', (tester) async {
+    final harness = TestHarness();
+    await harness.pump(tester, const HomeScreen());
+
+    await tester.longPress(find.byKey(const ValueKey<String>('home-hero')));
+    await tester.pumpAndSettle();
+    expect(await harness.database.favorites(), hasLength(1));
+
+    await tester.longPress(find.byKey(const ValueKey<String>('home-hero')));
+    await tester.pumpAndSettle();
+    expect(await harness.database.favorites(), isEmpty);
+
+    final l10n = lookupAppLocalizations(const Locale('en'));
+    expect(
+      find.text(l10n.homeUnfavoritedToast('Fake Drama One')),
+      findsOneWidget,
+    );
+
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('home_signed_out_favorite_makes_no_cloud_call', (tester) async {
+    final harness = TestHarness();
+    await harness.pump(tester, const HomeScreen());
+
+    await tester.longPress(find.byKey(const ValueKey<String>('home-hero')));
+    await tester.pumpAndSettle();
+
+    expect((await harness.database.favorites()).single.seriesId, 's1');
+    expect(harness.bridge.callsTo('set_cloud_favorite'), isEmpty);
+
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('home_favorited_heart_pill_appears', (tester) async {
+    final harness = TestHarness();
+    await harness.pump(tester, const HomeScreen());
+
+    expect(find.byIcon(Icons.favorite_rounded), findsNothing);
+
+    await tester.longPress(find.byKey(const ValueKey<String>('home-hero')));
+    await tester.pumpAndSettle();
+    expect(find.byIcon(Icons.favorite_rounded), findsOneWidget);
+
+    // The pill survives after the transient toast has faded.
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pumpAndSettle();
+    expect(find.byIcon(Icons.favorite_rounded), findsOneWidget);
   });
 }

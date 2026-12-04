@@ -86,6 +86,71 @@ Widget _capture(TestHarness harness, GoRouterState state) {
   return Scaffold(body: Center(child: Text(state.uri.toString())));
 }
 
+/// Two related works with synopses, the shape the rail and drawer tests need.
+List<RelatedWorkDto> _relatedFixture() => <RelatedWorkDto>[
+  RelatedWorkDto(
+    series: const SeriesCardDto(
+      id: 'r1',
+      title: 'Related One',
+      coverUrl: 'https://cdn.test/r1.jpg',
+      badge: 'Hot',
+      tags: <String>['drama'],
+      episodeCount: 2,
+      firstEpisodeId: 'r1-e1',
+      synopsis: 'First related synopsis.',
+      upcoming: false,
+    ),
+    seasonNumber: 2,
+    upcoming: false,
+  ),
+  RelatedWorkDto(
+    series: const SeriesCardDto(
+      id: 'r2',
+      title: 'Related Two',
+      coverUrl: 'https://cdn.test/r2.jpg',
+      badge: 'New',
+      tags: <String>['drama'],
+      episodeCount: 1,
+      firstEpisodeId: 'r2-e1',
+      synopsis: 'Second related synopsis.',
+      upcoming: false,
+    ),
+    seasonNumber: 3,
+    upcoming: false,
+  ),
+];
+
+/// A detail payload whose second tag is multi-byte, to prove URL encoding.
+SeriesDetailDto _taggedDetail() => const SeriesDetailDto(
+  id: 's1',
+  title: 'Fake Drama One',
+  coverUrl: 'https://cdn.test/s1.jpg',
+  description: 'A fake description.',
+  tags: <String>['drama', '都市生活'],
+  statusLabel: 'Completed',
+  totalEpisodes: 2,
+  producer: ProducerInfoDto(id: 'producer-1', name: 'Fake Studio'),
+  upcoming: false,
+  episodes: <EpisodeRefDto>[
+    EpisodeRefDto(id: 's1-e1', number: 1, title: 'Episode 1', durationMs: 60000),
+    EpisodeRefDto(id: 's1-e2', number: 2, title: 'Episode 2', durationMs: 60000),
+  ],
+);
+
+/// Focuses the row widget's own [Focus] node (the first row in a drawer).
+Future<void> _focusRow(WidgetTester tester, String rowKey) async {
+  final focus = tester.widget<Focus>(
+    find
+        .descendant(
+          of: find.byKey(ValueKey<String>(rowKey)),
+          matching: find.byType(Focus),
+        )
+        .first,
+  );
+  focus.focusNode!.requestFocus();
+  await tester.pumpAndSettle();
+}
+
 void main() {
   testWidgets('detail_groups_episodes_in_chunks_of_20_and_renders_10_per_row',
       (WidgetTester tester) async {
@@ -432,5 +497,201 @@ void main() {
     expect(find.byKey(const ValueKey<String>('detail-favorite')), findsOneWidget);
     expect(find.text('Remove Favorite'), findsOneWidget);
     expect(find.text('Favorite'), findsNothing);
+  });
+
+  testWidgets('synopsis_is_static_text_and_never_takes_focus', (
+    WidgetTester tester,
+  ) async {
+    final harness = TestHarness();
+    await _pumpOnDetailRoute(tester, harness);
+
+    final Finder synopsis = find.byKey(
+      const ValueKey<String>('detail-synopsis'),
+    );
+    expect(synopsis, findsOneWidget);
+    // The key sits on the Text itself, never on a Focus wrapper.
+    final Text text = tester.widget<Text>(synopsis);
+    expect(text.maxLines, 3);
+    expect(text.overflow, TextOverflow.ellipsis);
+
+    final Focus title = tester.widget<Focus>(
+      find.byKey(const ValueKey<String>('detail-title')),
+    );
+    title.focusNode!.requestFocus();
+    await tester.pumpAndSettle();
+    await harness.press(tester, LogicalKeyboardKey.arrowRight);
+    await harness.press(tester, LogicalKeyboardKey.arrowLeft);
+
+    expect(synopsis, findsOneWidget);
+    expect(tester.widget(synopsis), isA<Text>());
+    expect(
+      FocusManager.instance.primaryFocus?.debugLabel ?? '',
+      isNot(contains('synopsis')),
+    );
+  });
+
+  testWidgets('tag_pill_navigates_to_the_encoded_discover_filter', (
+    WidgetTester tester,
+  ) async {
+    final harness = TestHarness();
+    harness.bridge.respond('series_detail', _taggedDetail());
+    await _pumpOnDetailRoute(tester, harness);
+
+    await tester.tap(find.byKey(const ValueKey<String>('detail-tag-1')));
+    await tester.pumpAndSettle();
+
+    expect(harness.lastPath, '/discover');
+    expect(harness.lastQuery['tag'], '都市生活');
+    expect(
+      harness.lastLocation.toString(),
+      contains('tag=%E9%83%BD%E5%B8%82%E7%94%9F%E6%B4%BB'),
+      reason: 'the tag must be URI-encoded in the destination',
+    );
+  });
+
+  testWidgets('related_rail_renders_every_work_and_view_all_opens_drawer', (
+    WidgetTester tester,
+  ) async {
+    final harness = TestHarness();
+    harness.bridge.respond('related_works', _relatedFixture());
+    await _pumpOnDetailRoute(tester, harness);
+
+    expect(
+      find.byKey(const ValueKey<String>('detail-related-rail')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey<String>('detail-related-card-r1')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey<String>('detail-related-card-r2')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey<String>('detail-related-card-s1')),
+      findsNothing,
+    );
+
+    final Finder viewAll = find.byKey(
+      const ValueKey<String>('detail-related-view-all'),
+    );
+    await tester.ensureVisible(viewAll);
+    await tester.pumpAndSettle();
+    await tester.tap(viewAll);
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const ValueKey<String>('related-close')), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey<String>('related-work-r1')),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('producer_rail_renders_page_one_and_drawer_reuses_it', (
+    WidgetTester tester,
+  ) async {
+    final harness = TestHarness();
+    await harness.pump(tester, const DetailScreen(seriesId: 's1'));
+
+    expect(
+      find.byKey(const ValueKey<String>('detail-producer-rail')),
+      findsOneWidget,
+    );
+    for (final SeriesCardDto card in harness.bridge.catalog) {
+      expect(
+        find.byKey(ValueKey<String>('detail-producer-card-${card.id}')),
+        findsOneWidget,
+        reason: 'page-1 item ${card.id} must be on the rail',
+      );
+    }
+    final int callsBefore = harness.bridge.callCount('producer_works');
+    expect(callsBefore, 1);
+
+    final Finder viewAll = find.byKey(
+      const ValueKey<String>('detail-producer-view-all'),
+    );
+    await tester.ensureVisible(viewAll);
+    await tester.pumpAndSettle();
+    await tester.tap(viewAll);
+    await tester.pumpAndSettle();
+
+    expect(
+      find.byKey(const ValueKey<String>('producer-close')),
+      findsOneWidget,
+    );
+    expect(
+      harness.bridge.callCount('producer_works'),
+      callsBefore,
+      reason: 'the drawer must reuse the rail page-1 fetch',
+    );
+  });
+
+  testWidgets('related_drawer_shows_synopsis_and_localized_season', (
+    WidgetTester tester,
+  ) async {
+    final harness = TestHarness(locale: 'zh');
+    harness.bridge.respond('related_works', _relatedFixture());
+    await harness.pump(tester, const DetailScreen(seriesId: 's1'));
+
+    await tester.tap(find.byKey(const ValueKey<String>('detail-related')));
+    await tester.pumpAndSettle();
+
+    expect(
+      find.byKey(const ValueKey<String>('related-synopsis-r1')),
+      findsOneWidget,
+    );
+    expect(find.text('First related synopsis.'), findsOneWidget);
+    // The rail behind the drawer also badges season 2, so scope to the row.
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey<String>('related-work-r1')),
+        matching: find.text('第 2 季'),
+      ),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('back_with_focus_on_a_related_row_closes_only_the_drawer', (
+    WidgetTester tester,
+  ) async {
+    final harness = TestHarness();
+    harness.bridge.respond('related_works', _relatedFixture());
+    await harness.pump(tester, const DetailScreen(seriesId: 's1'));
+
+    await tester.tap(find.byKey(const ValueKey<String>('detail-related')));
+    await tester.pumpAndSettle();
+    await _focusRow(tester, 'related-work-r1');
+
+    await harness.press(tester, LogicalKeyboardKey.escape);
+
+    expect(find.byKey(const ValueKey<String>('related-close')), findsNothing);
+    expect(find.byType(DetailScreen), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey<String>('detail-related')),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('pop_route_with_the_drawer_open_closes_the_drawer_only', (
+    WidgetTester tester,
+  ) async {
+    final harness = TestHarness();
+    harness.bridge.respond('related_works', _relatedFixture());
+    await harness.pump(tester, const DetailScreen(seriesId: 's1'));
+
+    await tester.tap(find.byKey(const ValueKey<String>('detail-related')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey<String>('related-close')), findsOneWidget);
+
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const ValueKey<String>('related-close')), findsNothing);
+    expect(find.byType(DetailScreen), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey<String>('detail-related')),
+      findsOneWidget,
+    );
   });
 }

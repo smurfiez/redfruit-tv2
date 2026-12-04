@@ -20,6 +20,7 @@
   "actionJumpToEpisode": "Jump to Episode",
   "actionFavorite": "Favorite",
   "actionRelatedSeasons": "Related Seasons",
+  "actionRelatedWorks": "More Like This",
   "actionProducerWorks": "Producer Works",
   "actionViewFullTitle": "View Full Title",
   "actionScanToSearch": "Scan with Phone to Search",
@@ -65,7 +66,7 @@
   "homePlayEp1": "Play Ep 1",
   "homeUnfavorite": "Remove Favorite",
   "homeLoadingNextBatch": "Loading next batch…",
-  "actionRelatedCount": "Related ({n})",
+  "actionRelatedCount": "More Like This ({n})",
   "@actionRelatedCount": {
     "placeholders": {
       "n": {
@@ -73,6 +74,31 @@
       }
     }
   },
+  "detailSeasonNumber": "Season {n}",
+  "@detailSeasonNumber": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "homeFavoritedToast": "Added to Favorites · {title}",
+  "@homeFavoritedToast": {
+    "placeholders": {
+      "title": {
+        "type": "String"
+      }
+    }
+  },
+  "homeUnfavoritedToast": "Removed from Favorites · {title}",
+  "@homeUnfavoritedToast": {
+    "placeholders": {
+      "title": {
+        "type": "String"
+      }
+    }
+  },
+  "discoverTagUnmatched": "No filter for this tag — showing search",
   "discoverFilters": "Filters",
   "discoverAll": "All",
   "discoverHideFilters": "Hide Filters",

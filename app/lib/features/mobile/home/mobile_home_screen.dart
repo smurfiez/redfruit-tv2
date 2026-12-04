@@ -12,6 +12,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../core/bridge.dart';
+import '../../../core/favorites.dart';
 import '../../../core/haptics.dart';
 import '../../../core/player/player_controller.dart';
 import '../../../core/player/player_factory.dart';
@@ -23,7 +24,6 @@ import '../../../l10n/app_localizations.dart';
 import '../../home/home_controller.dart';
 import '../../home/home_hero_card.dart';
 import '../mobile_app_shell.dart';
-import '../mobile_favorites_provider.dart';
 
 /// The Home branch of the phone shell: one drama per vertical page.
 class MobileHomeScreen extends ConsumerStatefulWidget {
@@ -224,7 +224,7 @@ class _MobileHomeScreenState extends ConsumerState<MobileHomeScreen>
         if (mounted) setState(() => _favoritePop = false);
       });
     }
-    unawaited(ref.read(mobileFavoritesProvider.notifier).toggle(card));
+    unawaited(ref.read(favoritesProvider.notifier).toggle(card));
   }
 
   void _toggleMute() {
@@ -267,7 +267,7 @@ class _MobileHomeScreenState extends ConsumerState<MobileHomeScreen>
     });
     final state = ref.watch(homeControllerProvider);
     final player = ref.watch(playerControllerProvider);
-    final favorites = ref.watch(mobileFavoritesProvider);
+    final favorites = ref.watch(favoritesProvider);
     final tokens = RedfruitTokens.of(context);
     final l10n = AppLocalizations.of(context);
 

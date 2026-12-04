@@ -8,6 +8,7 @@ import 'package:redfruit_tv/bridge/dto.dart';
 import 'package:redfruit_tv/core/codec_probe.dart';
 import 'package:redfruit_tv/core/fake_bridge.dart';
 import 'package:redfruit_tv/core/favorite_revision.dart';
+import 'package:redfruit_tv/core/favorites.dart';
 import 'package:redfruit_tv/core/form_factor.dart';
 import 'package:redfruit_tv/core/player/fake_player_controller.dart';
 import 'package:redfruit_tv/core/player/player_controller.dart';
@@ -16,7 +17,6 @@ import 'package:redfruit_tv/data/database.dart';
 import 'package:redfruit_tv/data/secure_store.dart';
 import 'package:redfruit_tv/data/settings_store.dart';
 import 'package:redfruit_tv/features/home/home_controller.dart';
-import 'package:redfruit_tv/features/mobile/mobile_favorites_provider.dart';
 import 'package:redfruit_tv/features/player/player_viewmodel.dart';
 
 import 'support/harness.dart';
@@ -330,7 +330,7 @@ void main() {
       final session = SessionController(InMemorySecureStore());
       addTearDown(session.dispose);
 
-      final notifier = MobileFavoritesNotifier(
+      final notifier = FavoritesNotifier(
         bridge: bridge,
         database: database,
         session: session,
@@ -362,7 +362,7 @@ void main() {
       final harness = TestHarness(formFactor: AppFormFactor.mobile);
       await harness.pump(tester, const SizedBox.shrink());
       // Materialise the provider before the row exists.
-      expect(harness.container.read(mobileFavoritesProvider), isEmpty);
+      expect(harness.container.read(favoritesProvider), isEmpty);
 
       await harness.database.addFavorite(
         seriesId: 's2',
@@ -373,7 +373,7 @@ void main() {
       harness.container.read(favoriteRevisionProvider.notifier).state++;
       await tester.pumpAndSettle();
 
-      expect(harness.container.read(mobileFavoritesProvider), contains('s2'));
+      expect(harness.container.read(favoritesProvider), contains('s2'));
     });
   });
 }

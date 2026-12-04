@@ -113,9 +113,11 @@ class HomeHeroCard extends StatefulWidget {
     this.showPlayHint = false,
     this.focusNode,
     this.autofocus = false,
+    this.favorited = false,
     this.onLeft,
     this.onRight,
     this.onActivate,
+    this.onLongPress,
     this.onUp,
     this.onDown,
     this.onFocusChange,
@@ -134,11 +136,17 @@ class HomeHeroCard extends StatefulWidget {
   /// Poster + play icon while `homeAutoPlay` waits for an OK press.
   final bool showPlayHint;
 
+  /// Whether this drama is in the shared favourite set, shown as a heart pill.
+  final bool favorited;
+
   final FocusNode? focusNode;
   final bool autofocus;
   final VoidCallback? onLeft;
   final VoidCallback? onRight;
   final VoidCallback? onActivate;
+
+  /// Touch long-press, remote MENU and a held OK all favourite the drama.
+  final VoidCallback? onLongPress;
   final VoidCallback? onUp;
   final VoidCallback? onDown;
   final ValueChanged<bool>? onFocusChange;
@@ -148,29 +156,74 @@ class HomeHeroCard extends StatefulWidget {
 }
 
 class _HomeHeroCardState extends State<HomeHeroCard> {
+  /// How long OK must be held before it toggles the favourite instead of
+  /// opening the drama.
+  static const Duration _holdToFavorite = Duration(milliseconds: 550);
+
   late final FocusNode _node = widget.focusNode ?? FocusNode();
   late final bool _ownsNode = widget.focusNode == null;
   bool _focused = false;
+  Timer? _holdTimer;
+  bool _activateDown = false;
+  bool _holdFired = false;
 
   @override
   void dispose() {
+    _holdTimer?.cancel();
     if (_ownsNode) _node.dispose();
     super.dispose();
   }
 
+  void _resetHold() {
+    _holdTimer?.cancel();
+    _holdTimer = null;
+    _activateDown = false;
+    _holdFired = false;
+  }
+
   KeyEventResult _onKey(FocusNode node, KeyEvent event) {
-    if (event is! KeyDownEvent) return KeyEventResult.ignored;
+    // A held key repeats; only the initial press may start the hold timer.
+    if (event is KeyRepeatEvent) return KeyEventResult.ignored;
     final action = remoteActionFor(event.logicalKey);
     if (action == null) return KeyEventResult.ignored;
+
+    if (event is KeyUpEvent) {
+      if (action != RemoteAction.activate || !_activateDown) {
+        return KeyEventResult.ignored;
+      }
+      final fired = _holdFired;
+      _resetHold();
+      if (!fired) widget.onActivate?.call();
+      return KeyEventResult.handled;
+    }
+
+    if (action == RemoteAction.activate) {
+      // Without a long-press handler there is nothing to wait for, so keep the
+      // original immediate activation.
+      if (widget.onLongPress == null) {
+        widget.onActivate?.call();
+        return KeyEventResult.handled;
+      }
+      _resetHold();
+      _activateDown = true;
+      _holdTimer = Timer(_holdToFavorite, () {
+        _holdTimer = null;
+        if (!mounted || !_activateDown) return;
+        _holdFired = true;
+        widget.onLongPress?.call();
+      });
+      return KeyEventResult.handled;
+    }
+
+    // Any other press moves focus or acts directly; it must not leave a held
+    // OK timer behind.
+    _resetHold();
     switch (action) {
       case RemoteAction.left:
         widget.onLeft?.call();
         return KeyEventResult.handled;
       case RemoteAction.right:
         widget.onRight?.call();
-        return KeyEventResult.handled;
-      case RemoteAction.activate:
-        widget.onActivate?.call();
         return KeyEventResult.handled;
       case RemoteAction.down:
         widget.onDown?.call();
@@ -181,8 +234,14 @@ class _HomeHeroCardState extends State<HomeHeroCard> {
           return KeyEventResult.handled;
         }
         return KeyEventResult.ignored;
-      case RemoteAction.back:
       case RemoteAction.menu:
+        if (widget.onLongPress != null) {
+          widget.onLongPress!();
+          return KeyEventResult.handled;
+        }
+        return KeyEventResult.ignored;
+      case RemoteAction.back:
+      case RemoteAction.activate:
       case RemoteAction.playPause:
       case RemoteAction.play:
       case RemoteAction.pause:
@@ -210,6 +269,7 @@ class _HomeHeroCardState extends State<HomeHeroCard> {
       },
       child: GestureDetector(
         onTap: widget.onActivate,
+        onLongPress: widget.onLongPress,
         child: AnimatedScale(
           scale: _focused ? 1.02 : 1.0,
           duration: disableAnimations
@@ -302,7 +362,10 @@ class _HomeHeroCardState extends State<HomeHeroCard> {
                                       ),
                                     ),
                                     const SizedBox(height: 8),
-                                    _HeroMeta(card: card),
+                                    _HeroMeta(
+                                      card: card,
+                                      favorited: widget.favorited,
+                                    ),
                                   ],
                                 ),
                               ),
@@ -337,9 +400,10 @@ class _HomeHeroCardState extends State<HomeHeroCard> {
 }
 
 class _HeroMeta extends StatelessWidget {
-  const _HeroMeta({required this.card});
+  const _HeroMeta({required this.card, required this.favorited});
 
   final SeriesCardDto card;
+  final bool favorited;
 
   @override
   Widget build(BuildContext context) {
@@ -348,6 +412,10 @@ class _HeroMeta extends StatelessWidget {
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: <Widget>[
+        if (favorited) ...<Widget>[
+          _FavoritePill(accent: tokens.accent),
+          const SizedBox(width: 10),
+        ],
         if (card.badge.isNotEmpty) ...<Widget>[
           _MetaPill(label: card.badge, highlighted: true),
           const SizedBox(width: 10),
@@ -404,6 +472,27 @@ class _MetaPill extends StatelessWidget {
             color: color,
           ),
         ),
+      ),
+    );
+  }
+}
+
+class _FavoritePill extends StatelessWidget {
+  const _FavoritePill({required this.accent});
+
+  final Color accent;
+
+  @override
+  Widget build(BuildContext context) {
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: accent.withValues(alpha: 0.22),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: accent.withValues(alpha: 0.7)),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+        child: Icon(Icons.favorite_rounded, size: 14, color: accent),
       ),
     );
   }
