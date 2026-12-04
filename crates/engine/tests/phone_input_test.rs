@@ -120,10 +120,14 @@ async fn get_search_returns_form_with_submit_only_fetch_hook() {
     assert!(html.contains("action=\"/search/submit\""), "static submit path");
     assert!(html.contains("addEventListener('submit'"), "submit handler");
     assert!(
-        html.contains("addEventListener('input'"),
-        "debounced typing auto-search"
+        !html.contains("addEventListener('input'"),
+        "typing alone never searches; only the button or Enter submits"
     );
-    assert!(html.contains("350"), "350 ms input debounce");
+    assert!(!html.contains("350"), "no typing debounce");
+    assert!(
+        html.contains("lastSeq"),
+        "results are matched by submit seq"
+    );
     assert!(html.contains("fetch('/search/submit'"), "fetch hook");
     assert!(html.contains("X-Requested-With"), "fetch marker header");
     assert!(html.contains("id=\"status\""), "inline status pill");
@@ -222,6 +226,45 @@ async fn fetch_submit_returns_json_and_delivers_query() {
     assert_eq!(
         serde_json::json!({ "ok": true, "query": "second", "seq": 2 }),
         value
+    );
+
+    session.stop().await;
+}
+
+/// A 红果 share message carries the drama title in 《…》 plus a link and promo
+/// copy; pasting the whole message must search the title, not the blob.
+#[tokio::test]
+async fn submit_searches_the_title_inside_a_shared_message() {
+    let session = start_phone_input("192.168.4.4").await.expect("session");
+    let mut queries = session.subscribe_queries();
+    let share = "漫剧《我重生五八年：带上家人过好日子》 - 免费好剧，尽在红果\n点击链接打开👉https://novelquickapp.com/s/zbJWauKWupo/\n复制本条消息后，打开「红果短剧App」后免费看全集~";
+    let response = client()
+        .post(format!("http://127.0.0.1:{}/search/submit", session.port()))
+        .header("x-requested-with", "fetch")
+        .header("origin", session.origin())
+        .body(format!("query={}", urlencoding::encode(share)))
+        .send()
+        .await
+        .expect("share submit");
+    assert_eq!(200, response.status().as_u16());
+    let body: serde_json::Value = response.json().await.expect("json body");
+    assert_eq!(
+        Some("我重生五八年：带上家人过好日子"),
+        body["query"].as_str(),
+        "the answer tells the page what actually ran"
+    );
+
+    let delivered = tokio::time::timeout(Duration::from_secs(2), queries.recv())
+        .await
+        .expect("query broadcast")
+        .expect("query value");
+    assert_eq!("我重生五八年：带上家人过好日子", delivered.query);
+
+    let snapshot = results_snapshot(&session).await;
+    assert_eq!(
+        Some("我重生五八年：带上家人过好日子"),
+        snapshot["query"].as_str(),
+        "the phone sees the searched title, not the pasted blob"
     );
 
     session.stop().await;

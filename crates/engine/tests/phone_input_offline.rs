@@ -280,6 +280,7 @@ async fn phone_results_flow_round_trips() {
     let (status, cache_control, loading) = results_json(&session).await;
     assert_eq!(200, status.as_u16());
     assert_eq!(Some("no-store".to_string()), cache_control);
+    assert_eq!(Some(u64::from(seq)), loading["seq"].as_u64());
     assert_eq!(Some("loading"), loading["state"].as_str());
     assert_eq!(Some("alpha"), loading["query"].as_str());
     assert_eq!(0, loading["items"].as_array().unwrap().len());

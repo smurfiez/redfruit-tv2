@@ -37,8 +37,8 @@ pub const STATIC_TOKEN: &str = "search";
 pub const MAX_QUERY_CHARS: usize = 120;
 /// Length of the static URL-safe path token.
 pub const TOKEN_CHARS: usize = 6;
-/// Capacity of the query broadcast channel: rapid live typing must not drop a
-/// submit before the TV polls it.
+/// Capacity of the query broadcast channel: a burst of submits must not drop a
+/// query before the TV polls it.
 const QUERY_CHANNEL: usize = 32;
 /// Capacity of the pick broadcast channel: a tap must survive one slow UI frame.
 const PICK_CHANNEL: usize = 16;
@@ -97,7 +97,7 @@ display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
 p.meta{margin:4px 0 0;font-size:12px;color:var(--muted)}
 </style></head><body><main>
 <h1>在电视上搜索<br>Search on TV</h1>
-<p class="sub">输入剧名，点一部就在电视上播放。<br>Type a title, then tap a result to play it on the TV.</p>
+<p class="sub">输入剧名，或粘贴红果分享的链接；点一部就在电视上播放。<br>Type a title or paste a shared link, then tap a result to play it on the TV.</p>
 <form method="post" action="/__TOKEN__/submit" autocomplete="off">
 <label for="q">关键词 · Keyword</label>
 <input id="q" name="query" type="search" maxlength="120" autofocus autocomplete="off"
@@ -115,9 +115,11 @@ p.meta{margin:4px 0 0;font-size:12px;color:var(--muted)}
   const hint = document.getElementById('hint');
   const results = document.getElementById('results');
   const IDLE_COPY = 'Results appear here. Tap a series to play it on the TV.';
-  let debounce = 0;
   let polling = 0;
   let failures = 0;
+  // Seq of the last submit this page made; a snapshot for another seq is
+  // either an answer we already replaced or a page load catching up (0).
+  let lastSeq = 0;
 
   function clear(node) {
     while (node.firstChild) node.removeChild(node.firstChild);
@@ -223,8 +225,9 @@ p.meta{margin:4px 0 0;font-size:12px;color:var(--muted)}
       if (!res.ok) throw new Error('HTTP ' + res.status);
       const snapshot = await res.json();
       failures = 0;
-      // A slow answer for an older keyword must never replace the current list.
-      if (snapshot.query !== q.value.trim()) return;
+      // Only the seq this page submitted owns the list. Search runs on submit,
+      // so editing the box must not hide the results already on screen.
+      if (lastSeq && snapshot.seq !== lastSeq) return;
       render(snapshot);
     } catch (err) {
       failures += 1;
@@ -251,6 +254,11 @@ p.meta{margin:4px 0 0;font-size:12px;color:var(--muted)}
         body: 'query=' + encodeURIComponent(query)
       });
       if (!res.ok) throw new Error('HTTP ' + res.status);
+      const answer = await res.json().catch(() => ({}));
+      if (typeof answer.seq === 'number') lastSeq = answer.seq;
+      // A pasted share message is searched by the title inside its 《…》, so
+      // showing the answer's query tells the user what the TV is looking for.
+      if (typeof answer.query === 'string' && answer.query) q.value = answer.query;
       failures = 0;
       status.className = 'status ok';
       status.textContent = '已发送到电视 · Sent to TV';
@@ -259,18 +267,12 @@ p.meta{margin:4px 0 0;font-size:12px;color:var(--muted)}
       startPolling();
       poll();
     } catch (err) {
+      // The TV may still have taken the submit; accept whatever it reports.
+      lastSeq = 0;
       status.className = 'status err';
       status.textContent = '发送失败，请重试 · Could not reach the TV, try again';
     }
   }
-
-  q.addEventListener('input', () => {
-    clearTimeout(debounce);
-    debounce = setTimeout(() => {
-      const query = q.value.trim();
-      if (query) submit(query);
-    }, 350);
-  });
 
   form.addEventListener('submit', (event) => {
     event.preventDefault();
@@ -280,7 +282,6 @@ p.meta{margin:4px 0 0;font-size:12px;color:var(--muted)}
       status.textContent = '请输入关键词 · Enter a keyword';
       return;
     }
-    clearTimeout(debounce);
     submit(query);
   });
 
@@ -706,6 +707,7 @@ async fn results(Path(token): Path<String>, State(state): State<PhoneState>) -> 
         StatusCode::OK,
         [(axum::http::header::CACHE_CONTROL, "no-store")],
         axum::Json(serde_json::json!({
+            "seq": snapshot.seq,
             "query": snapshot.query,
             "state": snapshot.state,
             "error": snapshot.error,
@@ -821,12 +823,24 @@ fn escape_html(value: &str) -> String {
 fn parse_query(body: &[u8]) -> Option<String> {
     let fields = parse_fields(body);
     let decoded = fields.iter().find(|(name, _)| name == "query")?.1.clone();
-    let query = decoded.trim();
+    let trimmed = decoded.trim();
+    let query = extract_share_title(trimmed).unwrap_or(trimmed);
     let chars = query.chars().count();
     if !(1..=MAX_QUERY_CHARS).contains(&chars) || query.chars().any(char::is_control) {
         return None;
     }
     Some(query.to_string())
+}
+
+/// A shared 红果短剧 message wraps the drama title in 《…》 and pads it with a
+/// URL and promo copy. When the pasted query is such a share blob, search for
+/// the title inside the brackets instead of the whole message.
+fn extract_share_title(query: &str) -> Option<&str> {
+    let start = query.find('《')?;
+    let rest = &query[start + '《'.len_utf8()..];
+    let end = rest.find('》')?;
+    let title = rest[..end].trim();
+    (!title.is_empty()).then_some(title)
 }
 
 /// Decode a JSON or urlencoded pick body, applying the same validation the TV
@@ -954,5 +968,30 @@ mod tests {
         assert!(cache.get("b").is_some());
         assert!(cache.get("c").is_some());
         assert!(cache.bytes <= COVER_CACHE_BYTES);
+    }
+
+    #[test]
+    fn parse_query_keeps_plain_keywords() {
+        assert_eq!(
+            Some("重生".to_string()),
+            parse_query("query=%E9%87%8D%E7%94%9F".as_bytes())
+        );
+    }
+
+    #[test]
+    fn parse_query_extracts_title_from_a_shared_link() {
+        let share = "漫剧《我重生五八年：带上家人过好日子》 - 免费好剧，尽在红果\n点击链接打开👉https://novelquickapp.com/s/zbJWauKWupo/\n复制本条消息后，打开「红果短剧App」后免费看全集~";
+        let body = format!("query={}", urlencoding::encode(share));
+        assert_eq!(
+            Some("我重生五八年：带上家人过好日子".to_string()),
+            parse_query(body.as_bytes())
+        );
+    }
+
+    #[test]
+    fn extract_share_title_ignores_brainless_text() {
+        assert_eq!(None, extract_share_title("just a keyword"));
+        assert_eq!(None, extract_share_title("《》"));
+        assert_eq!(Some("剧名"), extract_share_title("看《剧名》https://x"));
     }
 }
