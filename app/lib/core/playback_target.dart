@@ -128,8 +128,6 @@ Future<PlaybackTarget> resolvePlaybackTarget({
           episodeId: sameEpisode ? healed.id : local.episodeId,
           // Never store the vendor's "missing" number 0: §2.3 reserves it for
           // legacy rows, so keep the number the row already had.
-          // Never store the vendor's "missing" number 0: §2.3 reserves it for
-          // legacy rows, so keep the number the row already had.
           episodeIndex: sameEpisode && healed.number > 0
               ? healed.number
               : local.episodeIndex,
@@ -174,9 +172,9 @@ Future<PlaybackTarget> resolvePlaybackTarget({
     startMs = forcedStartMs;
   } else if (local != null &&
       (cloud == null || local.updatedAtMs >= cloud.readTimestampMs)) {
-    startMs = local.positionMs;
+    startMs = local.episodeId == resolvedEpisodeId ? local.positionMs : 0;
   } else if (cloud != null) {
-    startMs = cloud.currentPlayMs;
+    startMs = cloud.episodeId == resolvedEpisodeId ? cloud.currentPlayMs : 0;
   } else {
     startMs = 0;
   }

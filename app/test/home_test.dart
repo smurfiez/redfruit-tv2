@@ -355,7 +355,9 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('home_dispose_is_non_reentrant', (tester) async {
+  testWidgets('home_dispose_after_a_playing_preview_writes_no_history', (
+    tester,
+  ) async {
     final database = _CountingDatabase();
     final harness = TestHarness(database: database);
     await harness.pump(tester, const HomeScreen());

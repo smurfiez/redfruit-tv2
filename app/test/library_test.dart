@@ -259,7 +259,9 @@ void main() {
 
       expect(target.seriesId, 's1');
       expect(target.episodeId, 's1-e2');
-      expect(target.startMs, 9000);
+      // The local row belongs to episode 3, so its position says nothing about
+      // episode 2: open it at the start instead of episode 3's timestamp.
+      expect(target.startMs, 0);
 
       // The row was healed but still describes episode 3 at 9 s.
       final LocalHistoryData row = (await database.history()).single;
@@ -420,6 +422,57 @@ void main() {
       ),
     ]);
 
+    // The episode being resolved is the one the newest duplicate describes, so
+    // its position is used and the stale first row did not win.
+    final PlaybackTarget target = await resolvePlaybackTarget(
+      bridge: bridge,
+      database: database,
+      credentialsJson: '{"cookie":"sessionid=test"}',
+      seriesId: 's1',
+      title: 'Fake Drama One',
+      episodeId: 's1-e2',
+    );
+
+    expect(target.seriesId, 's1');
+    expect(
+      target.startMs,
+      42000,
+      reason: 'the newest duplicate decides, not the first row in the list',
+    );
+  });
+
+  test('a_newer_row_for_another_episode_starts_at_zero', () async {
+    // The cloud row is newer than the local one, but it describes episode 2
+    // while episode 1 is being opened: its timestamp means nothing here, so
+    // playback starts at 0 instead of a sibling episode's position.
+    final FakeBridge bridge = _threeEpisodeBridge();
+    final AppDatabase database = AppDatabase.memory();
+    addTearDown(database.close);
+    await database.saveHistory(
+      seriesId: 's1',
+      title: 'Fake Drama One',
+      coverUrl: 'https://cdn.test/s1.jpg',
+      episodeId: 's1-e1',
+      episodeIndex: 1,
+      positionMs: 10000,
+      durationMs: 60000,
+      totalEpisodes: 3,
+      updatedAtMs: 5000,
+    );
+    bridge.history.add(
+      const CloudProgressDto(
+        seriesId: 's1',
+        episodeId: 's1-e2',
+        vidIndex: 1,
+        currentPlayMs: 42000,
+        totalMs: 60000,
+        progressRate: 0.7,
+        readTimestampMs: 9000,
+        title: 'Fake Drama One',
+        coverUrl: 'https://cdn.test/s1.jpg',
+      ),
+    );
+
     final PlaybackTarget target = await resolvePlaybackTarget(
       bridge: bridge,
       database: database,
@@ -429,12 +482,8 @@ void main() {
       episodeId: 's1-e1',
     );
 
-    expect(target.seriesId, 's1');
-    expect(
-      target.startMs,
-      42000,
-      reason: 'the newest duplicate decides, not the first row in the list',
-    );
+    expect(target.episodeId, 's1-e1');
+    expect(target.startMs, 0);
   });
 
   testWidgets(

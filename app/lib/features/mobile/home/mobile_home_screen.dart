@@ -138,7 +138,7 @@ class _MobileHomeScreenState extends ConsumerState<MobileHomeScreen>
       _holdAutoPipOff();
     } else {
       // `detach()` pauses the preview, cancels the timers and releases the
-      // stream proxy before it writes the last checkpoint.
+      // stream proxy. The preview never writes history.
       _controller.detach();
     }
   }

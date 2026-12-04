@@ -100,8 +100,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       _disposing = true;
       if (_attached) {
         _attached = false;
-        // Stops the player listener, the timers and the proxy before the last
-        // checkpoint is written, so leaving Home can never re-enter this screen.
+        // Stops the player listener, the timers and the proxy. The preview
+        // never writes history, so leaving Home cannot record a checkpoint.
         _controller.detach();
       }
     }
