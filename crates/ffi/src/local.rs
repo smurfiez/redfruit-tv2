@@ -23,12 +23,10 @@ use redfruit_engine::local_srv::{
 };
 use serde::Deserialize;
 
-use crate::dto::{
-    PhoneInputPickDto, PhoneInputPollDto, PhoneInputQueryDto, PhoneResultItemDto,
-};
+use crate::dto::{PhoneInputPickDto, PhoneInputPollDto, PhoneInputQueryDto, PhoneResultItemDto};
 use tokio::net::TcpListener;
-use tokio::sync::{broadcast, oneshot};
 use tokio::sync::broadcast::error::TryRecvError;
+use tokio::sync::{broadcast, oneshot};
 
 /// A bound axum server that stops when its owner drops or calls [`Server::stop`].
 pub struct Server {

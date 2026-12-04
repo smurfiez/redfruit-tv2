@@ -3233,7 +3233,8 @@ impl EngineApi for RealEngine {
             if session.token != token {
                 bail!("phone input token does not match the active session");
             }
-            Ok(session.publish_results(seq, items, error).await)        })
+            Ok(session.publish_results(seq, items, error).await)
+        })
     }
 
     fn stop_phone_input(&self) -> BoxFuture<'_, anyhow::Result<()>> {

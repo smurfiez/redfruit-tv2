@@ -640,9 +640,14 @@ async fn submit(
     let Some(query) = parse_query(&body) else {
         return (StatusCode::BAD_REQUEST, "invalid query").into_response();
     };
-    let seq = state.seq.fetch_add(1, Ordering::SeqCst) + 1;
-    {
+    // Take the snapshot lock *before* claiming the sequence number, so seq order
+    // and snapshot order can never invert. Two overlapping submits that claimed
+    // their seq first could otherwise write their snapshots in the opposite
+    // order: the older seq would own the snapshot, every publish would be
+    // rejected as stale, and the page would sit on "searching" forever.
+    let seq = {
         let mut snapshot = state.results.write().await;
+        let seq = state.seq.fetch_add(1, Ordering::SeqCst) + 1;
         *snapshot = PhoneResults {
             seq,
             query: query.clone(),
@@ -650,7 +655,8 @@ async fn submit(
             error: None,
             items: Vec::new(),
         };
-    }
+        seq
+    };
     let _ = state.queries.send(PhoneQuery {
         seq,
         query: query.clone(),

@@ -2,9 +2,10 @@
 // Wave 1 / S2: static LAN phone-input receiver (offline, loopback only).
 
 use redfruit_engine::local_srv::phone_input::{
-    start_phone_input, validate_lan_ipv4, DEFAULT_PORT, FALLBACK_PORT_RANGE, MAX_QUERY_CHARS,
-    STATIC_TOKEN, TOKEN_CHARS,
+    start_phone_input, validate_lan_ipv4, PhoneInputSession, PhoneResultItem, DEFAULT_PORT,
+    FALLBACK_PORT_RANGE, MAX_QUERY_CHARS, STATIC_TOKEN, TOKEN_CHARS,
 };
+use std::sync::Arc;
 use std::time::Duration;
 
 fn client() -> reqwest::Client {
@@ -12,6 +13,45 @@ fn client() -> reqwest::Client {
         .redirect(reqwest::redirect::Policy::none())
         .build()
         .expect("client")
+}
+
+fn result_item(title: &str) -> PhoneResultItem {
+    PhoneResultItem {
+        series_id: "s1".to_string(),
+        title: title.to_string(),
+        cover_url: "https://p3-reading-sign.fqnovelpic.com/novel-pic/cover.jpg".to_string(),
+        episode_count: 12,
+        first_episode_id: "s1-e1".to_string(),
+    }
+}
+
+/// POST one fetch-style query and return the seq the handler claimed for it.
+async fn submit_query(session: &PhoneInputSession, query: &str) -> u32 {
+    let url = format!("http://127.0.0.1:{}/search/submit", session.port());
+    let response = client()
+        .post(url)
+        .header("x-requested-with", "fetch")
+        .header("origin", session.origin().to_string())
+        .body(format!("query={query}"))
+        .send()
+        .await
+        .expect("submit");
+    assert_eq!(200, response.status().as_u16(), "{query}");
+    let body: serde_json::Value = response.json().await.expect("submit json");
+    assert_eq!(Some(query), body["query"].as_str());
+    body["seq"].as_u64().expect("seq in the submit answer") as u32
+}
+
+async fn results_snapshot(session: &PhoneInputSession) -> serde_json::Value {
+    let url = format!("http://127.0.0.1:{}/search/results", session.port());
+    client()
+        .get(url)
+        .send()
+        .await
+        .expect("results")
+        .json()
+        .await
+        .expect("results json")
 }
 
 #[tokio::test]
@@ -249,5 +289,125 @@ async fn wrong_token_path_is_not_found() {
         .await
         .expect("wrong submit path");
     assert_eq!(404, post.status().as_u16());
+    session.stop().await;
+}
+
+/// A late answer from an abandoned query must not bury the newest one: the
+/// newest seq owns the snapshot, so publishing the older seq is refused and the
+/// page still reaches `ready` with the query the user is actually waiting for.
+#[tokio::test]
+async fn late_results_from_an_older_submit_cannot_bury_the_newest_seq() {
+    let session = start_phone_input("192.168.71.5").await.expect("session");
+    let first = submit_query(&session, "first").await;
+    let second = submit_query(&session, "second").await;
+    assert_eq!((1, 2), (first, second));
+
+    // The answers land out of order: the newest query is published first, then
+    // the abandoned query's results arrive late.
+    assert!(
+        session
+            .publish_results(second, vec![result_item("Second Drama")], None)
+            .await,
+        "the newest seq owns the snapshot"
+    );
+    assert!(
+        !session
+            .publish_results(first, vec![result_item("First Drama")], None)
+            .await,
+        "an older seq is stale and must not overwrite the snapshot"
+    );
+
+    let snapshot = results_snapshot(&session).await;
+    assert_eq!(Some("ready"), snapshot["state"].as_str());
+    assert_eq!(Some("second"), snapshot["query"].as_str());
+    let titles: Vec<&str> = snapshot["items"]
+        .as_array()
+        .expect("items")
+        .iter()
+        .filter_map(|item| item["title"].as_str())
+        .collect();
+    assert_eq!(vec!["Second Drama"], titles);
+
+    session.stop().await;
+}
+
+/// The invariant the submit fix enforces: seq numbers are claimed under the
+/// snapshot lock, so the highest seq always owns the snapshot. Before the fix a
+/// submit claimed its seq first and only then took the lock, so an OS preemption
+/// in between could publish the older snapshot last; every answer was then
+/// rejected as stale and the page sat on "searching" forever. This burst runs
+/// the real handlers and catches any regression that puts work back between the
+/// seq claim and the snapshot write.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn overlapping_submits_keep_the_newest_seq_in_the_snapshot() {
+    const SUBMITS: u32 = 32;
+    let session = start_phone_input("192.168.71.6").await.expect("session");
+    let origin = session.origin().to_string();
+    let url = format!("http://127.0.0.1:{}/search/submit", session.port());
+    // Release every POST at the same instant so the handlers genuinely overlap.
+    let start = Arc::new(tokio::sync::Barrier::new(SUBMITS as usize));
+
+    let mut pending = Vec::new();
+    for index in 0..SUBMITS {
+        let url = url.clone();
+        let origin = origin.clone();
+        let start = Arc::clone(&start);
+        pending.push(tokio::spawn(async move {
+            let query = format!("q{index}");
+            let client = client();
+            start.wait().await;
+            let response = client
+                .post(url)
+                .header("x-requested-with", "fetch")
+                .header("origin", origin)
+                .body(format!("query={query}"))
+                .send()
+                .await
+                .expect("submit");
+            assert_eq!(200, response.status().as_u16());
+            let body: serde_json::Value = response.json().await.expect("submit json");
+            let seq = body["seq"].as_u64().expect("seq in the submit answer") as u32;
+            (seq, query)
+        }));
+    }
+    let mut claimed = Vec::new();
+    for handle in pending {
+        claimed.push(handle.await.expect("submit task"));
+    }
+    claimed.sort_unstable();
+    let seqs: Vec<u32> = claimed.iter().map(|(seq, _)| *seq).collect();
+    assert_eq!(
+        (1..=SUBMITS).collect::<Vec<u32>>(),
+        seqs,
+        "every submit claims exactly one seq"
+    );
+    let (newest, newest_query) = claimed.last().expect("a newest seq").clone();
+
+    for (seq, _) in claimed.iter().filter(|(seq, _)| *seq != newest) {
+        assert!(
+            !session
+                .publish_results(*seq, vec![result_item("Stale Drama")], None)
+                .await,
+            "seq {seq} is stale"
+        );
+    }
+    assert!(
+        session
+            .publish_results(newest, vec![result_item("Newest Drama")], None)
+            .await,
+        "the newest seq owns the snapshot"
+    );
+
+    let snapshot = results_snapshot(&session).await;
+    assert_eq!(Some("ready"), snapshot["state"].as_str());
+    assert_eq!(Some(newest_query.as_str()), snapshot["query"].as_str());
+    let titles: Vec<&str> = snapshot["items"]
+        .as_array()
+        .expect("items")
+        .iter()
+        .filter_map(|item| item["title"].as_str())
+        .collect();
+    assert_eq!(vec!["Newest Drama"], titles);
+
     session.stop().await;
 }
