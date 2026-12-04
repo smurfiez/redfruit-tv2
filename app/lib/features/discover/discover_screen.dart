@@ -16,6 +16,7 @@ import '../../design/theme_tokens.dart';
 import '../../design/tv_focus_card.dart';
 import '../../l10n/app_localizations.dart';
 import '../app_shell.dart';
+import '../search/search_controller.dart';
 import 'discover_controller.dart';
 
 /// The Discover tab: browse server-defined filters over a poster grid.
@@ -187,10 +188,24 @@ class _DiscoverScreenState extends ConsumerState<DiscoverScreen> {
     if (state.groups.isEmpty || state.status == DiscoverStatus.loading) return;
     if (state.unmatchedTag == tag) {
       _tagHandled = true;
-      final query = Uri.encodeQueryComponent(tag);
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (_disposing || !mounted) return;
-        context.go('/search?q=$query');
+        // Seed the single search entry point before navigating: the route
+        // param is gone, so the submit is what actually runs the lookup.
+        //
+        // `searchControllerProvider` is autoDispose and a `.notifier` read
+        // schedules its disposal, while SearchScreen only subscribes once it
+        // builds. Listening here keeps the seeded controller alive across the
+        // route swap; the subscription closes with this screen.
+        ref.listenManual(searchControllerProvider, (
+          SearchState? previous,
+          SearchState next,
+        ) {});
+        ref.read(searchControllerProvider.notifier).setQuery(tag);
+        unawaited(
+          ref.read(searchControllerProvider.notifier).submit(query: tag),
+        );
+        context.go('/search');
       });
       return;
     }

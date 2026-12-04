@@ -127,17 +127,18 @@ class PhoneSearchReceiverController
           .read(bridgeProvider)
           .pollPhoneInput(token: token);
       if (_disposed || poll == null) return;
+      // A pick that shares the poll with a query must not wait behind the
+      // vendor search's network round trip, so it is handled first.
+      final PhoneInputPickDto? pick = poll.pick;
+      if (pick != null) {
+        state = state.copyWith(lastPick: pick, pickSeq: state.pickSeq + 1);
+      }
       final PhoneInputQueryDto? query = poll.query;
       if (query != null) {
         final String trimmed = query.query.trim();
         if (trimmed.isNotEmpty) {
           await _runSearch(token, query.seq, trimmed);
         }
-        return;
-      }
-      final PhoneInputPickDto? pick = poll.pick;
-      if (pick != null) {
-        state = state.copyWith(lastPick: pick, pickSeq: state.pickSeq + 1);
       }
     } catch (_) {
       // One failed poll must never kill the receiver; the next tick retries.

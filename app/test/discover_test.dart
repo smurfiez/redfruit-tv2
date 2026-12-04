@@ -8,6 +8,7 @@ import 'package:redfruit_tv/core/bridge.dart';
 import 'package:redfruit_tv/core/fake_bridge.dart';
 import 'package:redfruit_tv/features/discover/discover_controller.dart';
 import 'package:redfruit_tv/features/discover/discover_screen.dart';
+import 'package:redfruit_tv/features/search/search_controller.dart';
 
 import 'support/harness.dart';
 
@@ -584,10 +585,33 @@ void main() {
     WidgetTester tester,
   ) async {
     final harness = TestHarness();
-    await harness.pump(tester, const DiscoverScreen(initialTag: '不存在'));
+    await harness.pump(
+      tester,
+      const DiscoverScreen(initialTag: '不存在'),
+      settle: false,
+    );
+    // The harness renders a stub for `/search`, so nothing there takes over the
+    // auto-dispose controller the deep link seeds. Hold a listener to model the
+    // real search screen subscribing to it.
+    final search = harness.container.listen(
+      searchControllerProvider,
+      (SearchState? previous, SearchState next) {},
+    );
+    addTearDown(search.close);
+    await tester.pumpAndSettle();
 
     expect(harness.lastPath, '/search');
-    expect(harness.lastQuery['q'], '不存在');
+    // The deep link seeds the one search entry point, so the query is in the
+    // box, submitted, and the search actually ran.
+    final SearchState state = harness.container.read(searchControllerProvider);
+    expect(state.query, '不存在');
+    expect(state.submittedQuery, '不存在');
+    expect(
+      harness.bridge.callsTo('search').map(
+        (BridgeCall call) => call.args['query'],
+      ),
+      contains('不存在'),
+    );
     expect(
       harness.container.read(discoverControllerProvider).unmatchedTag,
       '不存在',
