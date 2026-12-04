@@ -1592,6 +1592,65 @@ async fn search_paginates_with_next_offset_search_id_and_passback() {
 /// one-based index through the engine parser, and performs one batched metadata
 /// read for all rows that need a title or cover.
 #[tokio::test]
+async fn cloud_history_reads_the_root_video_data_shape() {
+    let _guard = seam().await;
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/reading/bookapi/read_progress/list/v1/"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(
+            r#"{"code":0,"video_data":[
+                {"series_id":"900","vid":"8001","vid_index":2,"current_play_time":1000,"current_total_time":4000,"last_watch_time":1700000000000}
+            ]}"#,
+        ))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/reading/bookapi/multi-detail/v1/"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(
+            r#"{"code":0,"data":[{"book_id":"900","book_name":"Root Drama","thumb_url":"https://cdn.test/900.jpg"}]}"#,
+        ))
+        .mount(&server)
+        .await;
+    std::env::set_var("REDFRUIT_API_BASE", server.uri());
+    let credentials = serde_json::json!({ "cookie": "sid=root" }).to_string();
+
+    let rows = api::cloud_history(credentials).await.expect("history");
+    assert_eq!(1, rows.len());
+    assert_eq!("900", rows[0].series_id);
+    assert_eq!("8001", rows[0].episode_id);
+    assert_eq!(1, rows[0].vid_index);
+    assert_eq!("Root Drama", rows[0].title);
+    assert_eq!("https://cdn.test/900.jpg", rows[0].cover_url);
+
+    std::env::remove_var("REDFRUIT_API_BASE");
+}
+
+#[tokio::test]
+async fn cloud_favorites_reads_the_flat_series_cover_url_shape() {
+    let _guard = seam().await;
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/reading/bookapi/bookshelf/video/info/v1/"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(
+            r#"{"code":0,"data":{"video_shelf_info":[
+                {"video_data":{"series_id":"1","episode_cnt":12},"series_title":"第一部","series_cover_url":"https://example.com/a.jpg","collect_time":100}
+            ]}}"#,
+        ))
+        .mount(&server)
+        .await;
+    std::env::set_var("REDFRUIT_API_BASE", server.uri());
+    let credentials = serde_json::json!({ "cookie": "sid=fav" }).to_string();
+
+    let rows = api::cloud_favorites(credentials).await.expect("favorites");
+    assert_eq!(1, rows.len());
+    assert_eq!("1", rows[0].id);
+    assert_eq!("第一部", rows[0].title);
+    assert_eq!("https://example.com/a.jpg", rows[0].cover_url);
+
+    std::env::remove_var("REDFRUIT_API_BASE");
+}
+
+#[tokio::test]
 async fn cloud_history_maps_video_data_and_enriches_with_one_batched_detail_read() {
     let _guard = seam().await;
     let server = MockServer::start().await;

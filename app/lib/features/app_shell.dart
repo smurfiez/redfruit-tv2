@@ -55,6 +55,14 @@ class _AppShellState extends State<AppShell> {
   Timer? _exitHintTimer;
   static const Duration _exitWindow = Duration(seconds: 2);
 
+  /// Channel that produced the last *processed* Back.
+  ///
+  /// One physical Back can be reported twice: as a remote key event handled by
+  /// [_onShellKey] and as a platform pop routed through [PopScope]. The second
+  /// report of the same press must not count as the second press that quits,
+  /// so a report on the other channel is dropped while the first one stands.
+  bool? _lastBackWasKey;
+
   @override
   void dispose() {
     _exitHintTimer?.cancel();
@@ -83,13 +91,20 @@ class _AppShellState extends State<AppShell> {
     }
   }
 
-  void _handleShellBack() {
+  void _handleShellBack({required bool fromKey}) {
+    final lastWasKey = _lastBackWasKey;
+    if (lastWasKey != null && lastWasKey != fromKey) {
+      // Same physical press on the other channel: the first report wins and
+      // the recorded channel stays put, so the next press is still counted.
+      return;
+    }
+    _lastBackWasKey = fromKey;
+    final now = DateTime.now();
     if (widget.currentPath != '/home') {
       _resetExitHint();
       context.go('/home');
       return;
     }
-    final now = DateTime.now();
     if (_lastBackAt != null && now.difference(_lastBackAt!) < _exitWindow) {
       _resetExitHint();
       SystemNavigator.pop();
@@ -154,7 +169,7 @@ class _AppShellState extends State<AppShell> {
     if (remoteActionFor(event.logicalKey) != RemoteAction.back) {
       return KeyEventResult.ignored;
     }
-    _handleShellBack();
+    _handleShellBack(fromKey: true);
     // Handled so FlutterActivity does not also fire onBackPressed/popRoute.
     return KeyEventResult.handled;
   }
@@ -165,7 +180,7 @@ class _AppShellState extends State<AppShell> {
       canPop: false,
       onPopInvokedWithResult: (bool didPop, Object? result) {
         if (didPop) return;
-        _handleShellBack();
+        _handleShellBack(fromKey: false);
       },
       child: AppShellFocus(
         focusNavBar: _focusNavBar,

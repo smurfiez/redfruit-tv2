@@ -708,6 +708,18 @@ fn favorites_parse_the_live_bookshelf_shapes() {
     assert_eq!(rows[0].title, "书架剧");
     assert_eq!(rows[0].cover_url, "https://cdn.test/8801.jpg");
 
+    // Current upstream: a flat `data.video_shelf_info` array with the cover on
+    // the row (`series_cover_url`) and nothing usable inside `video_data`.
+    let upstream = r#"{"code":0,"data":{"video_shelf_info":[
+        {"video_data":{"series_id":"1","episode_cnt":12},"series_title":"第一部","series_cover_url":"https://example.com/a.jpg","collect_time":100}
+    ]}}"#;
+    let rows = favorites(upstream).expect("upstream shelf parses");
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].id, "1");
+    assert_eq!(rows[0].title, "第一部");
+    assert_eq!(rows[0].cover_url, "https://example.com/a.jpg");
+    assert_eq!(rows[0].progress_ms, 100_000, "collect_time seconds → ms");
+
     // `data.list` fallback and rows without a usable id are skipped.
     let list = r#"{"code":0,"data":{"list":[
         {"id":9901,"title":"列表剧","cover":"https://cdn.test/9901.jpg"},
@@ -798,6 +810,26 @@ fn history_parses_the_live_progress_shapes() {
     assert_eq!(second.read_timestamp_ms, 1_700_000_000_000, "ms stays ms");
     assert_eq!(second.title, "别的剧");
     assert_eq!(second.cover_url, "https://cdn.test/7702.jpg");
+
+    // Current upstream: the list is at the root (`{"code":0,"video_data":[…]}`).
+    let upstream = r#"{"code":0,"video_data":[
+        {"series_id":"123","vid":"456","vid_index":3,"current_play_time":43210,"current_total_time":90000,"last_watch_time":1792500000}
+    ]}"#;
+    let rows = history(upstream).expect("root video_data parses");
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].book_id, "123");
+    assert_eq!(rows[0].item_id, "456");
+    assert_eq!(rows[0].vid_index, 3);
+    assert_eq!(rows[0].read_timestamp_ms, 1_792_500_000_000, "seconds → ms");
+
+    // Some builds wrap the list one extra level under `data.data`.
+    let nested = r#"{"code":0,"data":{"data":{"video_data":[
+        {"book_id":"9","vid":"10","vid_index":1}
+    ]}}}"#;
+    let rows = history(nested).expect("nested video_data parses");
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].book_id, "9");
+    assert_eq!(rows[0].item_id, "10");
 }
 
 /// Bug 5: `CloudProgress` deserializes legacy payloads without the new

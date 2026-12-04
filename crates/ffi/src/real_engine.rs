@@ -149,13 +149,20 @@ fn parse_cloud_profile(body: &str) -> anyhow::Result<redfruit_engine::social::ac
     })
 }
 
-fn normalize_cloud_array(body: &str, path: &[&str]) -> anyhow::Result<String> {
+fn normalize_cloud_array(body: &str, paths: &[&[&str]]) -> anyhow::Result<String> {
     let mut value: serde_json::Value = serde_json::from_str(body)?;
-    let mut cursor = &value;
-    for key in path {
-        cursor = cursor.get(*key).unwrap_or(&serde_json::Value::Null);
-    }
-    let rows = cursor.as_array().cloned().unwrap_or_default();
+    let rows = paths.iter().find_map(|path| {
+        let mut cursor = &value;
+        for key in *path {
+            cursor = cursor.get(*key)?;
+        }
+        cursor.as_array().cloned()
+    });
+    // No known shape: leave the body untouched so the parser can still try
+    // every fallback instead of being handed a synthetic empty list.
+    let Some(rows) = rows else {
+        return Ok(value.to_string());
+    };
     let data = value
         .get_mut("data")
         .and_then(|value| value.as_object_mut());
@@ -171,15 +178,25 @@ fn normalize_cloud_array(body: &str, path: &[&str]) -> anyhow::Result<String> {
 }
 
 fn normalize_cloud_favorites(body: &str) -> anyhow::Result<String> {
-    normalize_cloud_array(body, &["data", "video_shelf_info"])
+    normalize_cloud_array(
+        body,
+        &[&["data", "video_shelf_info"], &["video_shelf_info"]],
+    )
 }
 
 fn normalize_cloud_history(body: &str) -> anyhow::Result<String> {
-    normalize_cloud_array(body, &["data", "video_data"])
+    normalize_cloud_array(
+        body,
+        &[
+            &["video_data"],
+            &["data", "video_data"],
+            &["data", "data", "video_data"],
+        ],
+    )
 }
 
 fn normalize_cloud_reservations(body: &str) -> anyhow::Result<String> {
-    normalize_cloud_array(body, &["data", "subscribe_items"])
+    normalize_cloud_array(body, &[&["data", "subscribe_items"]])
 }
 
 /// First header probe for a rendition: `ftyp` plus the `moov` of most sources.

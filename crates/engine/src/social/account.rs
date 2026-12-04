@@ -748,8 +748,9 @@ pub fn favorites(body: &str) -> Result<Vec<CloudSeries>, EngineError> {
             &["data", "bookshelf_list"],
             &["data", "video_list"],
             &["data", "list"],
-            // The legacy flat spelling stays last so older fixtures keep parsing.
+            // The legacy flat spellings stay last so older fixtures keep parsing.
             &["video_shelf_info", "video_list"],
+            &["video_shelf_info"],
         ],
     );
     Ok(rows.iter().filter_map(|row| favorite_series(row)).collect())
@@ -779,6 +780,7 @@ fn favorite_series(row: &serde_json::Value) -> Option<CloudSeries> {
         cover_url: clean_url(&pick_string(
             &[obj, row],
             &[
+                "series_cover_url",
                 "thumb_url",
                 "bookshelf_thumb_url",
                 "series_cover",
@@ -805,7 +807,11 @@ pub fn history(body: &str) -> Result<Vec<CloudProgress>, EngineError> {
     let rows = find_rows(
         &j,
         &[
+            // The live device returns `{"code":0,"video_data":[…]}`; the web
+            // builds wrap it once or twice under `data`.
+            &["video_data"],
             &["data", "video_data"],
+            &["data", "data", "video_data"],
             &["data", "list"],
             &["data", "progress_list"],
             &["data", "read_progress_list"],
@@ -856,7 +862,7 @@ fn history_progress(row: &serde_json::Value) -> Option<CloudProgress> {
         ),
         cover_url: clean_url(&pick_string(
             &[obj, row],
-            &["thumb_url", "series_cover", "cover_url", "cover"],
+            &["thumb_url", "series_cover_url", "series_cover", "cover_url", "cover"],
         )),
     })
 }

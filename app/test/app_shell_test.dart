@@ -306,6 +306,32 @@ void main() {
     expect(find.byKey(const ValueKey<String>('shell-exit-hint')), findsNothing);
   });
 
+  testWidgets('one Back press reaches both channels and still only arms hint', (
+    tester,
+  ) async {
+    await pumpApp(tester);
+    final pops = capturePlatformPops(tester);
+
+    // Android can report the same physical Back twice: as a remote key event
+    // handled by the shell, and as a platform pop routed through PopScope.
+    // Both describe one press, so the app must not quit on the first one.
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.binding.handlePopRoute();
+    await tester.pump();
+
+    expect(
+      find.byKey(const ValueKey<String>('shell-exit-hint')),
+      findsOneWidget,
+    );
+    expect(pops, isEmpty, reason: 'One physical press must never quit');
+
+    // A genuine second press still quits.
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(pops, hasLength(1));
+  });
+
   testWidgets('leaving home while hint is armed resets the exit window', (
     tester,
   ) async {
