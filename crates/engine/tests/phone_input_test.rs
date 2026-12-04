@@ -128,6 +128,10 @@ async fn get_search_returns_form_with_submit_only_fetch_hook() {
         html.contains("lastSeq"),
         "results are matched by submit seq"
     );
+    assert!(
+        html.contains("if (signature === lastRender) return;"),
+        "an unchanged snapshot never rebuilds the cover list"
+    );
     assert!(html.contains("fetch('/search/submit'"), "fetch hook");
     assert!(html.contains("X-Requested-With"), "fetch marker header");
     assert!(html.contains("id=\"status\""), "inline status pill");

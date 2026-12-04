@@ -120,6 +120,9 @@ p.meta{margin:4px 0 0;font-size:12px;color:var(--muted)}
   // Seq of the last submit this page made; a snapshot for another seq is
   // either an answer we already replaced or a page load catching up (0).
   let lastSeq = 0;
+  // What the list currently shows. Rebuilding it for an unchanged snapshot
+  // destroys every cover <img>, which the eye reads as a twice-a-second flash.
+  let lastRender = '';
 
   function clear(node) {
     while (node.firstChild) node.removeChild(node.firstChild);
@@ -228,6 +231,12 @@ p.meta{margin:4px 0 0;font-size:12px;color:var(--muted)}
       // Only the seq this page submitted owns the list. Search runs on submit,
       // so editing the box must not hide the results already on screen.
       if (lastSeq && snapshot.seq !== lastSeq) return;
+      // Polling is for freshness, not repainting: an unchanged snapshot keeps
+      // the current cards (and their loaded images) in place.
+      const signature = snapshot.seq + '|' + snapshot.state + '|' +
+        (snapshot.error || '') + '|' + JSON.stringify(snapshot.items || []);
+      if (signature === lastRender) return;
+      lastRender = signature;
       render(snapshot);
     } catch (err) {
       failures += 1;
@@ -256,6 +265,8 @@ p.meta{margin:4px 0 0;font-size:12px;color:var(--muted)}
       if (!res.ok) throw new Error('HTTP ' + res.status);
       const answer = await res.json().catch(() => ({}));
       if (typeof answer.seq === 'number') lastSeq = answer.seq;
+      // The next poll must paint the new search even if it looks like the last.
+      lastRender = '';
       // A pasted share message is searched by the title inside its 《…》, so
       // showing the answer's query tells the user what the TV is looking for.
       if (typeof answer.query === 'string' && answer.query) q.value = answer.query;
@@ -269,6 +280,7 @@ p.meta{margin:4px 0 0;font-size:12px;color:var(--muted)}
     } catch (err) {
       // The TV may still have taken the submit; accept whatever it reports.
       lastSeq = 0;
+      lastRender = '';
       status.className = 'status err';
       status.textContent = '发送失败，请重试 · Could not reach the TV, try again';
     }
