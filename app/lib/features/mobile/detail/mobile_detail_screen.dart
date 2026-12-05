@@ -573,12 +573,26 @@ class _Hero extends StatelessWidget {
       child: Stack(
         fit: StackFit.expand,
         children: <Widget>[
-          ImageFiltered(
-            imageFilter: ImageFilter.blur(sigmaX: 24, sigmaY: 24),
-            child: HomeProxyImage(
-              rawUrl: detail.coverUrl,
-              fit: BoxFit.cover,
-              cacheWidth: 480,
+          // Blur a 240px-wide decode and scale it up instead of filtering the
+          // full-bleed image: a full-resolution blur stalls the raster thread
+          // and makes the page feel frozen while the cover loads.
+          Positioned.fill(
+            child: RepaintBoundary(
+              child: FittedBox(
+                fit: BoxFit.cover,
+                child: ImageFiltered(
+                  imageFilter: ImageFilter.blur(sigmaX: 6, sigmaY: 6),
+                  child: SizedBox(
+                    width: 240,
+                    height: 360,
+                    child: HomeProxyImage(
+                      rawUrl: detail.coverUrl,
+                      fit: BoxFit.cover,
+                      cacheWidth: 240,
+                    ),
+                  ),
+                ),
+              ),
             ),
           ),
           DecoratedBox(

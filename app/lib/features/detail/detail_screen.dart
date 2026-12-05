@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Series detail screen: hero, grouped episodes, related and producer drawers.
 
+import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
@@ -10,6 +11,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../core/bridge.dart';
+import '../../core/cover_image_cache.dart';
 import '../../core/favorite_revision.dart';
 import '../../core/focus/remote_key_handler.dart';
 import '../../core/focus/tv_focus_scope.dart';
@@ -807,39 +809,85 @@ class _FullTitleDialog extends StatelessWidget {
 ///
 /// The blur is applied to the poster image itself — never to the backdrop — so
 /// [`LiquidGlassSurface`] stays the only backdrop-blurring surface on screen.
-class _HeroBackdrop extends ConsumerWidget {
+class _HeroBackdrop extends ConsumerStatefulWidget {
   const _HeroBackdrop({required this.coverUrl});
 
   final String coverUrl;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<_HeroBackdrop> createState() => _HeroBackdropState();
+}
+
+class _HeroBackdropState extends ConsumerState<_HeroBackdrop> {
+  String? _resolvedUrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _syncUrl();
+  }
+
+  @override
+  void didUpdateWidget(covariant _HeroBackdrop oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.coverUrl != widget.coverUrl) _syncUrl();
+  }
+
+  void _syncUrl() {
+    final bridge = ref.read(bridgeProvider);
+    final cached = CoverImageCache.peek(bridge, widget.coverUrl);
+    if (cached != null && cached.isNotEmpty) {
+      _resolvedUrl = cached;
+      return;
+    }
+    _resolvedUrl = null;
+    unawaited(_resolve(bridge, widget.coverUrl));
+  }
+
+  Future<void> _resolve(Bridge bridge, String raw) async {
+    try {
+      final url = await CoverImageCache.resolve(bridge, raw);
+      if (url.isEmpty) return;
+      if (!mounted || widget.coverUrl != raw) return;
+      setState(() => _resolvedUrl = url);
+    } catch (_) {
+      // Leave the solid placeholder when proxy resolution fails.
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final tokens = RedfruitTokens.of(context);
+    final url = _resolvedUrl;
     return ClipRect(
       child: Stack(
         fit: StackFit.expand,
         children: <Widget>[
-          FutureBuilder<String>(
-            future: ref
-                .read(bridgeProvider)
-                .imageProxyUrl(rawHttpsUrl: coverUrl),
-            builder: (BuildContext context, AsyncSnapshot<String> snapshot) {
-              final url = snapshot.data;
-              if (url == null || url.isEmpty) {
-                return const ColoredBox(color: Color(0xFF1E2028));
-              }
-              return ImageFiltered(
-                imageFilter: ui.ImageFilter.blur(sigmaX: 42, sigmaY: 42),
-                child: Image.network(
-                  url,
+          if (url != null && url.isNotEmpty)
+            // Blur is applied to a 240px-wide decode and then scaled up by
+            // FittedBox, so the expensive filter runs at thumbnail resolution
+            // instead of full screen. A full-resolution 42-sigma blur saturates
+            // the raster thread on API 24 TV hardware and freezes remote input.
+            Positioned.fill(
+              child: RepaintBoundary(
+                child: FittedBox(
                   fit: BoxFit.cover,
-                  cacheWidth: 240,
-                  errorBuilder: (BuildContext _, Object _, StackTrace? _) =>
-                      const ColoredBox(color: Color(0xFF1E2028)),
+                  child: ImageFiltered(
+                    imageFilter: ui.ImageFilter.blur(sigmaX: 6, sigmaY: 6),
+                    child: Image.network(
+                      url,
+                      width: 240,
+                      fit: BoxFit.cover,
+                      cacheWidth: 240,
+                      errorBuilder: (BuildContext _, Object _, StackTrace? _) =>
+                          const ColoredBox(color: Color(0xFF1E2028)),
+                    ),
+                  ),
                 ),
-              );
-            },
-          ),
+              ),
+            )
+          else
+            const ColoredBox(color: Color(0xFF1E2028)),
           DecoratedBox(
             decoration: BoxDecoration(
               gradient: LinearGradient(
@@ -874,14 +922,56 @@ class _HeroBackdrop extends ConsumerWidget {
 }
 
 /// 2:3 poster at exactly 200x300 dp, loaded through the Rust image proxy.
-class _HeroPoster extends ConsumerWidget {
+class _HeroPoster extends ConsumerStatefulWidget {
   const _HeroPoster({required this.coverUrl});
 
   final String coverUrl;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<_HeroPoster> createState() => _HeroPosterState();
+}
+
+class _HeroPosterState extends ConsumerState<_HeroPoster> {
+  String? _resolvedUrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _syncUrl();
+  }
+
+  @override
+  void didUpdateWidget(covariant _HeroPoster oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.coverUrl != widget.coverUrl) _syncUrl();
+  }
+
+  void _syncUrl() {
+    final bridge = ref.read(bridgeProvider);
+    final cached = CoverImageCache.peek(bridge, widget.coverUrl);
+    if (cached != null && cached.isNotEmpty) {
+      _resolvedUrl = cached;
+      return;
+    }
+    _resolvedUrl = null;
+    unawaited(_resolve(bridge, widget.coverUrl));
+  }
+
+  Future<void> _resolve(Bridge bridge, String raw) async {
+    try {
+      final url = await CoverImageCache.resolve(bridge, raw);
+      if (url.isEmpty) return;
+      if (!mounted || widget.coverUrl != raw) return;
+      setState(() => _resolvedUrl = url);
+    } catch (_) {
+      // Leave the skeleton visible when proxy resolution fails.
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final tokens = RedfruitTokens.of(context);
+    final url = _resolvedUrl;
     return SizedBox(
       width: 200,
       height: 300,
@@ -900,27 +990,24 @@ class _HeroPoster extends ConsumerWidget {
         ),
         child: ClipRRect(
           borderRadius: BorderRadius.circular(15),
-          child: FutureBuilder<String>(
-            future: ref
-                .read(bridgeProvider)
-                .imageProxyUrl(rawHttpsUrl: coverUrl),
-            builder: (BuildContext context, AsyncSnapshot<String> snapshot) {
-              final url = snapshot.data;
-              if (url == null || url.isEmpty) return const _PosterSkeleton();
-              return Image.network(
-                url,
-                fit: BoxFit.cover,
-                cacheWidth: 400,
-                errorBuilder: (BuildContext _, Object _, StackTrace? _) =>
-                    const _PosterSkeleton(),
-                loadingBuilder: (
-                  BuildContext _,
-                  Widget child,
-                  ImageChunkEvent? progress,
-                ) =>
-                    progress == null ? child : const _PosterSkeleton(),
-              );
-            },
+          child: RepaintBoundary(
+            child: url == null || url.isEmpty
+                ? const _PosterSkeleton()
+                : Image.network(
+                    url,
+                    fit: BoxFit.cover,
+                    cacheWidth: 400,
+                    gaplessPlayback: true,
+                    errorBuilder:
+                        (BuildContext _, Object _, StackTrace? _) =>
+                            const _PosterSkeleton(),
+                    loadingBuilder: (
+                      BuildContext _,
+                      Widget child,
+                      ImageChunkEvent? progress,
+                    ) =>
+                        progress == null ? child : const _PosterSkeleton(),
+                  ),
           ),
         ),
       ),
