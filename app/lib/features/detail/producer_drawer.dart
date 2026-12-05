@@ -12,8 +12,8 @@ import '../../core/bridge.dart';
 import '../../core/focus/remote_key_handler.dart';
 import '../../core/focus/tv_focus_scope.dart';
 import '../../design/liquid_glass.dart';
+import '../../design/proxy_image.dart';
 import '../../design/theme_tokens.dart';
-import '../../di.dart';
 import '../../l10n/app_localizations.dart';
 import 'episode_grid.dart';
 import 'producer_works_controller.dart';
@@ -388,21 +388,10 @@ class _ProducerThumb extends ConsumerWidget {
       height: 84,
       child: ClipRRect(
         borderRadius: BorderRadius.circular(8),
-        child: FutureBuilder<String>(
-          future: ref.read(bridgeProvider).imageProxyUrl(rawHttpsUrl: coverUrl),
-          builder: (BuildContext context, AsyncSnapshot<String> snapshot) {
-            final url = snapshot.data;
-            if (url == null || url.isEmpty) {
-              return ColoredBox(color: tokens.bgGrouped);
-            }
-            return Image.network(
-              url,
-              fit: BoxFit.cover,
-              cacheWidth: 168,
-              errorBuilder: (BuildContext _, Object _, StackTrace? _) =>
-                  ColoredBox(color: tokens.bgGrouped),
-            );
-          },
+        child: ProxyImage(
+          rawUrl: coverUrl,
+          cacheWidth: 168,
+          placeholder: (_) => ColoredBox(color: tokens.bgGrouped),
         ),
       ),
     );

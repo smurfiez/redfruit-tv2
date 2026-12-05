@@ -14,6 +14,7 @@ import '../../core/focus/tv_focus_scope.dart';
 import '../../core/player/player_controller.dart';
 import '../../data/settings_store.dart' as store;
 import '../../design/liquid_glass.dart';
+import '../../design/proxy_image.dart';
 import '../../design/theme_tokens.dart';
 import '../../di.dart';
 import '../../l10n/app_localizations.dart';
@@ -1147,21 +1148,10 @@ class _RelatedThumb extends ConsumerWidget {
       height: 84,
       child: ClipRRect(
         borderRadius: BorderRadius.circular(8),
-        child: FutureBuilder<String>(
-          future: ref.read(bridgeProvider).imageProxyUrl(rawHttpsUrl: coverUrl),
-          builder: (BuildContext context, AsyncSnapshot<String> snapshot) {
-            final url = snapshot.data;
-            if (url == null || url.isEmpty) {
-              return ColoredBox(color: tokens.bgGrouped);
-            }
-            return Image.network(
-              url,
-              fit: BoxFit.cover,
-              cacheWidth: 168,
-              errorBuilder: (BuildContext _, Object _, StackTrace? _) =>
-                  ColoredBox(color: tokens.bgGrouped),
-            );
-          },
+        child: ProxyImage(
+          rawUrl: coverUrl,
+          cacheWidth: 168,
+          placeholder: (_) => ColoredBox(color: tokens.bgGrouped),
         ),
       ),
     );

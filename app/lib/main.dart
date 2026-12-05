@@ -37,14 +37,15 @@ Future<void> main() async {
   // `FakeBridge`, so a host without the dylib stays testable.
   await _initRustEngine();
 
-  // Mobile hosts get a larger poster budget; Android TV keeps the Android 7
-  // memory contract (a 60-entry / 40 MiB image cache ceiling).
+  // Mobile hosts get a larger poster budget; Android TV keeps a conservative
+  // ceiling tuned for the Android 7 / 32-bit memory contract, raised a little
+  // from the old 60 / 40 MiB so the detail rails and episode posters stay warm.
   if (Platform.isIOS) {
     PaintingBinding.instance.imageCache.maximumSize = 200;
     PaintingBinding.instance.imageCache.maximumSizeBytes = 120 << 20;
   } else {
-    PaintingBinding.instance.imageCache.maximumSize = 60;
-    PaintingBinding.instance.imageCache.maximumSizeBytes = 40 << 20;
+    PaintingBinding.instance.imageCache.maximumSize = 80;
+    PaintingBinding.instance.imageCache.maximumSizeBytes = 64 << 20;
   }
 
   final preferences = await SharedPreferences.getInstance();

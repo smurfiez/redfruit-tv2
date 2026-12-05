@@ -336,14 +336,17 @@ class _EpisodeGridState extends State<EpisodeGrid> {
                       right: column == kEpisodeGridColumns - 1 ? 0 : 10,
                     ),
                     child: column < end - start
-                        ? _EpisodeTile(
-                            key: ValueKey<String>(
-                              'detail-episode-${tiles[start + column].number}',
+                        ? RepaintBoundary(
+                            child: _EpisodeTile(
+                              key: ValueKey<String>(
+                                'detail-episode-${tiles[start + column].number}',
+                              ),
+                              episode: tiles[start + column],
+                              resume: _isResume(tiles[start + column]),
+                              watched: _isWatched(tiles[start + column]),
+                              onActivate: () =>
+                                  _select(tiles[start + column]),
                             ),
-                            episode: tiles[start + column],
-                            resume: _isResume(tiles[start + column]),
-                            watched: _isWatched(tiles[start + column]),
-                            onActivate: () => _select(tiles[start + column]),
                           )
                         : const SizedBox(height: 54),
                   ),

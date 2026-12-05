@@ -879,6 +879,7 @@ class _HeroBackdropState extends ConsumerState<_HeroBackdrop> {
                       width: 240,
                       fit: BoxFit.cover,
                       cacheWidth: 240,
+                      filterQuality: FilterQuality.low,
                       errorBuilder: (BuildContext _, Object _, StackTrace? _) =>
                           const ColoredBox(color: Color(0xFF1E2028)),
                     ),
@@ -998,6 +999,7 @@ class _HeroPosterState extends ConsumerState<_HeroPoster> {
                     fit: BoxFit.cover,
                     cacheWidth: 400,
                     gaplessPlayback: true,
+                    filterQuality: FilterQuality.low,
                     errorBuilder:
                         (BuildContext _, Object _, StackTrace? _) =>
                             const _PosterSkeleton(),

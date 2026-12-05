@@ -11,6 +11,7 @@ import 'package:qr_flutter/qr_flutter.dart';
 import '../../core/focus/remote_key_handler.dart';
 import '../../core/session.dart';
 import '../../design/liquid_glass.dart';
+import '../../design/proxy_image.dart';
 import '../../design/theme_tokens.dart';
 import '../../di.dart';
 import '../../l10n/app_localizations.dart';
@@ -417,26 +418,11 @@ class _Avatar extends ConsumerWidget {
         height: 132,
         child: url == null || url.isEmpty
             ? ColoredBox(color: tokens.bgGrouped, child: placeholder)
-            : FutureBuilder<String>(
-                future: ref
-                    .read(bridgeProvider)
-                    .imageProxyUrl(rawHttpsUrl: url),
-                builder: (BuildContext context, AsyncSnapshot<String> snap) {
-                  final proxied = snap.data;
-                  if (proxied == null || proxied.isEmpty) {
-                    return ColoredBox(
-                      color: tokens.bgGrouped,
-                      child: placeholder,
-                    );
-                  }
-                  return Image.network(
-                    proxied,
-                    fit: BoxFit.cover,
-                    cacheWidth: 264,
-                    errorBuilder: (_, _, _) =>
-                        ColoredBox(color: tokens.bgGrouped, child: placeholder),
-                  );
-                },
+            : ProxyImage(
+                rawUrl: url,
+                cacheWidth: 264,
+                placeholder: (_) =>
+                    ColoredBox(color: tokens.bgGrouped, child: placeholder),
               ),
       ),
     );

@@ -83,6 +83,7 @@ class _HomeProxyImageState extends ConsumerState<HomeProxyImage> {
       url,
       fit: widget.fit,
       cacheWidth: widget.cacheWidth,
+      filterQuality: FilterQuality.low,
       opacity: widget.opacity < 1.0
           ? AlwaysStoppedAnimation<double>(widget.opacity)
           : null,
