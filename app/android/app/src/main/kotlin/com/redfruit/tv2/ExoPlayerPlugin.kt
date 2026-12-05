@@ -116,6 +116,17 @@ class ExoPlayerPlugin : FlutterPlugin, MethodChannel.MethodCallHandler,
         }
 
         override fun onVideoSizeChanged(videoSize: VideoSize) {
+            // Keep the SurfaceTexture's default buffer size in step with the
+            // active stream. A reused entry keeps the previous video's buffer
+            // size, so a stream with a different resolution (or a non-aligned
+            // stride) is sampled against the wrong dimensions and shows a green,
+            // deformed edge until the next size change.
+            val entry = surfaceTextureEntry
+            val width = videoSize.width
+            val height = videoSize.height
+            if (entry != null && width > 0 && height > 0) {
+                entry.surfaceTexture().setDefaultBufferSize(width, height)
+            }
             emit()
         }
 
