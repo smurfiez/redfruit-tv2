@@ -13,6 +13,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.util.Log
 import android.view.Surface
 import androidx.media3.common.AudioAttributes
@@ -68,6 +69,11 @@ class ExoPlayerPlugin : FlutterPlugin, MethodChannel.MethodCallHandler,
     private var rotationDegrees = 0
     private var aspectMode = "fit"
     private var droppedFrames = 0L
+
+    /** Rendered-frame window state for the FPS readout. */
+    private var fpsWindowStartMs = 0L
+    private var fpsWindowFrames = 0L
+    private var fps = 0.0
 
     /** True only after the current media item rendered its first video frame. */
     private var hasFirstFrame = false
@@ -275,6 +281,9 @@ class ExoPlayerPlugin : FlutterPlugin, MethodChannel.MethodCallHandler,
         rotationDegrees = call.argument<Int>("rotation") ?: rotationDegrees
         aspectMode = call.argument<String>("aspect") ?: aspectMode
         droppedFrames = 0L
+        fpsWindowStartMs = 0L
+        fpsWindowFrames = 0L
+        fps = 0.0
         // The reused SurfaceTexture still holds the previous video's last frame
         // until the new media renders: report "no frame" before anything emits.
         hasFirstFrame = false
@@ -394,8 +403,30 @@ class ExoPlayerPlugin : FlutterPlugin, MethodChannel.MethodCallHandler,
         map["textureId"] = surfaceTextureEntry?.id()
         map["hasFirstFrame"] = hasFirstFrame
         map["droppedFrames"] = droppedFrames
+        map["fps"] = currentFps(exo)
         map["decoder"] = exo.videoFormat?.codecs ?: exo.videoFormat?.sampleMimeType
         return map
+    }
+
+    /**
+     * Rendered frames per second over a rolling ~500 ms window, derived from the
+     * decoder's cumulative rendered-buffer counter. Returns 0 until enough frames
+     * have elapsed to measure, and while paused/idle.
+     */
+    private fun currentFps(exo: ExoPlayer): Double {
+        val rendered = (exo.videoDecoderCounters?.renderedOutputBufferCount ?: 0).toLong()
+        val now = SystemClock.elapsedRealtime()
+        if (fpsWindowStartMs == 0L) {
+            fpsWindowStartMs = now
+            fpsWindowFrames = rendered
+            return 0.0
+        }
+        val elapsed = now - fpsWindowStartMs
+        if (elapsed < 500L) return fps
+        fps = (rendered - fpsWindowFrames) * 1000.0 / elapsed
+        fpsWindowFrames = rendered
+        fpsWindowStartMs = now
+        return fps
     }
 
     // -------------------------------------------------------------------------

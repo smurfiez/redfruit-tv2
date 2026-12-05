@@ -33,6 +33,7 @@ class AppSettings {
     this.danmakuFontScale = 1.0,
     this.danmakuMaxLanes = 4,
     this.searchUseSystemIme = false,
+    this.showFpsCounter = false,
   });
 
   final AppThemePreset themePreset;
@@ -60,6 +61,9 @@ class AppSettings {
   final int danmakuMaxLanes;
   final bool searchUseSystemIme;
 
+  /// Overlay a live rendered-FPS badge on the player and Home preview.
+  final bool showFpsCounter;
+
   AppSettings copyWith({
     AppThemePreset? themePreset,
     GlassFidelity? glassFidelity,
@@ -80,6 +84,7 @@ class AppSettings {
     double? danmakuFontScale,
     int? danmakuMaxLanes,
     bool? searchUseSystemIme,
+    bool? showFpsCounter,
   }) {
     return AppSettings(
       themePreset: themePreset ?? this.themePreset,
@@ -103,6 +108,7 @@ class AppSettings {
       danmakuFontScale: danmakuFontScale ?? this.danmakuFontScale,
       danmakuMaxLanes: danmakuMaxLanes ?? this.danmakuMaxLanes,
       searchUseSystemIme: searchUseSystemIme ?? this.searchUseSystemIme,
+      showFpsCounter: showFpsCounter ?? this.showFpsCounter,
     );
   }
 
@@ -127,7 +133,8 @@ class AppSettings {
         other.danmakuOpacity == danmakuOpacity &&
         other.danmakuFontScale == danmakuFontScale &&
         other.danmakuMaxLanes == danmakuMaxLanes &&
-        other.searchUseSystemIme == searchUseSystemIme;
+        other.searchUseSystemIme == searchUseSystemIme &&
+        other.showFpsCounter == showFpsCounter;
   }
 
   @override
@@ -150,6 +157,7 @@ class AppSettings {
     danmakuFontScale,
     danmakuMaxLanes,
     searchUseSystemIme,
+    showFpsCounter,
   ]);
 }
 
@@ -176,6 +184,7 @@ abstract class SettingsPersistence {
   static const String danmakuFontKey = 'danmaku_font_scale';
   static const String danmakuLanesKey = 'danmaku_max_lanes';
   static const String searchUseSystemImeKey = 'search_use_system_ime';
+  static const String showFpsCounterKey = 'show_fps_counter';
 }
 
 /// SharedPreferences-backed persistence used by the app.
@@ -324,6 +333,10 @@ class SettingsStore {
         _persistence.get(SettingsPersistence.searchUseSystemImeKey),
         defaults.searchUseSystemIme,
       ),
+      showFpsCounter: _bool(
+        _persistence.get(SettingsPersistence.showFpsCounterKey),
+        defaults.showFpsCounter,
+      ),
     );
   }
 
@@ -393,6 +406,10 @@ class SettingsStore {
     await _persistence.set(
       SettingsPersistence.searchUseSystemImeKey,
       settings.searchUseSystemIme,
+    );
+    await _persistence.set(
+      SettingsPersistence.showFpsCounterKey,
+      settings.showFpsCounter,
     );
   }
 

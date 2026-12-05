@@ -19,6 +19,7 @@ import '../../design/liquid_glass.dart';
 import '../../design/theme_tokens.dart';
 import '../../l10n/app_localizations.dart';
 import '../app_shell.dart';
+import '../player/fps_counter.dart';
 import 'home_controller.dart';
 import 'home_hero_card.dart';
 
@@ -215,6 +216,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               favorites,
             ),
           ),
+          if (settings.showFpsCounter) FpsCounterBadge(player: player),
         ],
       ),
     );

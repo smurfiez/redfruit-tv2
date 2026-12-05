@@ -25,6 +25,7 @@ import '../../design/theme_tokens.dart';
 import '../../di.dart';
 import '../../l10n/app_localizations.dart';
 import 'danmaku_overlay.dart';
+import 'fps_counter.dart';
 import 'persistent_progress_strip.dart';
 import 'player_drawer.dart';
 import 'player_hud.dart';
@@ -407,6 +408,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                     state.snapshot.state != PlayerLifecycle.loading &&
                     state.snapshot.state != PlayerLifecycle.idle,
               ),
+              if (settings.showFpsCounter) FpsCounterBadge(player: player),
               if (settings.danmakuEnabled && state.episodes.isNotEmpty)
                 DanmakuOverlay(
                   seriesId: state.seriesId,

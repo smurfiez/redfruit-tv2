@@ -177,6 +177,7 @@ class ExoPlayerController implements PlayerController {
         buffered: Duration(milliseconds: intOf('bufferedMs')),
         videoSize: videoSize,
         droppedFrames: intOf('droppedFrames'),
+        fps: (map['fps'] as num?)?.toDouble() ?? 0,
         decoderName: map['decoder'] as String?,
         errorMessage: map['message'] as String?,
       ),

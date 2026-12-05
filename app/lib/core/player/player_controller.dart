@@ -29,6 +29,7 @@ class PlayerSnapshot {
     this.buffered = Duration.zero,
     this.videoSize = Size.zero,
     this.droppedFrames = 0,
+    this.fps = 0,
     this.decoderName,
     this.errorMessage,
   });
@@ -39,6 +40,9 @@ class PlayerSnapshot {
   final Duration buffered;
   final Size videoSize;
   final int droppedFrames;
+
+  /// Rendered video frames per second, or 0 when not playing/unknown.
+  final double fps;
   final String? decoderName;
   final String? errorMessage;
 
@@ -54,6 +58,7 @@ class PlayerSnapshot {
     Duration? buffered,
     Size? videoSize,
     int? droppedFrames,
+    double? fps,
     String? decoderName,
     String? errorMessage,
     bool clearError = false,
@@ -65,6 +70,7 @@ class PlayerSnapshot {
       buffered: buffered ?? this.buffered,
       videoSize: videoSize ?? this.videoSize,
       droppedFrames: droppedFrames ?? this.droppedFrames,
+      fps: fps ?? this.fps,
       decoderName: decoderName ?? this.decoderName,
       errorMessage: clearError ? null : (errorMessage ?? this.errorMessage),
     );

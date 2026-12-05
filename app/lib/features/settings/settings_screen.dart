@@ -314,6 +314,16 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   )),
             ),
           ),
+          _ToggleRow(
+            toggleKey: const ValueKey<String>('settings-toggle-fps-counter'),
+            label: _fpsCounterLabel,
+            value: settings.showFpsCounter,
+            onChanged: (bool value) => unawaited(
+              controller.update((AppSettings s) => s.copyWith(
+                    showFpsCounter: value,
+                  )),
+            ),
+          ),
           _Divider(),
           _ChipRow(
             label: l10n.playerSpeed,
@@ -991,6 +1001,7 @@ class _Divider extends StatelessWidget {
 const String _themeCardTitle = 'Theme';
 const String _glassCardTitle = 'Glass';
 const String _homeAutoplayLabel = 'Home Autoplay';
+const String _fpsCounterLabel = 'FPS Counter';
 const String _qualityAutoLabel = 'Auto';
 const String _aspectFitLabel = 'Fit';
 const String _aspectZoomLabel = 'Zoom';
