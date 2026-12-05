@@ -421,9 +421,17 @@ class ExoPlayerPlugin : FlutterPlugin, MethodChannel.MethodCallHandler,
             fpsWindowFrames = rendered
             return 0.0
         }
+        // The decoder counter resets when a new stream is opened; restart the
+        // window instead of reporting a negative rate.
+        if (rendered < fpsWindowFrames) {
+            fpsWindowFrames = rendered
+            fpsWindowStartMs = now
+            fps = 0.0
+            return 0.0
+        }
         val elapsed = now - fpsWindowStartMs
         if (elapsed < 500L) return fps
-        fps = (rendered - fpsWindowFrames) * 1000.0 / elapsed
+        fps = ((rendered - fpsWindowFrames) * 1000.0 / elapsed).coerceAtLeast(0.0)
         fpsWindowFrames = rendered
         fpsWindowStartMs = now
         return fps
