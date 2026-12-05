@@ -532,12 +532,16 @@ void main() {
     await harness.advance(tester, const Duration(milliseconds: 450));
     final starts = harness.bridge.callsTo('start_stream_proxy').toList();
     expect(starts.map((c) => c.args['videoId']), <Object?>['ep-1', 'ep-3']);
+    // The muted hero preview caps decode height at 720p so the 32-bit TV
+    // decoder does not drop frames on 1080p sources.
+    expect(starts.first.args['maxHeight'], 720);
 
     // Each settled dwell fires one batch wave; the final one covers both
     // adjacent dramas' first episodes (next first, then previous).
     final preloads = harness.bridge.callsTo('preload_streams_proxy').toList();
     expect(preloads, isNotEmpty);
     expect(preloads.last.args['videoIds'], <String>['ep-4', 'ep-2']);
+    expect(preloads.last.args['maxHeight'], 720);
   });
 
   testWidgets('home_detaches_when_player_pushed_and_reattaches_when_popped', (

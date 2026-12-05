@@ -206,6 +206,15 @@ class HomeController extends StateNotifier<HomeState> {
   /// How long Left/Right moves settle before kicking off `startStreamProxy`.
   static const Duration previewDebounce = Duration(milliseconds: 250);
 
+  /// Decode-height ceiling for the Home preview.
+  ///
+  /// The hero surface is only ~712 px tall and the preview is muted, so 1080p
+  /// is wasted work: the 32-bit TV HEVC decoder drops frames at 1080p (Home
+  /// windowed playback measured ~25 fps vs fullscreen's locked 30 fps), which
+  /// reads as lag on the higher-bitrate dramas. 720p keeps the carousel smooth
+  /// and still matches the hero's height. The fullscreen player keeps 1080p.
+  static const int previewMaxHeight = 720;
+
   /// How long the focused drama must stay put before related works/prewarm.
   static const Duration dwell = Duration(milliseconds: 400);
 
@@ -617,7 +626,7 @@ class HomeController extends StateNotifier<HomeState> {
         videoIds: videoIds,
         maxQuality: settings.defaultQuality,
         supportsHevc: probe.supportsHevc,
-        maxHeight: 1080,
+        maxHeight: previewMaxHeight,
       );
     } catch (_) {
       // Warming is speculative; failures must stay invisible.
@@ -662,7 +671,7 @@ class HomeController extends StateNotifier<HomeState> {
         videoId: videoId,
         maxQuality: settings.defaultQuality,
         supportsHevc: probe.supportsHevc,
-        maxHeight: 1080,
+        maxHeight: previewMaxHeight,
       );
     } catch (_) {
       stream = null;
@@ -751,7 +760,7 @@ class HomeController extends StateNotifier<HomeState> {
         videoId: nextEpisode.id,
         maxQuality: settings.defaultQuality,
         supportsHevc: probe.supportsHevc,
-        maxHeight: 1080,
+        maxHeight: previewMaxHeight,
       );
     } catch (_) {
       stream = null;
