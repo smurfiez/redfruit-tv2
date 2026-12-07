@@ -92,12 +92,14 @@ class LibraryController extends ChangeNotifier {
   /// Attaches or drops the account credentials.
   ///
   /// Cloud rows are cleared on every credential change; local rows are never
-  /// touched. Signing in never switches the visible shelf: the Library stays
-  /// on the scope the user last selected (Local by default) and cloud rows are
-  /// loaded only when the Account scope is already showing. Signing out always
-  /// returns to Local.
+  /// touched. Signing in (including restoring credentials at startup) switches
+  /// the Library to the Account shelf, because a signed-in user's own rows are
+  /// what they expect to see first. Re-attaching an unchanged or refreshed
+  /// credential blob keeps whatever shelf the user has selected. Signing out
+  /// always returns to Local.
   void setCredentials(String? credentials) {
     if (_credentials == credentials) return;
+    final bool signingIn = _credentials == null && credentials != null;
     _credentials = credentials;
     _cloudFavorites = const <SeriesCardDto>[];
     _cloudHistory = const <CloudProgressDto>[];
@@ -107,6 +109,8 @@ class LibraryController extends ChangeNotifier {
     _cloudError = null;
     if (credentials == null) {
       _scope = LibraryScope.local;
+    } else if (signingIn) {
+      _scope = LibraryScope.account;
     }
     if (credentials != null && _scope == LibraryScope.account) {
       unawaited(_loadCloud());

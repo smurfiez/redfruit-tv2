@@ -6,6 +6,7 @@
 // `SystemChannels.platform` channels.
 
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:redfruit_tv/core/fake_bridge.dart';
@@ -85,7 +86,7 @@ void main() {
       expect(harness.lastPath, '/account');
     });
 
-    testWidgets('signed-in mobile library opens on Local, not Account', (
+    testWidgets('signed-in mobile library opens on Account', (
       WidgetTester tester,
     ) async {
       final harness = TestHarness(
@@ -101,15 +102,27 @@ void main() {
       harness.bridge.favorites.add('s1');
       await harness.pumpMobile(tester, const MobileLibraryScreen());
 
+      // Restored credentials land on the Account shelf and load cloud rows.
+      expect(_key('mobile-library-cloud-favorite-s1'), findsOneWidget);
+      expect(_key('mobile-library-favorite-s1'), findsNothing);
+      expect(
+        harness.bridge.callCount('cloud_favorites'),
+        greaterThanOrEqualTo(1),
+      );
+
+      // Local stays reachable and keeps its own rows. Drive the segmented
+      // control through its semantics action: hit-testing the individual
+      // segments is not stable across Flutter versions.
+      final SemanticsHandle semantics = tester.ensureSemantics();
+      tester.binding.pipelineOwner.semanticsOwner!.performAction(
+        tester.getSemantics(find.text('Local')).id,
+        SemanticsAction.tap,
+      );
+      await tester.pumpAndSettle();
+      semantics.dispose();
+
       expect(_key('mobile-library-favorite-s1'), findsOneWidget);
       expect(_key('mobile-library-cloud-favorite-s1'), findsNothing);
-      expect(harness.bridge.callCount('cloud_favorites'), 0);
-
-      // Cloud rows load only after the user explicitly picks Account.
-      await tester.tap(find.text('Account'));
-      await tester.pumpAndSettle();
-
-      expect(_key('mobile-library-cloud-favorite-s1'), findsOneWidget);
     });
 
     testWidgets('swiping a history row deletes the local resume point', (
