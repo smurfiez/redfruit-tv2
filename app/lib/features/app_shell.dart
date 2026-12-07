@@ -13,6 +13,11 @@ import '../design/liquid_glass.dart';
 import '../design/theme_tokens.dart';
 import '../l10n/app_localizations.dart';
 
+/// Notified when the TV shell becomes the current route again (a detail or
+/// player page popped), so the shell can hand focus back to its content.
+final RouteObserver<ModalRoute<Object?>> tvRouteObserver =
+    RouteObserver<ModalRoute<Object?>>();
+
 /// Lets screens inside `ShellRoute` move focus up to [GlassPillNavBar] and
 /// register their primary entry node for `DOWN` traversal from the bar.
 class AppShellFocus extends InheritedWidget {
@@ -49,7 +54,7 @@ class AppShell extends StatefulWidget {
   State<AppShell> createState() => _AppShellState();
 }
 
-class _AppShellState extends State<AppShell> {
+class _AppShellState extends State<AppShell> with RouteAware {
   final GlassPillNavController _navController = GlassPillNavController();
   final FocusScopeNode _contentScopeNode = FocusScopeNode(
     debugLabel: 'shell-content-scope',
@@ -71,10 +76,39 @@ class _AppShellState extends State<AppShell> {
   bool? _lastBackWasKey;
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final ModalRoute<Object?>? route = ModalRoute.of(context);
+    if (route != null) tvRouteObserver.subscribe(this, route);
+  }
+
+  @override
   void dispose() {
+    tvRouteObserver.unsubscribe(this);
     _exitHintTimer?.cancel();
     _contentScopeNode.dispose();
     super.dispose();
+  }
+
+  /// Back from a detail/player route lands on this shell again. The route that
+  /// was pushed took focus with it, and Flutter cannot hand it back to a child
+  /// that has since rebuilt, so without this the remote would sit on the root
+  /// node and the D-pad would appear dead until the user left the tab.
+  @override
+  void didPopNext() {
+    WidgetsBinding.instance.addPostFrameCallback((Duration _) {
+      if (!mounted) return;
+      _restoreContentFocus();
+    });
+  }
+
+  void _restoreContentFocus() {
+    final FocusNode? target = _contentFocusNode;
+    if (target != null && target.context != null && target.canRequestFocus) {
+      target.requestFocus();
+      if (FocusManager.instance.primaryFocus == target) return;
+    }
+    if (_contentScopeNode.context != null) _contentScopeNode.requestFocus();
   }
 
   @override

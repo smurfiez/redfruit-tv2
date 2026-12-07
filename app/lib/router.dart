@@ -53,6 +53,7 @@ final routerProvider = Provider<GoRouter>((ref) {
 GoRouter _tvRouter() {
   return GoRouter(
     initialLocation: '/home',
+    observers: <NavigatorObserver>[tvRouteObserver],
     routes: <RouteBase>[
       ShellRoute(
         builder: (context, state, child) =>

@@ -18,6 +18,7 @@ import '../../design/proxy_image.dart';
 import '../../design/theme_tokens.dart';
 import '../../di.dart';
 import '../../l10n/app_localizations.dart';
+import '../app_shell.dart';
 import 'library_controller.dart';
 
 /// Tabbed Local/Account library.
@@ -33,6 +34,11 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
     ref.read(bridgeProvider),
     ref.read(databaseProvider),
   );
+
+  /// True until the Account→Favourites shelf has placed the remote on its first
+  /// card. A signed-in Library opens on Account, so the first thing the remote
+  /// pad should reach is the first favourite, not the Local/Account toggle.
+  bool _focusFirstFavorite = true;
 
   @override
   void initState() {
@@ -390,6 +396,12 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
         messageKey: const ValueKey<String>('library-empty'),
       );
     }
+    // Consume the one-shot focus request so switching Local→Account later does
+    // not yank the remote off the toggle the user just activated.
+    final bool autofocusFirst = _focusFirstFavorite;
+    if (autofocusFirst) {
+      _focusFirstFavorite = false;
+    }
     return _PosterGrid(
       itemCount: rows.length,
       itemBuilder: (BuildContext context, int index) {
@@ -398,6 +410,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
           cardKey: ValueKey<String>('library-cloud-favorite-${row.id}'),
           title: row.title,
           coverUrl: row.coverUrl,
+          autofocus: autofocusFirst && index == 0,
           onOpen: () => _openSeries(context, row.id),
         );
       },
@@ -639,6 +652,11 @@ class _PosterGrid extends StatelessWidget {
   Widget build(BuildContext context) {
     return GridView.builder(
       padding: const EdgeInsets.only(top: 2, bottom: 12, right: 6),
+      // No off-screen cache. Every extra row here is another full-size poster
+      // decoded and held as a bitmap (~8 MB each on a 1.6 GB TV), and the
+      // covers arrive over the network anyway, so building rows only as the
+      // remote reaches them keeps peak memory bounded.
+      cacheExtent: 0,
       gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
         maxCrossAxisExtent: 200,
         mainAxisExtent: 288,
@@ -665,6 +683,7 @@ class _PosterCard extends StatelessWidget {
     this.onRemove,
     this.badgeLabel,
     this.progress,
+    this.autofocus = false,
   });
 
   final Key cardKey;
@@ -676,6 +695,7 @@ class _PosterCard extends StatelessWidget {
   final VoidCallback? onRemove;
   final String? badgeLabel;
   final double? progress;
+  final bool autofocus;
 
   @override
   Widget build(BuildContext context) {
@@ -689,6 +709,7 @@ class _PosterCard extends StatelessWidget {
           Expanded(
             child: _FocusArea(
               areaKey: cardKey,
+              autofocus: autofocus,
               onTap: onOpen,
               child: Stack(
                 fit: StackFit.expand,
@@ -774,11 +795,17 @@ class _FocusArea extends StatefulWidget {
     required this.areaKey,
     required this.child,
     required this.onTap,
+    this.autofocus = false,
   });
 
   final Key areaKey;
   final Widget child;
   final VoidCallback onTap;
+
+  /// Places the remote on this area as soon as it mounts. Used for the first
+  /// Account→Favourites poster, so a signed-in Library opens with the D-pad
+  /// already on the shelf instead of the Local/Account toggle.
+  final bool autofocus;
 
   @override
   State<_FocusArea> createState() => _FocusAreaState();
@@ -787,6 +814,46 @@ class _FocusArea extends StatefulWidget {
 class _FocusAreaState extends State<_FocusArea> {
   final FocusNode _node = FocusNode();
   bool _focused = false;
+
+  /// The shell's content-focus registry, so `DOWN` from the nav bar and Back
+  /// from a detail page can return the remote to the card it left.
+  AppShellFocus? _shell;
+
+  /// Focus requests left for [widget.autofocus]. The grid is built while the
+  /// cloud shelf is still loading, so a single request can land on a bare
+  /// FocusScope before this card has a context; a few spaced retries make the
+  /// first favourite win the race without fighting a remote that has already
+  /// been used.
+  int _autofocusAttempts = 0;
+  static const int _maxAutofocusAttempts = 12;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.autofocus) _scheduleAutofocus();
+  }
+
+  void _scheduleAutofocus() {
+    if (!mounted || _autofocusAttempts >= _maxAutofocusAttempts) return;
+    _autofocusAttempts++;
+    Future<void>.delayed(const Duration(milliseconds: 120), () {
+      if (!mounted || _node.hasPrimaryFocus) return;
+      final FocusNode? primary = FocusManager.instance.primaryFocus;
+      // Only claim focus while the remote is nowhere specific (the root node or
+      // the bare content scope): never steal it from a real control.
+      if (primary != null && primary is! FocusScopeNode && primary.context != null) {
+        return;
+      }
+      _node.requestFocus();
+      if (!_node.hasPrimaryFocus) _scheduleAutofocus();
+    });
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _shell = AppShellFocus.maybeOf(context);
+  }
 
   @override
   void dispose() {
@@ -811,7 +878,10 @@ class _FocusAreaState extends State<_FocusArea> {
       key: widget.areaKey,
       focusNode: _node,
       onKeyEvent: _onKey,
-      onFocusChange: (bool focused) => setState(() => _focused = focused),
+      onFocusChange: (bool focused) {
+        setState(() => _focused = focused);
+        if (focused) _shell?.registerContentFocus(_node);
+      },
       child: GestureDetector(
         onTap: widget.onTap,
         child: AnimatedContainer(

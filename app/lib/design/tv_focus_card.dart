@@ -33,6 +33,7 @@ class AppleTvFocusCard extends ConsumerStatefulWidget {
     this.focusNode,
     this.autofocus = false,
     this.onFocused,
+    this.cacheWidth = 360,
   });
 
   final double width;
@@ -47,6 +48,11 @@ class AppleTvFocusCard extends ConsumerStatefulWidget {
   final FocusNode? focusNode;
   final bool autofocus;
   final VoidCallback? onFocused;
+
+  /// Decode width for the poster. Full-size rails can afford 360 px, but a
+  /// 30-poster row of 132 dp cards must not decode 360 px each: the texture
+  /// upload alone stalls the raster thread on Android 7 TV hardware.
+  final int cacheWidth;
 
   @override
   ConsumerState<AppleTvFocusCard> createState() => _AppleTvFocusCardState();
@@ -134,7 +140,12 @@ class _AppleTvFocusCardState extends ConsumerState<AppleTvFocusCard> {
               child: Stack(
                 fit: StackFit.expand,
                 children: <Widget>[
-                  RepaintBoundary(child: _Poster(rawUrl: widget.imageUrl)),
+                  RepaintBoundary(
+                    child: _Poster(
+                      rawUrl: widget.imageUrl,
+                      cacheWidth: widget.cacheWidth,
+                    ),
+                  ),
                   if (widget.badge != null)
                     Positioned(
                       top: 8,
@@ -199,9 +210,10 @@ class _AppleTvFocusCardState extends ConsumerState<AppleTvFocusCard> {
 
 /// Loads posters through the Rust image proxy — never a raw upstream host.
 class _Poster extends ConsumerStatefulWidget {
-  const _Poster({this.rawUrl});
+  const _Poster({this.rawUrl, this.cacheWidth = 360});
 
   final String? rawUrl;
+  final int cacheWidth;
 
   @override
   ConsumerState<_Poster> createState() => _PosterState();
@@ -258,7 +270,7 @@ class _PosterState extends ConsumerState<_Poster> {
     return Image.network(
       url,
       fit: BoxFit.cover,
-      cacheWidth: 360,
+      cacheWidth: widget.cacheWidth,
       gaplessPlayback: true,
       filterQuality: FilterQuality.low,
       errorBuilder: (context, error, stack) => const _Skeleton(),

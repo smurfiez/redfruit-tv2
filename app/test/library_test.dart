@@ -901,4 +901,60 @@ void main() {
       );
     },
   );
+
+  testWidgets(
+    'library_signed_in_puts_the_remote_on_the_first_favourite',
+    (WidgetTester tester) async {
+      // A signed-in Library opens on Account→Favourites, so the D-pad should
+      // already sit on the first poster instead of the Local/Account toggle:
+      // that is what the user reaches for right away.
+      final h = TestHarness(
+        secureStore: InMemorySecureStore('cookie=fake-session'),
+      );
+      h.bridge.favorites.addAll(<String>['s1', 's3']);
+
+      await h.pump(tester, const LibraryScreen());
+      await tester.pumpAndSettle();
+
+      final Finder firstCard = find.byKey(
+        const ValueKey<String>('library-cloud-favorite-s1'),
+      );
+      expect(firstCard, findsOneWidget);
+      expect(_hasPrimaryFocus(tester, firstCard), isTrue);
+
+      // The request is one-shot: leaving Account and coming back must not yank
+      // the remote back onto the shelf while the user is on the toggles.
+      await tester.tap(
+        find.byKey(const ValueKey<String>('library-tab-local')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const ValueKey<String>('library-tab-account')),
+      );
+      await tester.pumpAndSettle();
+      expect(firstCard, findsOneWidget);
+      expect(
+        _hasPrimaryFocus(tester, firstCard),
+        isFalse,
+        reason: 'the shelf only grabs focus on the first load',
+      );
+    },
+  );
+}
+
+/// True when the primary focus is [finder]'s element or sits inside it, i.e.
+/// the D-pad currently rests on the widget that finder points at.
+bool _hasPrimaryFocus(WidgetTester tester, Finder finder) {
+  final BuildContext target = tester.element(finder);
+  final BuildContext? focused = FocusManager.instance.primaryFocus?.context;
+  if (focused == null) return false;
+  bool found = identical(focused, target);
+  focused.visitAncestorElements((Element element) {
+    if (element == target) {
+      found = true;
+      return false;
+    }
+    return true;
+  });
+  return found;
 }
