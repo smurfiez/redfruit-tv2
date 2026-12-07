@@ -9,12 +9,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../core/bridge.dart';
-import '../../core/cover_image_cache.dart';
 import '../../core/focus/remote_key_handler.dart';
 import '../../core/playback_target.dart';
 import '../../core/session.dart';
 import '../../data/database.dart';
 import '../../design/liquid_glass.dart';
+import '../../design/proxy_image.dart';
 import '../../design/theme_tokens.dart';
 import '../../di.dart';
 import '../../l10n/app_localizations.dart';
@@ -646,7 +646,10 @@ class _PosterGrid extends StatelessWidget {
         mainAxisSpacing: 10,
       ),
       itemCount: itemCount,
-      itemBuilder: itemBuilder,
+      // Focus animations repaint only their own card, so a burst of new
+      // posters never forces the whole grid's layer through the raster thread.
+      itemBuilder: (BuildContext context, int index) =>
+          RepaintBoundary(child: itemBuilder(context, index)),
     );
   }
 }
@@ -833,64 +836,23 @@ class _FocusAreaState extends State<_FocusArea> {
   }
 }
 
-class _PosterImage extends ConsumerStatefulWidget {
+/// One poster in the Library grid.
+///
+/// Delegates to [ProxyImage] so the cover URL is resolved once and the image is
+/// sampled with [FilterQuality.low]; Skia's default mipmapped sampling made a
+/// cold grid of 10+ new covers stall the TV for up to two seconds.
+class _PosterImage extends StatelessWidget {
   const _PosterImage({required this.rawUrl});
 
   final String rawUrl;
 
   @override
-  ConsumerState<_PosterImage> createState() => _PosterImageState();
-}
-
-class _PosterImageState extends ConsumerState<_PosterImage> {
-  String? _proxied;
-
-  @override
-  void initState() {
-    super.initState();
-    _syncUrl();
-  }
-
-  @override
-  void didUpdateWidget(covariant _PosterImage oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.rawUrl != widget.rawUrl) {
-      _syncUrl();
-    }
-  }
-
-  void _syncUrl() {
-    final String raw = widget.rawUrl;
-    if (raw.isEmpty) {
-      _proxied = null;
-      return;
-    }
-    final Bridge bridge = ref.read(bridgeProvider);
-    final String? cached = CoverImageCache.peek(bridge, raw);
-    if (cached != null && cached.isNotEmpty) {
-      _proxied = cached;
-      return;
-    }
-    _proxied = null;
-    unawaited(_resolve(bridge, raw));
-  }
-
-  Future<void> _resolve(Bridge bridge, String raw) async {
-    try {
-      final String url = await CoverImageCache.resolve(bridge, raw);
-      if (url.isEmpty) return;
-      if (!mounted || widget.rawUrl != raw) return;
-      setState(() => _proxied = url);
-    } catch (_) {
-      // Keep the placeholder visible when proxy resolution fails.
-    }
-  }
-
-  @override
   Widget build(BuildContext context) {
     final tokens = RedfruitTokens.of(context);
-    if (widget.rawUrl.isEmpty) {
-      return ColoredBox(
+    return ProxyImage(
+      rawUrl: rawUrl,
+      cacheWidth: 200,
+      placeholder: (BuildContext context) => ColoredBox(
         color: tokens.bgGrouped,
         child: Center(
           child: Icon(
@@ -899,25 +861,7 @@ class _PosterImageState extends ConsumerState<_PosterImage> {
             color: tokens.labelTertiary,
           ),
         ),
-      );
-    }
-    final String? proxied = _proxied;
-    if (proxied == null || proxied.isEmpty) {
-      return ColoredBox(color: tokens.bgGrouped, child: const SizedBox.expand());
-    }
-    return Image.network(
-      proxied,
-      fit: BoxFit.cover,
-      cacheWidth: 300,
-      errorBuilder: (_, _, _) =>
-          ColoredBox(color: tokens.bgGrouped, child: const SizedBox.expand()),
-      loadingBuilder: (BuildContext context, Widget child, ImageChunkEvent? progress) =>
-          progress == null
-              ? child
-              : ColoredBox(
-                  color: tokens.bgGrouped,
-                  child: const SizedBox.expand(),
-                ),
+      ),
     );
   }
 }
