@@ -15,8 +15,10 @@ app/android/app/src/main/jniLibs/
 app/ios/Frameworks/RedfruitFfi.xcframework/
 app/ios/Frameworks/Headers/
 app/ios/Frameworks/.redfruit-ffi.stamp
-# Local OpenCode loop/session artifacts
-.opencode/opencode-loop/
+# Local agent instructions and OpenCode state
+AGENTS.md
+agents.md
+.opencode/
 
 # Hongguo capture tooling: 24MB frida-gadget binary is not committed (re-extract from ~/Projects/Morphe/analysis/com.phoenix.read.oversea.gp/builds/device-test/hg-remove-ads-gadget.apk if missing)
 tools/hongguo-capture/libmrg.so
