@@ -118,5 +118,3 @@ flutter gen-l10n && flutter analyze && flutter test
 # Verified Android 7 release APKs (32-bit + 64-bit)
 bash scripts/build_android.sh --flavor exo --abi all
 ```
-
-Design notes and phase plans live in [`docs/plan/`](docs/plan/).

@@ -22,5 +22,8 @@ agents.md
 HANDOFF*.md
 handoff*.md
 
+# Local design and phase notes
+docs/
+
 # Hongguo capture tooling: 24MB frida-gadget binary is not committed (re-extract from ~/Projects/Morphe/analysis/com.phoenix.read.oversea.gp/builds/device-test/hg-remove-ads-gadget.apk if missing)
 tools/hongguo-capture/libmrg.so
