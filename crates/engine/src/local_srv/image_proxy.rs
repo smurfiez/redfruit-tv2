@@ -1,13 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Localhost rustls image proxy: allowlisted https hosts, a bounded 64 MiB disk
 // LRU cache keyed by the SHA-256 of the URL, 10 s timeout and a 4 MiB body cap.
+// The LRU lives in an in-memory index, so writes never rescan the directory.
 // Port of RemoteVideo.kt image proxy (hongguoTV commit 101dc55). GPL-3.0-only.
 
 use crate::error::EngineError;
 use futures_util::StreamExt;
 use sha2::{Digest, Sha256};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
+use tokio::sync::Mutex;
 
 /// Referer the image CDN expects from the TV app.
 pub const IMAGE_REFERER: &str = "https://hongguoduanju.com/";
@@ -169,6 +172,27 @@ pub async fn fetch_image_raw(
 pub struct ImageCache {
     dir: PathBuf,
     capacity: u64,
+    /// In-memory mirror of `dir`, so `trim` never has to walk the directory.
+    index: Mutex<Index>,
+}
+
+/// In-memory view of the cache directory: one entry per cached key with its
+/// size and LRU stamp, plus a running byte total.
+///
+/// `trim` used to `read_dir` the whole cache and stat every file on each write
+/// (hundreds of syscalls against a full 128 MiB cover cache, on a swapping TV
+/// device). The index is now the LRU source of truth, so the write path only
+/// touches the files it writes.
+#[derive(Default)]
+struct Index {
+    /// Cache key (the value of [`ImageCache::key`]) → (byte length, LRU stamp).
+    entries: HashMap<String, (u64, u64)>,
+    /// Sum of the `.bin` lengths in `entries`; the number `trim` budgets.
+    total: u64,
+    /// Monotonic LRU clock; a higher stamp means more recently used.
+    stamp: u64,
+    /// `false` until the directory has been scanned once.
+    populated: bool,
 }
 
 impl ImageCache {
@@ -186,9 +210,14 @@ impl ImageCache {
     }
 
     pub fn with_capacity(dir: impl Into<PathBuf>, capacity: u64) -> Self {
+        let dir = dir.into();
+        // Created once, here, instead of on every `put`. A directory that
+        // cannot be created still surfaces on the first write, as before.
+        let _ = std::fs::create_dir_all(&dir);
         Self {
-            dir: dir.into(),
+            dir,
             capacity,
+            index: Mutex::new(Index::default()),
         }
     }
 
@@ -279,21 +308,20 @@ impl ImageCache {
         let (bytes_path, type_path) = self.paths(url);
         let bytes = tokio::fs::read(&bytes_path).await.ok()?;
         let content_type = tokio::fs::read_to_string(&type_path).await.ok()?;
-        touch(&bytes_path);
-        touch(&type_path);
+        self.mark_used(url, bytes.len() as u64).await;
         Some(Image {
             bytes,
             content_type: content_type.trim().to_string(),
         })
     }
 
-    /// Store an image and trim the directory back under the budget.
+    /// Store an image and trim the cache back under the budget.
     ///
     /// Both files are written to `<name>.tmp` first and renamed into place, so
     /// a concurrent reader (or an app killed mid-write) can only ever observe a
     /// complete `.bin` image plus its `.type` sidecar.
     pub async fn put(&self, url: &str, image: &Image) -> std::io::Result<()> {
-        tokio::fs::create_dir_all(&self.dir).await?;
+        self.ensure_index().await;
         let (bytes_path, type_path) = self.paths(url);
         let bytes_tmp = bytes_path.with_extension("bin.tmp");
         let type_tmp = type_path.with_extension("type.tmp");
@@ -301,6 +329,7 @@ impl ImageCache {
         tokio::fs::write(&type_tmp, &image.content_type).await?;
         tokio::fs::rename(&bytes_tmp, &bytes_path).await?;
         tokio::fs::rename(&type_tmp, &type_path).await?;
+        self.record(url, image.bytes.len() as u64).await;
         self.trim().await;
         Ok(())
     }
@@ -330,19 +359,13 @@ impl ImageCache {
     }
 
     /// Total bytes held by cached images.
+    ///
+    /// Served from the index once it exists; a handle that never wrote anything
+    /// (the throwaway caches Diagnostics and "clear cache" build) falls back to
+    /// one cold scan so its number is still real.
     pub async fn total_bytes(&self) -> u64 {
-        let mut total = 0;
-        let Ok(mut entries) = tokio::fs::read_dir(&self.dir).await else {
-            return 0;
-        };
-        while let Ok(Some(entry)) = entries.next_entry().await {
-            if let Ok(meta) = entry.metadata().await {
-                if meta.is_file() && entry.path().extension().is_some_and(|ext| ext == "bin") {
-                    total += meta.len();
-                }
-            }
-        }
-        total
+        self.ensure_index().await;
+        self.index.lock().await.total
     }
 
     /// Drop every cached image; returns the bytes freed.
@@ -352,51 +375,116 @@ impl ImageCache {
             return 0;
         };
         while let Ok(Some(entry)) = entries.next_entry().await {
-            if entry.path().is_file() {
+            if entry.file_type().await.is_ok_and(|kind| kind.is_file()) {
                 let _ = tokio::fs::remove_file(entry.path()).await;
             }
         }
+        // Re-derive instead of trusting the empty directory we just made.
+        *self.index.lock().await = Index::default();
         freed
     }
 
+    /// Evict least recently used entries until the index fits the budget.
+    ///
+    /// Pure index arithmetic: no `read_dir`, no `metadata`. The entry written by
+    /// the caller has the highest LRU stamp, so it can only be evicted when it
+    /// alone already exceeds the budget.
     async fn trim(&self) {
-        let mut files: Vec<(PathBuf, u64, SystemTime)> = Vec::new();
-        let mut total = 0u64;
-        let Ok(mut entries) = tokio::fs::read_dir(&self.dir).await else {
-            return;
-        };
-        while let Ok(Some(entry)) = entries.next_entry().await {
-            let path = entry.path();
-            if !path.extension().is_some_and(|ext| ext == "bin") {
-                continue;
-            }
-            let Ok(meta) = entry.metadata().await else {
-                continue;
-            };
-            total += meta.len();
-            let modified = meta.modified().unwrap_or(SystemTime::UNIX_EPOCH);
-            files.push((path, meta.len(), modified));
-        }
-        if total <= self.capacity {
+        let mut index = self.index.lock().await;
+        if index.total <= self.capacity {
             return;
         }
-        files.sort_by_key(|(_, _, modified)| *modified);
-        for (path, len, _) in files {
-            if total <= self.capacity {
+        let mut victims: Vec<(String, u64, u64)> = index
+            .entries
+            .iter()
+            .map(|(key, (len, used))| (key.clone(), *len, *used))
+            .collect();
+        victims.sort_by_key(|(_, _, used)| *used);
+        for (key, len, _) in victims {
+            if index.total <= self.capacity {
                 break;
             }
-            let sidecar = path.with_extension("type");
-            let _ = tokio::fs::remove_file(&path).await;
-            let _ = tokio::fs::remove_file(&sidecar).await;
-            total = total.saturating_sub(len);
+            let _ = tokio::fs::remove_file(self.dir.join(format!("{key}.bin"))).await;
+            let _ = tokio::fs::remove_file(self.dir.join(format!("{key}.type"))).await;
+            index.total = index.total.saturating_sub(len);
+            index.entries.remove(&key);
         }
     }
-}
 
-/// Mark a cached file as most recently used without extra dependencies.
-fn touch(path: &Path) {
-    if let Ok(file) = std::fs::OpenOptions::new().write(true).open(path) {
-        let _ = file.set_modified(SystemTime::now());
+    /// Record a freshly written entry as the most recently used one.
+    async fn record(&self, url: &str, len: u64) {
+        let mut index = self.index.lock().await;
+        if !index.populated {
+            return;
+        }
+        index.stamp += 1;
+        let stamp = index.stamp;
+        match index.entries.insert(Self::key(url), (len, stamp)) {
+            Some((previous, _)) => {
+                index.total = index.total.saturating_sub(previous).saturating_add(len);
+            }
+            None => index.total = index.total.saturating_add(len),
+        }
+    }
+
+    /// Bump a cache hit to the front of the LRU. A no-op before the first scan,
+    /// which then orders the existing files by their on-disk mtime.
+    async fn mark_used(&self, url: &str, len: u64) {
+        let mut index = self.index.lock().await;
+        if !index.populated {
+            return;
+        }
+        index.stamp += 1;
+        let stamp = index.stamp;
+        let previous = index.entries.insert(Self::key(url), (len, stamp));
+        index.total = match previous {
+            Some((known_len, _)) => index.total.saturating_sub(known_len).saturating_add(len),
+            None => index.total.saturating_add(len),
+        };
+    }
+
+    /// Populate the index from the directory once, on first use.
+    ///
+    /// Kept off the proxy start path (and off reads) so starting the proxy stays
+    /// cheap; existing files are ordered by mtime, which is what the old `trim`
+    /// sorted on, so a cache left by a previous install keeps its eviction order.
+    async fn ensure_index(&self) {
+        let mut index = self.index.lock().await;
+        if index.populated {
+            return;
+        }
+        let mut scanned: Vec<(String, u64, SystemTime)> = Vec::new();
+        let mut total = 0u64;
+        if let Ok(mut entries) = tokio::fs::read_dir(&self.dir).await {
+            while let Ok(Some(entry)) = entries.next_entry().await {
+                let path = entry.path();
+                if !path.extension().is_some_and(|ext| ext == "bin") {
+                    continue;
+                }
+                let Ok(meta) = entry.metadata().await else {
+                    continue;
+                };
+                let Some(key) = path.file_stem().and_then(|stem| stem.to_str()) else {
+                    continue;
+                };
+                total += meta.len();
+                let modified = meta.modified().unwrap_or(SystemTime::UNIX_EPOCH);
+                scanned.push((key.to_string(), meta.len(), modified));
+            }
+        }
+        scanned.sort_by_key(|(_, _, modified)| *modified);
+        let mut stamp = 0u64;
+        let entries = scanned
+            .into_iter()
+            .map(|(key, len, _)| {
+                stamp += 1;
+                (key, (len, stamp))
+            })
+            .collect();
+        index.entries = entries;
+        index.total = total;
+        index.stamp = stamp;
+        index.populated = true;
     }
 }
 
@@ -490,24 +578,10 @@ mod tests {
             bytes: vec![b'x'; 4],
             content_type: "image/jpeg".to_string(),
         };
+        // The index carries the LRU order, so put order alone decides the victim.
         for i in 0..3u64 {
-            let url = cover_url(&format!("id={i}&keep=1"));
-            cache.put(&url, &image).await.unwrap();
-            // Deterministic, strictly increasing mtimes: pin each entry's LRU
-            // position instead of relying on filesystem timestamp precision.
-            let when = SystemTime::UNIX_EPOCH + Duration::from_secs(i);
-            let (bin, ty) = cache.paths(&url);
-            OpenOptions::new()
-                .write(true)
-                .open(&bin)
-                .unwrap()
-                .set_modified(when)
-                .unwrap();
-            OpenOptions::new()
-                .write(true)
-                .open(&ty)
-                .unwrap()
-                .set_modified(when)
+            cache.put(&cover_url(&format!("id={i}&keep=1")), &image)
+                .await
                 .unwrap();
         }
 
@@ -519,5 +593,44 @@ mod tests {
         assert!(!ty.exists());
         assert!(cache.get(&cover_url("id=1&keep=1")).await.is_some());
         assert!(cache.get(&cover_url("id=2&keep=1")).await.is_some());
+    }
+
+    /// A cache left behind by a previous install has no in-memory index: the
+    /// first `put` must adopt those files (ordered by mtime) and trim them,
+    /// without evicting the entry it just wrote.
+    #[tokio::test]
+    async fn cold_scan_adopts_existing_files_and_keeps_the_newest_write() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path();
+        let urls = [cover_url("oldest=1"), cover_url("newer=1")];
+        let image = Image {
+            bytes: vec![b'y'; 4],
+            content_type: "image/jpeg".to_string(),
+        };
+        for (i, url) in urls.iter().enumerate() {
+            let key = ImageCache::key(url);
+            std::fs::write(dir.join(format!("{key}.bin")), &image.bytes).unwrap();
+            std::fs::write(dir.join(format!("{key}.type")), &image.content_type).unwrap();
+            let when = SystemTime::UNIX_EPOCH + Duration::from_secs(i as u64);
+            for ext in ["bin", "type"] {
+                OpenOptions::new()
+                    .write(true)
+                    .open(dir.join(format!("{key}.{ext}")))
+                    .unwrap()
+                    .set_modified(when)
+                    .unwrap();
+            }
+        }
+
+        // 8 bytes on disk, budget 10: one more 4-byte write must evict exactly
+        // the oldest pre-existing entry and keep both the newer one and itself.
+        let cache = ImageCache::with_capacity(dir, 10);
+        let fresh = cover_url("fresh=1");
+        cache.put(&fresh, &image).await.unwrap();
+
+        assert_eq!(cache.total_bytes().await, 8);
+        assert!(cache.get(&urls[0]).await.is_none());
+        assert!(cache.get(&urls[1]).await.is_some());
+        assert!(cache.get(&fresh).await.is_some());
     }
 }

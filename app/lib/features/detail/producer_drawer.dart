@@ -141,7 +141,7 @@ class _ProducerDrawerState extends ConsumerState<ProducerDrawer> {
                     Text(
                       l10n.actionProducerWorks,
                       style: TextStyle(
-                        fontSize: 13,
+                        fontSize: RedfruitTokens.tvLabelMedium,
                         fontWeight: FontWeight.w600,
                         letterSpacing: 0.6,
                         color: tokens.labelTertiary,
@@ -213,7 +213,10 @@ class _ProducerDrawerState extends ConsumerState<ProducerDrawer> {
           child: works.isEmpty
               ? Text(
                   state.loading ? l10n.commonLoading : l10n.commonEmpty,
-                  style: TextStyle(fontSize: 14, color: tokens.labelSecondary),
+                  style: TextStyle(
+                    fontSize: RedfruitTokens.tvBodyMedium,
+                    color: tokens.labelSecondary,
+                  ),
                 )
               : ListView.separated(
                   padding: EdgeInsets.zero,
@@ -235,7 +238,10 @@ class _ProducerDrawerState extends ConsumerState<ProducerDrawer> {
           const SizedBox(height: 8),
           Text(
             l10n.errorTitle,
-            style: TextStyle(fontSize: 14, color: tokens.labelSecondary),
+            style: TextStyle(
+              fontSize: RedfruitTokens.tvBodyMedium,
+              color: tokens.labelSecondary,
+            ),
           ),
           const SizedBox(height: 6),
           DetailPill(
@@ -256,7 +262,10 @@ class _ProducerDrawerState extends ConsumerState<ProducerDrawer> {
           const SizedBox(height: 8),
           Text(
             l10n.commonLoading,
-            style: TextStyle(fontSize: 13, color: tokens.labelTertiary),
+            style: TextStyle(
+              fontSize: RedfruitTokens.tvLabelMedium,
+              color: tokens.labelTertiary,
+            ),
           ),
         ],
       ],
@@ -343,7 +352,7 @@ class _ProducerWorkRowState extends State<_ProducerWorkRow> {
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
-                        fontSize: 15,
+                        fontSize: RedfruitTokens.tvBodyMedium,
                         fontWeight: FontWeight.w500,
                         color: tokens.labelPrimary,
                       ),

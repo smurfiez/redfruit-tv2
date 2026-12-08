@@ -173,7 +173,7 @@ class _AppleTvFocusCardState extends ConsumerState<AppleTvFocusCard> {
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: TextStyle(
-                                fontSize: 16,
+                                fontSize: RedfruitTokens.tvBodyMedium,
                                 fontWeight: FontWeight.w600,
                                 color: RedfruitTokens.mediaHudLabel,
                                 shadows: const <Shadow>[
@@ -187,7 +187,7 @@ class _AppleTvFocusCardState extends ConsumerState<AppleTvFocusCard> {
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: const TextStyle(
-                                fontSize: 14,
+                                fontSize: RedfruitTokens.tvBodySmall,
                                 fontWeight: FontWeight.w400,
                                 color: RedfruitTokens.mediaHudLabel,
                                 fontFeatures: <FontFeature>[

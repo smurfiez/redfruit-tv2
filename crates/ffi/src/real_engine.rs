@@ -26,7 +26,9 @@ use redfruit_engine::catalog::{detail_merge, home_feed, CatalogHosts};
 use redfruit_engine::crypto::media_crypto::{decrypt, prepare, Prepared};
 use redfruit_engine::crypto::VIDEO_UA;
 use redfruit_engine::error::EngineError;
-use redfruit_engine::http::{build_http_client, build_media_http_client, HttpClient};
+use redfruit_engine::http::{
+    build_http_client, build_media_http_client, HttpClient, REQUEST_TIMEOUT_MS,
+};
 use redfruit_engine::identity::device::{
     parse as parse_registered, DeviceIdentity, DeviceStore, MemoryDeviceStore, Registered,
 };
@@ -54,8 +56,6 @@ use crate::local::{stream_server, ImageProxy, PhoneInput, Server};
 
 use crate::dto::*;
 use crate::engine::{BoxFuture, EngineApi};
-
-const REQUEST_TIMEOUT_MS: u64 = 8_000;
 
 /// Parsed account credentials. This deliberately has no `Debug` implementation:
 /// the cookie is a session secret and must never appear in diagnostics.
@@ -374,7 +374,11 @@ pub struct RealEngine {
     discover_cache: tokio::sync::Mutex<BTreeMap<String, CachedDiscoverPage>>,
     /// Cached ranking pages, keyed by `(board, sub_board, page)`.
     ranking_pages_cache: tokio::sync::Mutex<BTreeMap<(String, String, i32), CachedRankingPage>>,
-    /// Serialises model resolution so concurrent callers share one request.
+    /// Global gate on the vendor's model endpoints: it protects the vendor's
+    /// per-client rate window, so at most one model request is in flight
+    /// process-wide. Deliberately not keyed per episode (that would let two
+    /// episodes double the spend); concurrent callers for the *same* episode
+    /// additionally share one request via the `cached_ladder` re-check.
     resolve_gate: tokio::sync::Mutex<()>,
     playback: tokio::sync::Mutex<Option<Arc<PlaybackDeviceSession>>>,
     phone: tokio::sync::Mutex<Option<PhoneInput>>,
@@ -1168,7 +1172,7 @@ impl RealEngine {
 
         // A full disk or an unusable cache dir falls back to the plain
         // header-only prewarm instead of failing playback.
-        let (mut writer, backing) = match self.video_cache().begin_write(&key.disk_key()) {
+        let (mut writer, backing) = match self.video_cache().begin_write(&key.disk_key()).await {
             Ok(pair) => pair,
             Err(error) => {
                 eprintln!("redfruit: video cache unavailable ({error}); header-only prewarm");
@@ -1179,12 +1183,13 @@ impl RealEngine {
                 .await;
                 self.park_header_only_prewarm(
                     key.clone(),
-                    StreamState::new(
+                    StreamState::with_client(
                         prepared,
                         selected.key(),
                         primary_url.clone(),
                         backup_url.clone(),
                         total,
+                        self.stream_client.clone(),
                     ),
                     quality,
                 )
@@ -1197,16 +1202,46 @@ impl RealEngine {
         // clear header first, then the decrypted sample bytes after it.
         let header_len = prepared.header.len() as u64;
         let initial_len = (initial_bytes.len() as u64).min(total) as usize;
-        writer
-            .write_chunk(&prepared.header)
-            .map_err(|error| anyhow::anyhow!("video cache write failed: {error}"))?;
+        // Seed writes are up to 512 KiB `write(2)` calls and can stall a worker
+        // on slow eMMC, so both go through the blocking pool like the chunk
+        // loop below. The writer moves in and back out each time.
+        let seed = prepared.header.clone();
+        let move_result = tokio::task::spawn_blocking(move || {
+            let result = writer.write_chunk(&seed);
+            (writer, result)
+        })
+        .await;
+        match move_result {
+            Ok((returned, Ok(()))) => writer = returned,
+            Ok((_, Err(error))) => {
+                return Err(anyhow::anyhow!("video cache write failed: {error}"));
+            }
+            Err(join_error) => {
+                return Err(anyhow::anyhow!(
+                    "video cache write task failed: {join_error}"
+                ));
+            }
+        }
         if initial_len as u64 > header_len {
             let tail = &initial_bytes[header_len as usize..initial_len];
             let clear = decrypt(tail, header_len as i64, selected.key().as_ref(), &prepared)
                 .map_err(engine_error_to_anyhow)?;
-            writer
-                .write_chunk(&clear)
-                .map_err(|error| anyhow::anyhow!("video cache write failed: {error}"))?;
+            let move_result = tokio::task::spawn_blocking(move || {
+                let result = writer.write_chunk(&clear);
+                (writer, result)
+            })
+            .await;
+            match move_result {
+                Ok((returned, Ok(()))) => writer = returned,
+                Ok((_, Err(error))) => {
+                    return Err(anyhow::anyhow!("video cache write failed: {error}"));
+                }
+                Err(join_error) => {
+                    return Err(anyhow::anyhow!(
+                        "video cache write task failed: {join_error}"
+                    ));
+                }
+            }
         }
         if writer.written() >= total {
             // The probe already fetched the whole file: finalize now.
@@ -1262,7 +1297,7 @@ impl RealEngine {
         let target = total.min(MAX_CACHED_VIDEO_BYTES);
         while writer.written() < target {
             if cancel.load(Ordering::Acquire) {
-                writer.abort();
+                writer.abort().await;
                 return Ok(());
             }
             let offset = writer.written();
@@ -1271,12 +1306,12 @@ impl RealEngine {
                 Ok(chunk) => chunk,
                 Err(error) => {
                     eprintln!("redfruit: preload fetch failed at {offset}: {error}");
-                    writer.abort();
+                    writer.abort().await;
                     return Ok(());
                 }
             };
             if cancel.load(Ordering::Acquire) {
-                writer.abort();
+                writer.abort().await;
                 return Ok(());
             }
             // File I/O never blocks a Tokio worker thread: the writer moves in
@@ -1290,7 +1325,7 @@ impl RealEngine {
                 Ok((returned, Ok(()))) => writer = returned,
                 Ok((writer, Err(error))) => {
                     eprintln!("redfruit: preload write failed: {error}");
-                    writer.abort();
+                    writer.abort().await;
                     return Ok(());
                 }
                 Err(join_error) => {
@@ -1308,7 +1343,7 @@ impl RealEngine {
             .await;
         } else {
             let written = writer.written();
-            writer.abort();
+            writer.abort().await;
             self.record_event(format!(
                 "preload CAPPED ep={} written={} total={}",
                 key.video_id, written, total
@@ -1329,24 +1364,35 @@ impl RealEngine {
         if let Some(cached) = self.cached_ladder(video_id).await {
             return Ok(cached);
         }
-        // One model request at a time: a concurrent caller for the same episode
-        // waits here, then finds the cached ladder instead of asking again.
-        let _gate = self.resolve_gate.lock().await;
-        if let Some(cached) = self.cached_ladder(video_id).await {
-            return Ok(cached);
-        }
+        // Session and resolver construction touch no vendor state, so they
+        // stay outside the gate. The scope is minted INSIDE the gate below:
+        // its 8 s / 2 s budget must not be spent queued behind another
+        // caller's resolve.
         let session = self.playback_session().await;
         let endpoints = Endpoints::from_base(&self.model_base());
         let resolver = PlaybackResolver::with_endpoints(&session, &self.client, endpoints);
-        let scope = if speculative {
-            RequestScope::speculative()
-        } else {
-            RequestScope::foreground()
+        let ladder = {
+            // One model request at a time, globally: this guards the vendor's
+            // per-client rate window, not per-episode data. Do not narrow it
+            // to a per-`video_id` lock.
+            let _gate = self.resolve_gate.lock().await;
+            let scope = if speculative {
+                RequestScope::speculative()
+            } else {
+                RequestScope::foreground()
+            };
+            // Must stay inside the gate: a concurrent caller for the same
+            // episode waits here, then finds the ladder instead of asking again.
+            if let Some(cached) = self.cached_ladder(video_id).await {
+                return Ok(cached);
+            }
+            resolver
+                .resolve(&scope, video_id, profile, max_quality, speculative)
+                .await
+                .map_err(engine_error_to_anyhow)?
         };
-        let ladder = resolver
-            .resolve(&scope, video_id, profile, max_quality, speculative)
-            .await
-            .map_err(engine_error_to_anyhow)?;
+        // Both writes are episode-keyed and idempotent, so they run after the
+        // gate releases rather than holding up another episode's resolve.
         self.adopt_identity(&session);
         self.store_ladder(video_id, &ladder).await;
         Ok(ladder)
@@ -1595,7 +1641,14 @@ impl RealEngine {
             .with_context(|| format!("no playable rendition for {video_id}"))?;
         let (prepared, total, _, primary_url, backup_url) = self.probe_source(selected).await?;
         Ok(PrewarmedStream {
-            state: StreamState::new(prepared, selected.key(), primary_url, backup_url, total),
+            state: StreamState::with_client(
+                prepared,
+                selected.key(),
+                primary_url,
+                backup_url,
+                total,
+                self.stream_client.clone(),
+            ),
             quality: marked_label(selected, &profile, max_quality),
         })
     }
@@ -2465,6 +2518,9 @@ impl EngineApi for RealEngine {
         Box::pin(async move {
             // Cover art lives in its own budget and is reported separately so
             // Settings can clear it without dropping downloaded episodes.
+            // Before the proxy starts there is no live handle to ask, so this
+            // throwaway one cold-scans the directory once (see
+            // `ImageCache::total_bytes`); it must not report 0.
             let cover_cache_bytes = {
                 let slot = self.image.lock().await;
                 match slot.as_ref() {

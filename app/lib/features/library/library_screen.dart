@@ -732,7 +732,7 @@ class _PosterCard extends StatelessWidget {
                           child: Text(
                             badgeLabel!,
                             style: const TextStyle(
-                              fontSize: 12,
+                              fontSize: RedfruitTokens.tvCaption,
                               fontWeight: FontWeight.w600,
                               color: Colors.white,
                             ),
@@ -767,15 +767,18 @@ class _PosterCard extends StatelessWidget {
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: TextStyle(
-              fontSize: 15,
+              fontSize: RedfruitTokens.tvBodyMedium,
               fontWeight: FontWeight.w500,
               color: tokens.labelPrimary,
             ),
           ),
           if (onRemove != null) ...<Widget>[
             const SizedBox(height: 4),
+            // 36 dp: 12 dp vertical padding + 4 dp border + 18.75 dp for the
+            // 15 sp label. The poster above is `Expanded`, so this only takes
+            // cover height on download cards.
             SizedBox(
-              height: 32,
+              height: 36,
               child: _MiniAction(
                 key: removeKey,
                 label: removeLabel,
@@ -1017,7 +1020,7 @@ class _MiniActionState extends State<_MiniAction> {
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
-                    fontSize: widget.prominent ? 17 : 14,
+                    fontSize: widget.prominent ? 17 : RedfruitTokens.tvLabelMedium,
                     fontWeight: FontWeight.w600,
                     color: foreground,
                   ),

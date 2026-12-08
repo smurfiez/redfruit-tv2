@@ -609,7 +609,7 @@ use std::time::{Duration, SystemTime};
 
 /// Write one complete episode through the progressive writer.
 async fn write_video(cache: &VideoCache, key: &str, seed: u8, len: usize) {
-    let (mut writer, backing) = cache.begin_write(key).unwrap();
+    let (mut writer, backing) = cache.begin_write(key).await.unwrap();
     writer.write_chunk(&vec![seed; len]).unwrap();
     assert_eq!(backing.ready_bytes(), len as u64);
     let meta = CachedVideoMeta {
@@ -640,7 +640,7 @@ async fn video_cache_writes_finalizes_opens_and_trims_lru() {
     // serves exact bytes even mid-write.
     let chunk_a: Vec<u8> = (0..1024usize).map(|i| (i % 251) as u8).collect();
     let chunk_b: Vec<u8> = (0..2048usize).map(|i| ((i + 7) % 253) as u8).collect();
-    let (mut writer, backing) = cache.begin_write(&key).unwrap();
+    let (mut writer, backing) = cache.begin_write(&key).await.unwrap();
 
     writer.write_chunk(&chunk_a).unwrap();
     assert_eq!(backing.ready_bytes(), 1024);
@@ -838,7 +838,7 @@ async fn stream_proxy_serves_complete_disk_cache_with_zero_upstream_hits() {
     // A completed episode: the fully decrypted MP4 (clear header + samples).
     let mut decrypted = media.header.clone();
     decrypted.extend_from_slice(&media.plain);
-    let (mut writer, _) = cache.begin_write(&key).unwrap();
+    let (mut writer, _) = cache.begin_write(&key).await.unwrap();
     writer.write_chunk(&decrypted).unwrap();
     writer
         .finish(&CachedVideoMeta {
@@ -920,7 +920,7 @@ async fn stream_proxy_serves_hybrid_disk_prefix_and_upstream_encrypted_tail() {
     let ready = media.header.len() + media.plain.len() / 2;
     let mut prefix = media.header.clone();
     prefix.extend_from_slice(&media.plain[..ready - media.header.len()]);
-    let (mut writer, disk) = cache.begin_write(&key).unwrap();
+    let (mut writer, disk) = cache.begin_write(&key).await.unwrap();
     writer.write_chunk(&prefix).unwrap();
     assert_eq!(disk.ready_bytes(), ready as u64);
 

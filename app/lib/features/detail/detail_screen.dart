@@ -518,7 +518,7 @@ class _DetailScreenState extends ConsumerState<DetailScreen> {
         Text(
           l10n.detailSynopsis,
           style: TextStyle(
-            fontSize: 13,
+            fontSize: RedfruitTokens.tvLabelMedium,
             fontWeight: FontWeight.w600,
             letterSpacing: 0.6,
             color: tokens.labelTertiary,
@@ -531,7 +531,7 @@ class _DetailScreenState extends ConsumerState<DetailScreen> {
           maxLines: 3,
           overflow: TextOverflow.ellipsis,
           style: TextStyle(
-            fontSize: 15,
+            fontSize: RedfruitTokens.tvBodyLarge,
             height: 1.3,
             color: tokens.labelSecondary,
           ),
@@ -719,7 +719,10 @@ class _ProducerRailSectionState extends ConsumerState<_ProducerRailSection> {
           else if (state.loading && state.items.isEmpty)
             Text(
               l10n.commonLoading,
-              style: TextStyle(fontSize: 13, color: tokens.labelTertiary),
+              style: TextStyle(
+                fontSize: RedfruitTokens.tvLabelMedium,
+                color: tokens.labelTertiary,
+              ),
             )
           else
             DetailPosterRail(

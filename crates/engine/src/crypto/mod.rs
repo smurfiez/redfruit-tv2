@@ -20,6 +20,7 @@ pub mod signer_v5;
 pub mod sm3;
 
 use std::cell::RefCell;
+use std::fmt::Write as _;
 
 // ---------------------------------------------------------------------------
 // Byte / encoding helpers (port of Bytes.kt)
@@ -39,20 +40,24 @@ pub fn hex_decode(s: &str) -> Vec<u8> {
     out
 }
 
-pub fn hex_encode(bytes: &[u8]) -> String {
+const HEX_LOWER: &[u8; 16] = b"0123456789abcdef";
+const HEX_UPPER: &[u8; 16] = b"0123456789ABCDEF";
+
+fn hex_encode_with(bytes: &[u8], table: &[u8; 16]) -> String {
     let mut s = String::with_capacity(bytes.len() * 2);
-    for b in bytes {
-        s.push_str(&format!("{b:02x}"));
+    for &b in bytes {
+        s.push(table[(b >> 4) as usize] as char);
+        s.push(table[(b & 0x0f) as usize] as char);
     }
     s
 }
 
+pub fn hex_encode(bytes: &[u8]) -> String {
+    hex_encode_with(bytes, HEX_LOWER)
+}
+
 pub fn hex_encode_upper(bytes: &[u8]) -> String {
-    let mut s = String::with_capacity(bytes.len() * 2);
-    for b in bytes {
-        s.push_str(&format!("{b:02X}"));
-    }
-    s
+    hex_encode_with(bytes, HEX_UPPER)
 }
 
 pub fn b64_encode(bytes: &[u8]) -> String {
@@ -498,9 +503,17 @@ impl Signer {
     }
 
     pub fn branch(&self, query: &str, body: Option<&[u8]>, ts: i32) -> i32 {
-        let q = sm3(query.as_bytes());
-        let b = body.map(md5).unwrap_or([0u8; 16]);
-        let v = (Self::iv(&q, &b, ts) & 15) as i32;
+        self.branch_digest(query.as_bytes(), &body.map(md5).unwrap_or([0u8; 16]), ts)
+    }
+
+    /// `branch()` with the caller's precomputed body MD5.
+    ///
+    /// The signing loops call this once per ticket candidate, so the body digest
+    /// (invariant across candidates) is computed once by the caller instead of
+    /// once per iteration.
+    fn branch_digest(&self, query: &[u8], body_md5: &[u8; 16], ts: i32) -> i32 {
+        let q = sm3(query);
+        let v = (Self::iv(&q, body_md5, ts) & 15) as i32;
         if self.mobile_v5 {
             if v == 12 {
                 0
@@ -1015,21 +1028,14 @@ impl Signer {
     // sign / signPlayback ---------------------------------------------------
 
     pub fn encode_query(values: &DeviceMap) -> String {
-        values
-            .iter()
-            .map(|(k, v)| format!("{}={}", encode_component(k), encode_component(v)))
-            .collect::<Vec<_>>()
-            .join("&")
-    }
-
-    /// Fill the signer's ticket into an existing `_rticket` slot (preserving the
-    /// client's parameter order) or append one when absent.
-    fn set_ticket(values: &mut DeviceMap, ticket: i64) {
-        if let Some(slot) = values.iter_mut().find(|(k, _)| k == "_rticket") {
-            slot.1 = ticket.to_string();
-        } else {
-            values.push(("_rticket".to_string(), ticket.to_string()));
+        let mut out = String::with_capacity(query_capacity_hint(values));
+        for (i, (key, value)) in values.iter().enumerate() {
+            if i > 0 {
+                out.push('&');
+            }
+            encode_pair_into(&mut out, key, value);
         }
+        out
     }
 
     pub fn sign(
@@ -1042,13 +1048,13 @@ impl Signer {
     ) -> (String, Vec<(String, String)>, Option<Vec<u8>>) {
         let now = (self.clock)();
         let ts = (now / 1000) as i32;
+        let body_md5 = body.map(md5).unwrap_or([0u8; 16]);
+        let ticket_query = TicketQuery::new(values, Some(ts));
+        let mut query = String::with_capacity(ticket_query.capacity());
         for offset in 0..=127 {
             let ticket = now + offset;
-            let mut q = values.clone();
-            q.push(("ts".to_string(), ts.to_string()));
-            Self::set_ticket(&mut q, ticket);
-            let query = Self::encode_query(&q);
-            if self.branch(&query, body, ts) == 0 {
+            ticket_query.write_into(&mut query, ticket);
+            if self.branch_digest(query.as_bytes(), &body_md5, ts) == 0 {
                 let url = format!("{base}?{query}");
                 let random = (self.rand_f64() * 65536.0) as i32;
                 let mut headers: Vec<(String, String)> = vec![
@@ -1121,12 +1127,13 @@ impl Signer {
     ) -> (String, Vec<(String, String)>, Option<Vec<u8>>) {
         let ts = (now / 1000) as i32;
         let empty: &[u8] = &[];
+        let body_md5 = md5(empty);
+        let ticket_query = TicketQuery::new(values, None);
+        let mut query = String::with_capacity(ticket_query.capacity());
         for offset in 0..=1023 {
             let ticket = now + offset;
-            let mut q = values.clone();
-            Self::set_ticket(&mut q, ticket);
-            let query = Self::encode_query(&q);
-            if self.branch(&query, Some(empty), ts) != 0 {
+            ticket_query.write_into(&mut query, ticket);
+            if self.branch_digest(query.as_bytes(), &body_md5, ts) != 0 {
                 continue;
             }
             let url = format!("{base}?{query}");
@@ -1173,12 +1180,13 @@ impl Signer {
         now: i64,
     ) -> (String, Vec<(String, String)>, Option<Vec<u8>>) {
         let ts = (now / 1000) as i32;
+        let body_md5 = body.map(md5).unwrap_or([0u8; 16]);
+        let ticket_query = TicketQuery::new(values, None);
+        let mut query = String::with_capacity(ticket_query.capacity());
         for offset in 0..=1023 {
             let ticket = now + offset;
-            let mut q = values.clone();
-            Self::set_ticket(&mut q, ticket);
-            let query = Self::encode_query(&q);
-            if self.branch(&query, body, ts) != 0 {
+            ticket_query.write_into(&mut query, ticket);
+            if self.branch_digest(query.as_bytes(), &body_md5, ts) != 0 {
                 continue;
             }
             let url = format!("{base}?{query}");
@@ -1230,18 +1238,107 @@ impl Signer {
 /// Java's URLEncoder keeps `[A-Za-z0-9._*-]`, encodes space as `+`, then the
 /// Kotlin wrapper rewrites `+`->`%20` and `%7E`->`~`.
 pub fn encode_component(value: &str) -> String {
-    let mut out = String::new();
+    let mut out = String::with_capacity(value.len());
+    encode_component_into(&mut out, value);
+    out
+}
+
+/// Appends the percent-encoded `value` to `out` (see [`encode_component`]).
+fn encode_component_into(out: &mut String, value: &str) {
     for b in value.bytes() {
-        let c = b as char;
-        if c.is_ascii_alphanumeric() || c == '.' || c == '_' || c == '-' || c == '*' {
-            out.push(c);
-        } else if c == ' ' {
-            out.push_str("%20");
-        } else if c == '~' {
-            out.push('~');
-        } else {
-            out.push_str(&format!("%{b:02X}"));
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'.' | b'_' | b'-' | b'*' => {
+                out.push(b as char);
+            }
+            b' ' => out.push_str("%20"),
+            b'~' => out.push('~'),
+            _ => {
+                out.push('%');
+                out.push(HEX_UPPER[(b >> 4) as usize] as char);
+                out.push(HEX_UPPER[(b & 0x0f) as usize] as char);
+            }
         }
     }
-    out
+}
+
+/// Appends one `key=value` pair, percent-encoded, without a `&` separator.
+fn encode_pair_into(out: &mut String, key: &str, value: &str) {
+    encode_component_into(out, key);
+    out.push('=');
+    encode_component_into(out, value);
+}
+
+/// Rough encoded size of `values`: percent-encoding costs at most 3× a byte,
+/// plus one `=` and one separator per pair.
+fn query_capacity_hint(values: &[(String, String)]) -> usize {
+    values
+        .iter()
+        .map(|(key, value)| (key.len() + value.len()) * 3 + 3)
+        .sum()
+}
+
+/// The ticket-invariant parts of a query on its way to being signed.
+///
+/// The signer mints the `_rticket` value into the caller's map, and it does so in
+/// two ways (`set_ticket` in the Kotlin port): it replaces the value of an
+/// existing `_rticket` pair in place — leaving every later pair, plus the `ts`
+/// that `sign` appends after `values`, behind the slot — or it pushes a new pair
+/// at the very end. Both cases collapse to a constant prefix ending in
+/// `_rticket=` and a constant suffix, so each ticket candidate only has to write
+/// its own digits instead of re-encoding the whole query.
+struct TicketQuery {
+    prefix: String,
+    suffix: String,
+}
+
+impl TicketQuery {
+    /// `ts` is `Some` for [`Signer::sign`], which appends `ts=<ts>` after `values`
+    /// and before filling the ticket; the playback paths send no `ts`.
+    fn new(values: &DeviceMap, ts: Option<i32>) -> Self {
+        let slot = values.iter().position(|(key, _)| key == "_rticket");
+        let none: &[(String, String)] = &[];
+        let (head, tail) = match slot {
+            Some(i) => (&values[..i], &values[i + 1..]),
+            None => (&values[..], none),
+        };
+
+        let mut prefix = String::with_capacity(query_capacity_hint(head) + 24);
+        for (key, value) in head {
+            encode_pair_into(&mut prefix, key, value);
+            prefix.push('&');
+        }
+        if slot.is_none() {
+            if let Some(ts) = ts {
+                // `ts` is digits (and possibly `-`), which percent-encoding
+                // leaves untouched.
+                let _ = write!(prefix, "ts={ts}&");
+            }
+        }
+        prefix.push_str("_rticket=");
+
+        let mut suffix = String::new();
+        if slot.is_some() {
+            for (key, value) in tail {
+                suffix.push('&');
+                encode_pair_into(&mut suffix, key, value);
+            }
+            if let Some(ts) = ts {
+                let _ = write!(suffix, "&ts={ts}");
+            }
+        }
+
+        Self { prefix, suffix }
+    }
+
+    /// Writes `prefix + ticket + suffix` into `out`, reusing its allocation.
+    fn write_into(&self, out: &mut String, ticket: i64) {
+        out.clear();
+        out.push_str(&self.prefix);
+        let _ = write!(out, "{ticket}");
+        out.push_str(&self.suffix);
+    }
+
+    fn capacity(&self) -> usize {
+        self.prefix.len() + self.suffix.len() + 20
+    }
 }

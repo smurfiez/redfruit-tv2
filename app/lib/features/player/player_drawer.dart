@@ -361,7 +361,10 @@ class _PlayerDrawerState extends ConsumerState<PlayerDrawer> {
       children.add(
         Text(
           _error == null ? l10n.commonEmpty : '${_error!}',
-          style: TextStyle(fontSize: 15, color: tokens.labelSecondary),
+          style: TextStyle(
+            fontSize: RedfruitTokens.tvBodyMedium,
+            color: tokens.labelSecondary,
+          ),
         ),
       );
     }
@@ -380,7 +383,10 @@ class _PlayerDrawerState extends ConsumerState<PlayerDrawer> {
       children.add(
         Text(
           l10n.commonLoading,
-          style: TextStyle(fontSize: 14, color: tokens.labelTertiary),
+          style: TextStyle(
+            fontSize: RedfruitTokens.tvBodySmall,
+            color: tokens.labelTertiary,
+          ),
         ),
       );
     } else if (!_atEnd) {
@@ -570,7 +576,10 @@ class _PlayerDrawerState extends ConsumerState<PlayerDrawer> {
       return <Widget>[
         Text(
           l10n.commonLoading,
-          style: TextStyle(fontSize: 14, color: tokens.labelSecondary),
+          style: TextStyle(
+            fontSize: RedfruitTokens.tvBodySmall,
+            color: tokens.labelSecondary,
+          ),
         ),
       ];
     }
@@ -598,7 +607,10 @@ class _PlayerDrawerState extends ConsumerState<PlayerDrawer> {
       return <Widget>[
         Text(
           l10n.commonEmpty,
-          style: TextStyle(fontSize: 15, color: tokens.labelSecondary),
+          style: TextStyle(
+            fontSize: RedfruitTokens.tvBodyMedium,
+            color: tokens.labelSecondary,
+          ),
         ),
       ];
     }
@@ -725,7 +737,7 @@ class _TabPillState extends State<_TabPill> {
           child: Text(
             widget.label,
             style: TextStyle(
-              fontSize: 13,
+              fontSize: RedfruitTokens.tvLabelMedium,
               fontWeight: FontWeight.w600,
               color: foreground,
             ),
@@ -794,7 +806,7 @@ class _CommentCardState extends State<_CommentCard> {
                   child: Text(
                     widget.userName,
                     style: TextStyle(
-                      fontSize: 15,
+                      fontSize: RedfruitTokens.tvBodyMedium,
                       fontWeight: FontWeight.w600,
                       color: widget.tokens.labelPrimary,
                     ),
@@ -816,7 +828,7 @@ class _CommentCardState extends State<_CommentCard> {
             Text(
               widget.text,
               style: TextStyle(
-                fontSize: 15,
+                fontSize: RedfruitTokens.tvBodyMedium,
                 color: widget.tokens.labelSecondary,
               ),
             ),
@@ -949,7 +961,7 @@ class _PillState extends State<_Pill> {
           child: Text(
             widget.label,
             style: TextStyle(
-              fontSize: 14,
+              fontSize: RedfruitTokens.tvLabelMedium,
               fontWeight: FontWeight.w500,
               color: foreground,
               fontFeatures: const <FontFeature>[FontFeature.tabularFigures()],
@@ -985,7 +997,7 @@ class _ToggleRow extends StatelessWidget {
           child: Text(
             label,
             style: TextStyle(
-              fontSize: 15,
+              fontSize: RedfruitTokens.tvBodyMedium,
               fontWeight: FontWeight.w500,
               color: tokens.labelPrimary,
             ),
@@ -1077,7 +1089,7 @@ class _RelatedCardState extends State<_RelatedCard> {
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
-                          fontSize: 15,
+                          fontSize: RedfruitTokens.tvBodyMedium,
                           fontWeight: FontWeight.w500,
                           color: tokens.labelPrimary,
                         ),
@@ -1128,7 +1140,10 @@ class _RelatedMetaPill extends StatelessWidget {
       ),
       child: Text(
         label,
-        style: TextStyle(fontSize: 12, color: tokens.labelSecondary),
+        style: TextStyle(
+          fontSize: RedfruitTokens.tvCaption,
+          color: tokens.labelSecondary,
+        ),
       ),
     );
   }
@@ -1232,7 +1247,7 @@ class _SmallButtonState extends State<_SmallButton> {
               Text(
                 widget.label,
                 style: TextStyle(
-                  fontSize: 14,
+                  fontSize: RedfruitTokens.tvLabelMedium,
                   fontWeight: FontWeight.w500,
                   color: tokens.labelPrimary,
                 ),

@@ -18,8 +18,11 @@ use redfruit_engine::catalog::ranking::{
 use redfruit_engine::catalog::search::{search_feed_for, search_page, SearchKind};
 use redfruit_engine::catalog::suggest::{suggest, suggest_from, MAX_SUGGESTIONS};
 use redfruit_engine::catalog::CatalogHosts;
+use redfruit_engine::catalog::FEED_RESPONSE_LIMIT;
 use redfruit_engine::error::EngineError;
 use redfruit_engine::http::build_http_client;
+use redfruit_engine::scope::RequestScope;
+use std::time::Duration;
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -1277,4 +1280,168 @@ fn short_filter_body_supports_an_optional_category() {
     let unfiltered: serde_json::Value =
         serde_json::from_str(&legacy).expect("legacy body is JSON");
     assert!(unfiltered["content"].get("category_tab").is_none());
+}
+
+/// P3-4: the feed limit is enforced *while* the body streams, so an oversized
+/// payload is refused at the cap instead of being buffered whole first — and the
+/// refusal is terminal, not another host's problem.
+#[tokio::test]
+async fn oversized_body_is_rejected_at_the_streaming_cap() {
+    let huge = MockServer::start().await;
+    Mock::given(method("GET"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_bytes(vec![b'x'; FEED_RESPONSE_LIMIT + 1]),
+        )
+        .mount(&huge)
+        .await;
+    let healthy = MockServer::start().await;
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(HOME_FIRST_PAGE))
+        .mount(&healthy)
+        .await;
+
+    let rotation = CatalogHosts::new(vec![huge.uri(), healthy.uri()]).expect("two hosts");
+    let client = build_http_client(redfruit_engine::http::REQUEST_TIMEOUT_MS).expect("http client");
+
+    let outcome = rotation
+        .fetch_text(&client, "/reading/bookapi/bookmall/tab/v1/")
+        .await;
+    assert!(
+        matches!(outcome, Err(EngineError::InvalidModel(_))),
+        "a body past the cap must be InvalidModel, got {outcome:?}"
+    );
+    assert_eq!(
+        healthy
+            .received_requests()
+            .await
+            .expect("wiremock records requests")
+            .len(),
+        0,
+        "an oversized body is a terminal answer, never a rotation"
+    );
+}
+
+/// P3-4: a connection that dies mid-body is the device dropping under the
+/// request, not an upstream rejection, so the next host has to be tried. Before
+/// the fix this surfaced as a generic `Http` error and bypassed rotation.
+#[tokio::test]
+async fn a_mid_body_reset_rotates_to_the_next_host() {
+    let truncated = MockServer::start().await;
+    Mock::given(method("GET"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("content-length", "65536")
+                .set_body_raw(r#"{"code":0,"data":{"tab_item":"#.as_bytes().to_vec(), "application/json"),
+        )
+        .mount(&truncated)
+        .await;
+    let healthy = MockServer::start().await;
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(HOME_FIRST_PAGE))
+        .mount(&healthy)
+        .await;
+
+    let rotation = CatalogHosts::new(vec![truncated.uri(), healthy.uri()]).expect("two hosts");
+    let client = build_http_client(redfruit_engine::http::REQUEST_TIMEOUT_MS).expect("http client");
+
+    let body = rotation
+        .fetch_text(&client, "/reading/bookapi/bookmall/tab/v1/")
+        .await
+        .expect("the truncated body rotates onto the healthy host");
+    assert_eq!(
+        home_feed(&body).expect("rotated body parses").items.len(),
+        3
+    );
+    assert_eq!(
+        healthy
+            .received_requests()
+            .await
+            .expect("wiremock records requests")
+            .len(),
+        1,
+        "the mid-body reset must reach the second host"
+    );
+
+    // Alone, the same host is a *transient* failure: a generic `Http` error was
+    // the bug that bypassed rotation in the first place.
+    let alone = CatalogHosts::new(vec![truncated.uri()]).expect("one host");
+    let solo = alone
+        .fetch_text(&client, "/reading/bookapi/bookmall/tab/v1/")
+        .await;
+    assert!(
+        matches!(
+            solo,
+            Err(EngineError::TransientNetwork(_)) | Err(EngineError::RequestTimeout(_))
+        ),
+        "a mid-body reset must be transient, got {solo:?}"
+    );
+}
+
+/// P3-4 item 4: `Retry-After` reaches the caller instead of always `None`.
+#[tokio::test]
+async fn retry_after_is_read_from_a_429() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(429).insert_header("retry-after", "7"))
+        .mount(&server)
+        .await;
+    let client = build_http_client(2_000).expect("http client");
+
+    let outcome = RequestScope::foreground()
+        .sign_and_fetch(&client, &server.uri(), None)
+        .await;
+    match outcome {
+        Err(EngineError::RateLimited { retry_after_secs }) => assert_eq!(retry_after_secs, Some(7)),
+        other => panic!("expected a rate limit carrying Retry-After, got {other:?}"),
+    }
+
+    // Without the header the rate limit carries no back-off hint.
+    let bare = MockServer::start().await;
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(429))
+        .mount(&bare)
+        .await;
+    let outcome = RequestScope::foreground()
+        .sign_and_fetch(&client, &bare.uri(), None)
+        .await;
+    assert!(matches!(
+        outcome,
+        Err(EngineError::RateLimited {
+            retry_after_secs: None
+        })
+    ));
+}
+
+/// P3-5: the rotation waits `Retry-After` out inside its own budget before
+/// asking the next host, rather than hammering it immediately.
+#[tokio::test]
+async fn a_rate_limit_honours_retry_after_before_rotating() {
+    let limited = MockServer::start().await;
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(429).insert_header("retry-after", "1"))
+        .mount(&limited)
+        .await;
+    let healthy = MockServer::start().await;
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(HOME_FIRST_PAGE))
+        .mount(&healthy)
+        .await;
+
+    let rotation = CatalogHosts::new(vec![limited.uri(), healthy.uri()]).expect("two hosts");
+    let client = build_http_client(redfruit_engine::http::REQUEST_TIMEOUT_MS).expect("http client");
+
+    let started = std::time::Instant::now();
+    let body = rotation
+        .fetch_text(&client, "/reading/bookapi/bookmall/tab/v1/")
+        .await
+        .expect("the second host answers after the back-off");
+    assert_eq!(
+        home_feed(&body).expect("rotated body parses").items.len(),
+        3
+    );
+    assert!(
+        started.elapsed() >= Duration::from_secs(1),
+        "Retry-After was ignored: {:?}",
+        started.elapsed()
+    );
 }

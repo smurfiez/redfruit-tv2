@@ -19,7 +19,6 @@ import '../../design/liquid_glass.dart';
 import '../../design/theme_tokens.dart';
 import '../../l10n/app_localizations.dart';
 import '../app_shell.dart';
-import '../player/fps_counter.dart';
 import 'home_controller.dart';
 import 'home_hero_card.dart';
 
@@ -216,7 +215,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               favorites,
             ),
           ),
-          if (settings.showFpsCounter) FpsCounterBadge(player: player),
         ],
       ),
     );
@@ -245,7 +243,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         child: Text(
           l10n.commonLoading,
           key: const ValueKey<String>('home-loading'),
-          style: TextStyle(fontSize: 16, color: tokens.labelSecondary),
+          style: TextStyle(
+            fontSize: RedfruitTokens.tvBodyMedium,
+            color: tokens.labelSecondary,
+          ),
         ),
       );
     }
@@ -525,10 +526,11 @@ class _SynopsisOverlay extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final text = card?.synopsis ?? '';
-    // Fixed row height (3 lines of 15 px text at height 1.4, plus 10 + 24 px
+    // Fixed row height (3 lines of 18 px text at height 1.4, plus 10 + 24 px
     // padding) so the hero stage never resizes between dramas on short screens.
+    // 3 × 18 × 1.4 = 75.6 → 76 keeps every line inside the box.
     return SizedBox(
-      height: 63 + 34,
+      height: 76 + 34,
       child: Padding(
         padding: const EdgeInsets.fromLTRB(40, 10, 40, 24),
         child: Align(
@@ -539,7 +541,7 @@ class _SynopsisOverlay extends StatelessWidget {
             maxLines: 3,
             overflow: TextOverflow.ellipsis,
             style: TextStyle(
-              fontSize: 15,
+              fontSize: RedfruitTokens.tvBodyLarge,
               fontWeight: FontWeight.w400,
               height: 1.4,
               color: tokens.labelSecondary,
@@ -597,7 +599,7 @@ class _FeedError extends StatelessWidget {
                 maxLines: 3,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
-                  fontSize: 14,
+                  fontSize: RedfruitTokens.tvBodySmall,
                   fontWeight: FontWeight.w400,
                   color: tokens.labelTertiary,
                 ),
@@ -682,7 +684,7 @@ class _RetryButtonState extends State<_RetryButton> {
               Text(
                 widget.label,
                 style: TextStyle(
-                  fontSize: 16,
+                  fontSize: RedfruitTokens.tvLabelLarge,
                   fontWeight: FontWeight.w600,
                   color: widget.tokens.labelPrimary,
                 ),

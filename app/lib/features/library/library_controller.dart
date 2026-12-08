@@ -212,25 +212,28 @@ class LibraryController extends ChangeNotifier {
   /// Collapses cloud rows that describe one drama under several vendor ids.
   ///
   /// Rows are grouped by [CloudProgressDto.seriesId] first, then by drama title
-  /// and cover ([sameHistoryDrama]); the freshest `readTimestampMs` of each
-  /// group survives, at the position the group first appeared.
+  /// and cover ([DramaMatchKey]); the freshest `readTimestampMs` of each group
+  /// survives, at the position the group first appeared. Match keys are
+  /// computed once per row so the scan does no repeated title normalisation.
   List<CloudProgressDto> _collapseCloudHistory(List<CloudProgressDto> rows) {
     final List<CloudProgressDto> kept = <CloudProgressDto>[];
+    final List<DramaMatchKey> keptKeys = <DramaMatchKey>[];
     for (final CloudProgressDto row in rows) {
-      final int index = kept.indexWhere(
-        (CloudProgressDto other) =>
-            other.seriesId == row.seriesId ||
-            sameHistoryDrama(
-              titleA: other.title,
-              coverA: other.coverUrl,
-              titleB: row.title,
-              coverB: row.coverUrl,
-            ),
-      );
+      final DramaMatchKey key = DramaMatchKey(row.title, row.coverUrl);
+      int index = -1;
+      for (int i = 0; i < kept.length; i++) {
+        if (kept[i].seriesId == row.seriesId || keptKeys[i].matches(key)) {
+          index = i;
+          break;
+        }
+      }
       if (index < 0) {
         kept.add(row);
+        keptKeys.add(key);
       } else if (row.readTimestampMs > kept[index].readTimestampMs) {
         kept[index] = row;
+        // Keep the key in step: the winner may carry another cover url.
+        keptKeys[index] = key;
       }
     }
     return kept;

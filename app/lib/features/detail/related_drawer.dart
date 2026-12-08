@@ -188,7 +188,10 @@ class _RelatedDrawerState extends ConsumerState<RelatedDrawer> {
     if (_loading) {
       return Text(
         l10n.commonLoading,
-        style: TextStyle(fontSize: 14, color: tokens.labelSecondary),
+        style: TextStyle(
+          fontSize: RedfruitTokens.tvBodyMedium,
+          color: tokens.labelSecondary,
+        ),
       );
     }
     if (_failed) {
@@ -217,7 +220,10 @@ class _RelatedDrawerState extends ConsumerState<RelatedDrawer> {
     if (_works.isEmpty) {
       return Text(
         l10n.commonEmpty,
-        style: TextStyle(fontSize: 14, color: tokens.labelSecondary),
+        style: TextStyle(
+          fontSize: RedfruitTokens.tvBodyMedium,
+          color: tokens.labelSecondary,
+        ),
       );
     }
     return ListView.separated(
@@ -333,7 +339,7 @@ class _RelatedWorkRowState extends State<_RelatedWorkRow> {
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
-                        fontSize: 15,
+                        fontSize: RedfruitTokens.tvBodyMedium,
                         fontWeight: FontWeight.w500,
                         color: tokens.labelPrimary,
                       ),
@@ -348,7 +354,7 @@ class _RelatedWorkRowState extends State<_RelatedWorkRow> {
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
-                          fontSize: 13,
+                          fontSize: RedfruitTokens.tvBodySmall,
                           height: 1.25,
                           color: tokens.labelSecondary,
                         ),

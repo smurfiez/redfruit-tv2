@@ -77,6 +77,34 @@ class PlayerSnapshot {
   }
 
   @override
+  bool operator ==(Object other) {
+    if (identical(this, other)) return true;
+    return other is PlayerSnapshot &&
+        other.state == state &&
+        other.position == position &&
+        other.duration == duration &&
+        other.buffered == buffered &&
+        other.videoSize == videoSize &&
+        other.droppedFrames == droppedFrames &&
+        other.fps == fps &&
+        other.decoderName == decoderName &&
+        other.errorMessage == errorMessage;
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    state,
+    position,
+    duration,
+    buffered,
+    videoSize,
+    droppedFrames,
+    fps,
+    decoderName,
+    errorMessage,
+  );
+
+  @override
   String toString() =>
       'PlayerSnapshot(${state.name}, ${position.inMilliseconds}ms/'
       '${duration.inMilliseconds}ms)';

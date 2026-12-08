@@ -6,11 +6,13 @@
 
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/bridge.dart';
+import '../../core/player/player_controller.dart';
 import '../../design/theme_tokens.dart';
 import '../../di.dart';
 
@@ -23,9 +25,7 @@ class DanmakuOverlay extends ConsumerStatefulWidget {
     super.key,
     required this.seriesId,
     required this.episodeId,
-    required this.position,
-    required this.duration,
-    required this.playing,
+    required this.playback,
     required this.enabled,
     required this.opacity,
     required this.fontScale,
@@ -34,9 +34,10 @@ class DanmakuOverlay extends ConsumerStatefulWidget {
 
   final String seriesId;
   final String episodeId;
-  final Duration position;
-  final Duration duration;
-  final bool playing;
+
+  /// 4 Hz playback channel. Listening here keeps bullets and window paging
+  /// alive without rebuilding the player route on every position tick.
+  final ValueListenable<PlayerSnapshot> playback;
   final bool enabled;
   final double opacity;
   final double fontScale;
@@ -57,6 +58,16 @@ class _DanmakuOverlayState extends ConsumerState<DanmakuOverlay>
   /// Stop extrapolating when the backend has not reported for this long.
   static const double _staleMs = 400;
 
+  /// How far behind the playhead bullets are kept when `_items` is pruned.
+  ///
+  /// Must stay far larger than [travelMs] (9000 ms), and comfortably larger
+  /// than [DanmakuOverlay.windowMs] (30000 ms): a backward seek into an
+  /// already-fetched window never refetches it (`_fetchedWindows`), so those
+  /// bullets only still exist if they were not pruned. 120000 ms covers
+  /// several windows of seek-back. Shrinking this to the visible set deletes
+  /// bullets the seek path will never ask for again.
+  static const int _retainMs = 120000;
+
   late final Ticker _ticker = createTicker(_onTick);
 
   /// Single repaint clock: every tick updates the value, which drives the
@@ -65,6 +76,11 @@ class _DanmakuOverlayState extends ConsumerState<DanmakuOverlay>
   final Map<String, TextPainter> textCache = <String, TextPainter>{};
 
   List<DanmakuDto> _items = const <DanmakuDto>[];
+
+  /// Every bullet id ever appended for this timeline. Persistent so an append
+  /// costs O(fetched items) instead of rebuilding a set from `_items`.
+  final Set<String> _seen = <String>{};
+
   double _baseMs = 0;
   Duration _elapsedAtSync = Duration.zero;
   Duration _lastElapsed = Duration.zero;
@@ -79,9 +95,16 @@ class _DanmakuOverlayState extends ConsumerState<DanmakuOverlay>
   bool _atEnd = false;
   bool _fetching = false;
 
+  /// Episode the timeline state above belongs to; a change clears it.
+  String _timeline = '';
+
+  String get _timelineKey => '${widget.seriesId}/${widget.episodeId}';
+
   @override
   void initState() {
     super.initState();
+    _timeline = _timelineKey;
+    widget.playback.addListener(_onPlaybackChanged);
     _syncClock();
     _maybeFetch();
   }
@@ -89,29 +112,47 @@ class _DanmakuOverlayState extends ConsumerState<DanmakuOverlay>
   @override
   void didUpdateWidget(DanmakuOverlay oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.playback != widget.playback) {
+      oldWidget.playback.removeListener(_onPlaybackChanged);
+      widget.playback.addListener(_onPlaybackChanged);
+    }
     if (oldWidget.episodeId != widget.episodeId ||
         oldWidget.seriesId != widget.seriesId) {
-      _items = const <DanmakuDto>[];
-      _requestedStart = null;
-      _nextStartMs = null;
-      _atEnd = false;
-      _fetchedWindows.clear();
-      textCache.clear();
-    }
-    if (oldWidget.position != widget.position ||
-        oldWidget.playing != widget.playing ||
-        oldWidget.episodeId != widget.episodeId) {
+      _resetTimeline();
       _syncClock();
+      _maybeFetch();
+    } else if (oldWidget.enabled != widget.enabled) {
+      _maybeFetch();
     }
-    _maybeFetch();
   }
 
   @override
   void dispose() {
+    widget.playback.removeListener(_onPlaybackChanged);
     _ticker.dispose();
     _clockMs.dispose();
     textCache.clear();
     super.dispose();
+  }
+
+  /// The 4 Hz feed: clock and window paging both hang off it.
+  void _onPlaybackChanged() {
+    if (!mounted) return;
+    if (_timeline != _timelineKey) _resetTimeline();
+    _syncClock();
+    _maybeFetch();
+  }
+
+  /// Drops the previous episode's bullets and paging cursor.
+  void _resetTimeline() {
+    _timeline = _timelineKey;
+    _items = const <DanmakuDto>[];
+    _seen.clear();
+    _requestedStart = null;
+    _nextStartMs = null;
+    _atEnd = false;
+    _fetchedWindows.clear();
+    textCache.clear();
   }
 
   // -------------------------------------------------------------------------
@@ -119,11 +160,12 @@ class _DanmakuOverlayState extends ConsumerState<DanmakuOverlay>
   // -------------------------------------------------------------------------
 
   Future<void> _maybeFetch() async {
+    final snapshot = widget.playback.value;
     if (!widget.enabled) return;
     if (_atEnd || _fetching) return;
-    final durationMs = widget.duration.inMilliseconds;
+    final durationMs = snapshot.duration.inMilliseconds;
     if (durationMs <= 0) return;
-    final posMs = widget.position.inMilliseconds;
+    final posMs = snapshot.position.inMilliseconds;
     if (posMs < 0) return;
     // Seek support: when playback jumps outside the already-fetched range,
     // snap the cursor back to the window containing the new position — only if
@@ -162,17 +204,24 @@ class _DanmakuOverlayState extends ConsumerState<DanmakuOverlay>
                 durationMs: durationMs,
               );
       if (!mounted) return;
+      // The episode can change while the fetch is in flight; the reset above
+      // already cleared the timeline, so this window belongs to the old one.
+      if (_timeline != _timelineKey) return;
       _fetchedWindows.add(start);
-      final seen = _items.map((DanmakuDto item) => item.id).toSet();
       final cursor = int.tryParse(window.nextCursor ?? '');
       final next = cursor != null && cursor > start
           ? cursor
           : start + DanmakuOverlay.windowMs;
       setState(() {
-        _items = <DanmakuDto>[
+        // Appends are not time-ordered: a backward seek can append an earlier
+        // window after later ones, and lane packing is a greedy first-fit over
+        // iteration order. Sort here, once per append, so `paint()` can walk
+        // `items` as-is.
+        final appended = <DanmakuDto>[
           ..._items,
-          ...window.items.where((DanmakuDto item) => seen.add(item.id)),
-        ];
+          ...window.items.where((DanmakuDto item) => _seen.add(item.id)),
+        ]..sort((DanmakuDto a, DanmakuDto b) => a.atMs.compareTo(b.atMs));
+        _items = _prune(appended, _clockMs.value);
         _nextStartMs = next;
         _atEnd = window.atEnd || next >= durationMs;
         _fetching = false;
@@ -188,14 +237,27 @@ class _DanmakuOverlayState extends ConsumerState<DanmakuOverlay>
     }
   }
 
+  /// Drops bullets that can no longer be painted, keeping ascending order.
+  ///
+  /// The retain window is [_retainMs], not the visible window: see its doc for
+  /// why a seek backward depends on the extra history staying in `_items`.
+  /// A filtered rebuild is used (never a `Set`) so `atMs` order is preserved.
+  List<DanmakuDto> _prune(List<DanmakuDto> items, double nowMs) {
+    final horizonMs = nowMs - _retainMs;
+    return items
+        .where((DanmakuDto item) => item.atMs + travelMs >= horizonMs)
+        .toList(growable: false);
+  }
+
   // -------------------------------------------------------------------------
   // Playback-driven clock
   // -------------------------------------------------------------------------
 
   void _syncClock() {
-    _baseMs = widget.position.inMilliseconds.toDouble();
+    final snapshot = widget.playback.value;
+    _baseMs = snapshot.position.inMilliseconds.toDouble();
     _clockMs.value = _baseMs;
-    if (!widget.playing || _items.isEmpty) {
+    if (snapshot.state != PlayerLifecycle.playing || _items.isEmpty) {
       if (_ticker.isActive) _ticker.stop();
       return;
     }
@@ -270,7 +332,9 @@ class DanmakuPainter extends CustomPainter {
   /// Layout cache owned by the overlay so frames never re-shape text.
   final Map<String, TextPainter> textCache;
 
-  /// Bullets currently inside their lane, in newest-first order.
+  /// Bullets currently inside their lane, in ascending `atMs` order.
+  ///
+  /// `items` is kept sorted by the overlay, and `where` preserves that order.
   List<DanmakuDto> get visible {
     final nowMs = clockMs.value;
     return items
@@ -282,7 +346,10 @@ class DanmakuPainter extends CustomPainter {
   }
 
   TextPainter _layout(DanmakuDto item) {
-    final key = '${item.id}|${fontScale.toStringAsFixed(2)}';
+    // Opacity is baked into the span, so it belongs in the key. It comes from
+    // a slider, so it is quantised to the same 2-decimal precision as
+    // `fontScale` instead of minting a cache entry per raw double.
+    final key = '${item.id}|${fontScale.toStringAsFixed(2)}|${_alphaKey()}';
     final cached = textCache[key];
     if (cached != null) return cached;
     final painter = TextPainter(
@@ -291,9 +358,13 @@ class DanmakuPainter extends CustomPainter {
         style: TextStyle(
           fontSize: 16 * fontScale,
           fontWeight: FontWeight.w600,
-          color: _colour(item.color),
-          shadows: const <Shadow>[
-            Shadow(color: Color(0xCC000000), blurRadius: 3, offset: Offset(1, 1)),
+          color: _faded(_colour(item.color)),
+          shadows: <Shadow>[
+            Shadow(
+              color: _faded(const Color(0xCC000000)),
+              blurRadius: 3,
+              offset: const Offset(1, 1),
+            ),
           ],
         ),
       ),
@@ -304,6 +375,17 @@ class DanmakuPainter extends CustomPainter {
     textCache[key] = painter;
     return painter;
   }
+
+  /// Quantised opacity, used for the layout cache key.
+  int _alphaKey() => (opacity * 100).round();
+
+  /// Scales both the text and its shadow by [opacity].
+  ///
+  /// Scaling the shadow is required too: leaving it at full strength makes the
+  /// fade look broken. This is per-source alpha, not a composited layer
+  /// multiply, so glyph/shadow overlap is a shade brighter than the old
+  /// `saveLayer` version — close enough to be invisible, not bit-identical.
+  Color _faded(Color colour) => colour.withValues(alpha: colour.a * opacity);
 
   static Color _colour(String? hex) {
     if (hex == null || hex.isEmpty) return RedfruitTokens.mediaHudLabel;
@@ -322,10 +404,9 @@ class DanmakuPainter extends CustomPainter {
     final laneHeight = 18 * fontScale + 10;
     final topPadding = 24.0;
     final laneFreeAt = List<double>.filled(lanes, double.negativeInfinity);
-    final sorted = List<DanmakuDto>.of(items)
-      ..sort((DanmakuDto a, DanmakuDto b) => a.atMs.compareTo(b.atMs));
-
-    for (final item in sorted) {
+    // `items` already arrives sorted by `atMs` (sorted once per append in the
+    // overlay), so lane packing iterates it in time order with no copy here.
+    for (final item in items) {
       final startMs = item.atMs.toDouble();
       final endMs = startMs + travelMs;
       if (nowMs > endMs) continue;
@@ -352,15 +433,9 @@ class DanmakuPainter extends CustomPainter {
       final x = size.width - progress * (size.width + painter.width);
       final y = topPadding + lane * laneHeight;
       if (y + painter.height > size.height) continue;
-      canvas.saveLayer(
-        Rect.fromLTWH(x, y, painter.width + 4, painter.height + 4),
-        Paint()..color = Colors.white.withValues(alpha: opacity),
-      );
-      painter.paint(
-        canvas,
-        Offset(x, y),
-      );
-      canvas.restore();
+      // Opacity is already baked into the layout (text and shadow alpha), so
+      // this is a plain draw: no offscreen layer per bullet per frame.
+      painter.paint(canvas, Offset(x, y));
     }
   }
 

@@ -15,6 +15,7 @@ import 'app.dart';
 import 'bridge/api.dart' as ffi;
 import 'bridge/frb_generated.dart';
 import 'core/codec_probe.dart';
+import 'core/frame_stats.dart';
 import 'core/orientation.dart';
 import 'data/database.dart';
 import 'data/secure_store.dart';
@@ -24,6 +25,10 @@ import 'di.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+
+  // Phase 0 of the performance plan: register the UI frame-timing collector
+  // exactly once, before any screen can mount the diagnostics badge.
+  FrameStatsCollector.instance.start();
 
   // The phone UI is portrait-only by design (reels, 2:3 grids, floating tab
   // bar). Info.plist still advertises landscape so a future full-screen player
@@ -54,7 +59,7 @@ Future<void> main() async {
       : CodecProbeResult.unavailable;
   final defaultGlass = Platform.isIOS
       ? GlassFidelity.liquidGlass
-      : defaultGlassFidelityForApiLevel(probe.apiLevel);
+      : defaultGlassFidelityForApiLevel(probe.apiLevel, abi: probe.abi);
   final support = await getApplicationSupportDirectory();
   final database = AppDatabase(
     NativeDatabase.createInBackground(

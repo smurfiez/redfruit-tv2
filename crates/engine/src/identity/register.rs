@@ -71,7 +71,7 @@ pub async fn register(
 
 /// Convenience: build a default client and register with the vendor device map.
 pub async fn register_default(now: i64, rnd: &[u8; 32]) -> Result<Registered, EngineError> {
-    let client = crate::http::build_http_client(8000)?;
+    let client = crate::http::build_http_client(crate::http::REQUEST_TIMEOUT_MS)?;
     register(&client, &device::default_device(), now, rnd).await
 }
 
@@ -81,7 +81,7 @@ pub async fn register_default(now: i64, rnd: &[u8; 32]) -> Result<Registered, En
 /// `openudid` are minted from the fresh seed and the vendor assigns the
 /// `device_id` / `install_id` pair. The caller persists the returned identity.
 pub async fn register_new() -> Result<Registration, EngineError> {
-    let client = crate::http::build_http_client(8000)?;
+    let client = crate::http::build_http_client(crate::http::REQUEST_TIMEOUT_MS)?;
     register_new_with(&client).await
 }
 

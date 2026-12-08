@@ -19,13 +19,13 @@ import '../../core/focus/remote_key_handler.dart';
 import '../../core/player/player_controller.dart';
 import '../../core/player/player_factory.dart';
 import '../../core/session.dart';
-import '../../data/settings_store.dart';
+import '../../data/settings_store.dart' hide AspectMode;
 import '../../design/liquid_glass.dart';
+import '../../design/proxy_image.dart';
 import '../../design/theme_tokens.dart';
 import '../../di.dart';
 import '../../l10n/app_localizations.dart';
 import 'danmaku_overlay.dart';
-import 'fps_counter.dart';
 import 'persistent_progress_strip.dart';
 import 'player_drawer.dart';
 import 'player_hud.dart';
@@ -49,6 +49,10 @@ class PlayerScreen extends ConsumerStatefulWidget {
   @override
   ConsumerState<PlayerScreen> createState() => _PlayerScreenState();
 }
+
+/// Height the global frame-stats badge occupies at the top-left (10 dp inset
+/// plus its ~16 dp pill), so HUD chrome can step below it.
+const double _badgeClearance = 26;
 
 class _PlayerScreenState extends ConsumerState<PlayerScreen> {
   late final PlayerViewModel _viewModel;
@@ -91,6 +95,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
   bool _hudWasVisible = false;
   bool _trayWasOpen = false;
   bool _hadError = false;
+  PlayerViewState? _lastState;
   PlayerDrawerTab? _lastDrawerTab;
   FocusNode? _lastHudFocusBeforeOverlay;
 
@@ -116,6 +121,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
       startAt: widget.startAt,
       credentialsProvider: () => ref.read(sessionProvider).credentialsJson,
     )..addListener(_onViewModelChanged);
+    _lastState = _viewModel.state;
     unawaited(_viewModel.initialize());
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _rootFocus.requestFocus();
@@ -147,6 +153,8 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
   void _onViewModelChanged() {
     if (!mounted) return;
     final state = _viewModel.state;
+    if (state == _lastState) return;
+    _lastState = state;
     final hudVisible = state.hudVisible;
     final hudChanged = hudVisible != _hudWasVisible;
     final drawerTab = state.drawerTab;
@@ -403,19 +411,19 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
               _VideoLayer(
                 player: player,
                 rotation: state.rotation,
+                aspect: state.aspect,
+                coverUrl: state.coverUrl,
+                videoSize: state.snapshot.videoSize,
                 showSurface:
                     !state.loading &&
                     state.snapshot.state != PlayerLifecycle.loading &&
                     state.snapshot.state != PlayerLifecycle.idle,
               ),
-              if (settings.showFpsCounter) FpsCounterBadge(player: player),
               if (settings.danmakuEnabled && state.episodes.isNotEmpty)
                 DanmakuOverlay(
                   seriesId: state.seriesId,
                   episodeId: state.episodeId,
-                  position: state.snapshot.position,
-                  duration: state.snapshot.duration,
-                  playing: state.playing,
+                  playback: _viewModel.playback,
                   enabled: settings.danmakuEnabled,
                   opacity: settings.danmakuOpacity,
                   fontScale: settings.danmakuFontScale,
@@ -428,8 +436,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                   bottom: 0,
                   child: PersistentProgressStrip(
                     key: const ValueKey<String>('player-progress-strip'),
-                    position: state.snapshot.position,
-                    duration: state.snapshot.duration,
+                    playback: _viewModel.playback,
                   ),
                 ),
               if (state.hudVisible)
@@ -439,7 +446,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                   totalEpisodes: state.totalEpisodes,
                   qualityLabel:
                       '${state.qualityLabel.toUpperCase()} · ${state.codecLabel}',
-                  snapshot: state.snapshot,
+                  playback: _viewModel.playback,
                   speed: state.speed,
                   playing: state.playing,
                   danmakuEnabled: settings.danmakuEnabled,
@@ -447,6 +454,9 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                   favorite: state.favorite,
                   episodes: state.episodes,
                   episodeIndex: state.episodeIndex,
+                  // The global frame-stats badge sits at (10, 10) on every
+                  // route; keep the title out from under it when it is on.
+                  topInset: settings.showFpsCounter ? _badgeClearance : 0,
                   playFocusNode: _hudPlayFocus,
                   episodesFocusNode: _hudEpisodesFocus,
                   favoriteFocusNode: _hudFavoriteFocus,
@@ -516,7 +526,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: const TextStyle(
-                              fontSize: 15,
+                              fontSize: RedfruitTokens.tvBodyMedium,
                               fontWeight: FontWeight.w500,
                               color: RedfruitTokens.mediaHudLabel,
                             ),
@@ -574,31 +584,124 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
 /// The decoded picture; keeps the native platform view mounted across
 /// rotation changes while exposing `player-surface-<rotation>` for tests.
 ///
-/// While the view model is still resolving the stream (or the player is
-/// loading/idle), the surface is masked with pure black so a stale frame from
-/// the previous episode — or from the Home preview — can never leak through.
+/// The stack is ordered so a stale frame can never leak: pure black at the
+/// bottom, then (portrait content only) the series cover filling the pillarbox
+/// bars, then the picture on top. While the player has not rendered its first
+/// frame it paints opaque black over both, so neither a stale surface frame nor
+/// a backdrop from the previous episode shows through.
 class _VideoLayer extends StatelessWidget {
   const _VideoLayer({
     required this.player,
     required this.rotation,
+    required this.aspect,
+    required this.coverUrl,
+    required this.videoSize,
     required this.showSurface,
   });
 
   final PlayerController player;
   final int rotation;
+  final AspectMode aspect;
+  final String coverUrl;
+  final Size videoSize;
   final bool showSurface;
 
+  /// The display aspect ratio of the rotated picture, or `null` while the
+  /// decoder has not reported its size yet.
+  static double? _pictureAspect(Size size, int rotation) {
+    if (size.width <= 0 || size.height <= 0) return null;
+    return rotation % 180 == 0
+        ? size.width / size.height
+        : size.height / size.width;
+  }
+
   @override
-  Widget build(BuildContext context) => Stack(
-    fit: StackFit.expand,
-    children: <Widget>[
-      if (showSurface)
-        player.buildVideoSurface(context)
-      else
+  Widget build(BuildContext context) {
+    // `BoxFit.contain` leaves bars only when the picture is narrower than the
+    // viewport; nothing narrower than a landscape viewport is hardcoded here.
+    final double? pictureAspect = _pictureAspect(videoSize, rotation);
+    final bool pillarboxed = showSurface &&
+        aspect == AspectMode.fit &&
+        pictureAspect != null &&
+        pictureAspect < MediaQuery.sizeOf(context).aspectRatio &&
+        coverUrl.isNotEmpty;
+
+    return Stack(
+      fit: StackFit.expand,
+      children: <Widget>[
         const ColoredBox(color: Color(0xFF000000)),
-      SizedBox.shrink(key: ValueKey<String>('player-surface-$rotation')),
-    ],
-  );
+        if (pillarboxed) _PosterBackdrop(coverUrl: coverUrl),
+        if (showSurface)
+          player.buildVideoSurface(context)
+        else
+          const SizedBox.expand(),
+        SizedBox.shrink(key: ValueKey<String>('player-surface-$rotation')),
+      ],
+    );
+  }
+}
+
+/// Static, low-resolution series cover filling the pillarbox bars.
+///
+/// The decode is capped at 240 px wide and upscaled bilinearly with
+/// `FilterQuality.low`; a blurred backdrop is therefore free and this widget
+/// costs one image decode at mount, never a per-frame filter. Deliberately no
+/// `BackdropFilter`/`ImageFiltered`: a full-screen blur per video frame is the
+/// most expensive thing available on this hardware.
+class _PosterBackdrop extends StatelessWidget {
+  const _PosterBackdrop({required this.coverUrl});
+
+  final String coverUrl;
+
+  @override
+  Widget build(BuildContext context) {
+    return IgnorePointer(
+      child: RepaintBoundary(
+        child: Stack(
+          fit: StackFit.expand,
+          children: <Widget>[
+            ProxyImage(
+              key: const ValueKey<String>('player-poster-backdrop'),
+              rawUrl: coverUrl,
+              fit: BoxFit.cover,
+              cacheWidth: 240,
+              filterQuality: FilterQuality.low,
+              placeholder: (_) => const ColoredBox(color: Color(0xFF000000)),
+            ),
+            // Dim toward the edges so the contained picture keeps the eye.
+            const DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.centerLeft,
+                  end: Alignment.centerRight,
+                  colors: <Color>[
+                    Color(0xE6000000),
+                    Color(0x66000000),
+                    Color(0x66000000),
+                    Color(0xE6000000),
+                  ],
+                  stops: <double>[0.0, 0.3, 0.7, 1.0],
+                ),
+              ),
+            ),
+            const DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: <Color>[
+                    Color(0x99000000),
+                    Color(0x33000000),
+                    Color(0x99000000),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 }
 
 class _SeekBadge extends StatelessWidget {
@@ -656,7 +759,7 @@ class _LoadingPill extends StatelessWidget {
           child: Text(
             l10n.commonLoading,
             style: const TextStyle(
-              fontSize: 14,
+              fontSize: RedfruitTokens.tvBodySmall,
               fontWeight: FontWeight.w500,
               color: RedfruitTokens.mediaHudLabel,
             ),
@@ -729,7 +832,7 @@ class _ErrorCardState extends State<_ErrorCard> {
                     maxLines: 3,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
-                      fontSize: 15,
+                      fontSize: RedfruitTokens.tvBodyMedium,
                       color: widget.tokens.labelSecondary,
                     ),
                   ),
@@ -861,7 +964,7 @@ class _ErrorButtonState extends State<_ErrorButton> {
               Text(
                 widget.label,
                 style: const TextStyle(
-                  fontSize: 15,
+                  fontSize: RedfruitTokens.tvLabelLarge,
                   fontWeight: FontWeight.w500,
                   color: RedfruitTokens.mediaHudLabel,
                 ),
@@ -922,7 +1025,7 @@ class _NextSeasonCard extends StatelessWidget {
                   Text(
                     upcoming ? l10n.detailUpcoming : l10n.playerNextEpisode,
                     style: TextStyle(
-                      fontSize: 14,
+                      fontSize: RedfruitTokens.tvBodySmall,
                       color: tokens.labelSecondary,
                     ),
                   ),

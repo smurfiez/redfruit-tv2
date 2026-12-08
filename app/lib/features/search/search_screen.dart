@@ -21,6 +21,16 @@ import 'tv_keyboard.dart';
 /// Missing l10n key: the autocomplete strip has no dedicated message yet.
 const String _suggestionsLabel = 'Suggestions';
 
+/// Upper bound on a poster's decode width. Real cards never approach it, but it
+/// keeps an exotic window/density combination from allocating a huge texture.
+const int _maxPosterCacheWidth = 640;
+
+/// Five columns match the Discover and Rankings grids at this width: Search was
+/// the last 4-column outlier, and the fifth column closes the dead space the
+/// walkthrough found to the right of the results. The gap is Ranking's.
+const int _resultColumns = 5;
+const double _resultGap = 12;
+
 /// Two-column search surface: input on the left, posters on the right.
 class SearchScreen extends ConsumerStatefulWidget {
   const SearchScreen({super.key});
@@ -261,6 +271,12 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
         children: <Widget>[
           _searchBox(l10n, tokens, state, useSystemIme: useSystemIme),
           const SizedBox(height: 14),
+          // The pad below is Latin-only, so a Chinese title cannot be typed on
+          // the TV at all. The phone page is the intended input path, so it
+          // sits directly under the field rather than in the bottom corner it
+          // used to occupy behind the keyboard.
+          _phoneEntry(l10n, tokens),
+          const SizedBox(height: 14),
           if (useSystemIme)
             _PillButton(
               key: const ValueKey<String>('search-ime-submit'),
@@ -276,9 +292,42 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
               onSubmit: () => unawaited(_submit()),
             ),
           const Spacer(),
-          const PhoneInputCard(),
         ],
       ),
+    );
+  }
+
+  /// Names the phone-input path and shows its QR right above the keyboard.
+  ///
+  /// The label is deliberately not a focus stop: the QR card under it is the
+  /// focus target, so the D-pad never has to step through a dead heading on
+  /// its way between the field and the keys.
+  Widget _phoneEntry(AppLocalizations l10n, RedfruitTokens tokens) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        Row(
+          children: <Widget>[
+            Icon(Icons.qr_code_2_rounded, size: 16, color: tokens.accent),
+            const SizedBox(width: 6),
+            Expanded(
+              child: Text(
+                l10n.actionScanToSearch,
+                key: const ValueKey<String>('search-phone-label'),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: RedfruitTokens.tvLabelMedium,
+                  fontWeight: FontWeight.w600,
+                  color: tokens.accent,
+                ),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        const PhoneInputCard(),
+      ],
     );
   }
 
@@ -401,7 +450,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
           style: TextStyle(
-            fontSize: 13,
+            fontSize: RedfruitTokens.tvLabelMedium,
             fontWeight: FontWeight.w500,
             color: tokens.labelTertiary,
           ),
@@ -478,22 +527,32 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
     final int itemCount = items.length + (state.loadingMore ? 1 : 0);
     return LayoutBuilder(
       builder: (BuildContext context, BoxConstraints constraints) {
-        const int columns = 4;
-        const double gap = 12;
+        // The results column is 62 % of the padded window, so it measures
+        // ~751 dp at 1280 dp: five columns give ~141 dp cells and ~121 dp
+        // cards, the same 2:3 poster ratio one column denser than before.
         final double cellWidth =
-            (constraints.maxWidth - gap * (columns - 1)) / columns;
+            (constraints.maxWidth - _resultGap * (_resultColumns - 1)) /
+                _resultColumns;
         // AppleTvFocusCard reserves 10 px on each side for its focus scale.
         final double cardWidth = cellWidth - 20;
         final double cardHeight = cardWidth * 1.5;
+        // Decode at the card's on-screen pixel width: the 360 px default is
+        // sized for a full-width rail, so this narrower column over-decodes it.
+        // Derived from `cardWidth`, so a change in column count still holds.
+        final int posterCacheWidth =
+            (cardWidth * MediaQuery.devicePixelRatioOf(context))
+                .round()
+                .clamp(1, _maxPosterCacheWidth)
+                .toInt();
 
         return GridView.builder(
           key: _resultsKey,
           controller: _gridScrollController,
           padding: EdgeInsets.zero,
           gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-            crossAxisCount: columns,
-            crossAxisSpacing: gap,
-            mainAxisSpacing: gap,
+            crossAxisCount: _resultColumns,
+            crossAxisSpacing: _resultGap,
+            mainAxisSpacing: _resultGap,
             mainAxisExtent: cardHeight + 20,
           ),
           itemCount: itemCount,
@@ -507,7 +566,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                   child: Text(
                     AppLocalizations.of(context).commonLoading,
                     style: TextStyle(
-                      fontSize: 14,
+                      fontSize: RedfruitTokens.tvLabelMedium,
                       color: RedfruitTokens.of(context).labelSecondary,
                     ),
                   ),
@@ -523,9 +582,10 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
               title: card.title,
               subtitle: card.score,
               badge: card.badge.isEmpty ? null : card.badge,
+              cacheWidth: posterCacheWidth,
               focusNode: index == 0 ? _firstResult : null,
               // Two rows before the bottom, pull the next page.
-              onFocused: index >= items.length - columns * 2
+              onFocused: index >= items.length - _resultColumns * 2
                   ? () => unawaited(_controller.loadMore())
                   : null,
               onSelect: () => context.push('/detail/${card.id}'),
@@ -580,7 +640,7 @@ class _MessageCard extends StatelessWidget {
               body!,
               textAlign: TextAlign.center,
               style: TextStyle(
-                fontSize: 14,
+                fontSize: RedfruitTokens.tvBodyMedium,
                 fontWeight: FontWeight.w400,
                 color: tokens.labelSecondary,
               ),
@@ -683,7 +743,7 @@ class _PillButtonState extends State<_PillButton> {
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
-                    fontSize: 14,
+                    fontSize: RedfruitTokens.tvLabelMedium,
                     fontWeight: FontWeight.w500,
                     color: foreground,
                   ),

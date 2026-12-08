@@ -13,6 +13,7 @@ import 'package:redfruit_tv/core/player/player_controller.dart';
 import 'package:redfruit_tv/core/session.dart';
 import 'package:redfruit_tv/data/database.dart';
 import 'package:redfruit_tv/data/secure_store.dart';
+import 'package:redfruit_tv/data/settings_store.dart' show SettingsPersistence;
 import 'package:redfruit_tv/design/theme_tokens.dart';
 import 'package:redfruit_tv/features/player/player_screen.dart';
 import 'package:redfruit_tv/features/player/player_viewmodel.dart';
@@ -132,6 +133,76 @@ void main() {
     h.player.emit(const PlayerSnapshot(state: PlayerLifecycle.idle));
     await tester.pumpAndSettle();
     expect(find.byKey(surfaceKey), findsNothing);
+  });
+
+  testWidgets('poster_backdrop_fills_the_pillarbox_only_for_portrait_video', (    tester,
+  ) async {
+    final h = TestHarness();
+    await h.pump(
+      tester,
+      const PlayerScreen(seriesId: 's1', episodeId: 's1-e1'),
+    );
+    const backdrop = ValueKey<String>('player-poster-backdrop');
+
+    // Loading: the surface is masked, so the backdrop must stay away.
+    expect(find.byKey(backdrop), findsNothing);
+
+    // A 9:16 picture in a 16:9 viewport leaves bars; the cover fills them.
+    h.player.emit(
+      const PlayerSnapshot(
+        state: PlayerLifecycle.playing,
+        position: Duration(seconds: 5),
+        duration: Duration(seconds: 60),
+        videoSize: Size(1080, 1920),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byKey(backdrop), findsOneWidget);
+
+    // Landscape content fills the viewport, so nothing is drawn behind it.
+    h.player.emit(
+      const PlayerSnapshot(
+        state: PlayerLifecycle.playing,
+        position: Duration(seconds: 5),
+        duration: Duration(seconds: 60),
+        videoSize: Size(1920, 1080),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byKey(backdrop), findsNothing);
+  });
+
+  testWidgets('hud_title_steps_below_the_performance_overlay_when_enabled', (
+    WidgetTester tester,
+  ) async {
+    // The global frame-stats badge floats at (10, 10) above every route; the
+    // HUD title starts at 24 dp, so it clears the badge only when told to.
+    Future<double> titleTop({required bool overlay}) async {
+      final h = TestHarness(
+        preferences: <String, Object>{
+          SettingsPersistence.showFpsCounterKey: overlay,
+        },
+      );
+      await h.pump(
+        tester,
+        const PlayerScreen(seriesId: 's1', episodeId: 's1-e1'),
+      );
+      h.player.emit(
+        const PlayerSnapshot(
+          state: PlayerLifecycle.playing,
+          position: Duration(seconds: 5),
+          duration: Duration(seconds: 60),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await h.press(tester, LogicalKeyboardKey.contextMenu);
+      expect(find.byKey(_hud), findsOneWidget);
+      return tester.getTopLeft(find.text('Fake Drama One')).dy;
+    }
+
+    final double plainTop = await titleTop(overlay: false);
+    expect(plainTop, 24);
+    expect(await titleTop(overlay: true), plainTop + 26);
   });
 
   testWidgets('menu_opens_hud_without_pausing', (WidgetTester tester) async {

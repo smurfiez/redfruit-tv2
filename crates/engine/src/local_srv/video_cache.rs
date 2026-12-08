@@ -122,19 +122,6 @@ pub struct ProgressiveWriter {
 }
 
 impl ProgressiveWriter {
-    /// Cloned read handle sharing this writer's `ready_bytes` progress.
-    pub fn backing(&self) -> DiskBacking {
-        DiskBacking {
-            file: Arc::new(
-                self.file
-                    .get_ref()
-                    .try_clone()
-                    .expect("part file cloneable"),
-            ),
-            ready_bytes: Arc::clone(&self.ready_bytes),
-        }
-    }
-
     /// Bytes written (and published) so far.
     pub fn written(&self) -> u64 {
         self.written
@@ -169,11 +156,15 @@ impl ProgressiveWriter {
     }
 
     /// Abort an in-progress download: the `.part` file and any stale
-    /// `.meta.tmp` are removed on drop.
-    pub fn abort(mut self) {
-        // `finished` stays false so `Drop` cleans up the partial artifacts.
-        self.finished = false;
-        drop(self);
+    /// `.meta.tmp` are removed here, off the runtime's worker threads.
+    /// `Drop` stays as a best-effort fallback for a writer that is simply
+    /// dropped.
+    pub async fn abort(mut self) {
+        let meta_tmp = self.cache.dir.join(format!("{}.meta.tmp", self.key));
+        let _ = tokio::fs::remove_file(&self.part_path).await;
+        let _ = tokio::fs::remove_file(&meta_tmp).await;
+        // Nothing left to clean up, so keep `Drop` from repeating the unlinks.
+        self.finished = true;
     }
 }
 
@@ -241,16 +232,24 @@ impl VideoCache {
             self.delete_pair(key).await;
             return None;
         }
-        let Ok(file) = std::fs::File::open(&mp4_path) else {
+        // One blocking round-trip off the runtime: open, size check and both
+        // LRU `touch`es, which are what `trim_preserving` reads as recency.
+        let total = meta.total;
+        let opened = tokio::task::spawn_blocking(move || {
+            let file = std::fs::File::open(&mp4_path).ok()?;
+            if file.metadata().map(|m| m.len()).unwrap_or(0) != total {
+                return None;
+            }
+            touch(&mp4_path);
+            touch(&meta_path);
+            Some(file)
+        })
+        .await
+        .ok()?;
+        let Some(file) = opened else {
             self.delete_pair(key).await;
             return None;
         };
-        if file.metadata().map(|m| m.len()).unwrap_or(0) != meta.total {
-            self.delete_pair(key).await;
-            return None;
-        }
-        touch(&mp4_path);
-        touch(&meta_path);
         Some((
             DiskBacking {
                 file: Arc::new(file),
@@ -263,15 +262,26 @@ impl VideoCache {
     /// Start an in-progress download. The returned [`ProgressiveWriter`] owns
     /// the `.part` write handle; the [`DiskBacking`] shares its progress
     /// counter so playback can start before the download finishes.
-    pub fn begin_write(&self, key: &str) -> std::io::Result<(ProgressiveWriter, DiskBacking)> {
-        std::fs::create_dir_all(&self.dir)?;
+    pub async fn begin_write(
+        &self,
+        key: &str,
+    ) -> std::io::Result<(ProgressiveWriter, DiskBacking)> {
         let part_path = self.dir.join(format!("{key}.part"));
-        let file = std::fs::OpenOptions::new()
-            .create(true)
-            .write(true)
-            .truncate(true)
-            .open(&part_path)?;
-        let read_file = std::fs::File::open(&part_path)?;
+        let dir = self.dir.clone();
+        let part = part_path.clone();
+        // `create_dir_all` plus both `open(2)` calls go through the blocking
+        // pool: on slow eMMC they can stall a runtime worker.
+        let (file, read_file) = tokio::task::spawn_blocking(move || -> std::io::Result<_> {
+            std::fs::create_dir_all(&dir)?;
+            let file = std::fs::OpenOptions::new()
+                .create(true)
+                .write(true)
+                .truncate(true)
+                .open(&part)?;
+            let read_file = std::fs::File::open(&part)?;
+            Ok((file, read_file))
+        })
+        .await??;
         let ready_bytes = Arc::new(AtomicU64::new(0));
         let writer = ProgressiveWriter {
             cache: self.clone(),

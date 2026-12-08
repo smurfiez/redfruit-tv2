@@ -11,6 +11,7 @@ import 'core/form_factor.dart';
 import 'core/playback_target.dart';
 import 'data/settings_store.dart';
 import 'design/theme_tokens.dart';
+import 'features/diagnostics/frame_stats_badge.dart';
 import 'features/search/phone_search_receiver.dart';
 import 'l10n/app_localizations.dart';
 import 'router.dart';
@@ -45,6 +46,15 @@ class RedfruitApp extends ConsumerWidget {
       debugShowCheckedModeBanner: false,
       theme: RedfruitTokens.themeData(settings.themePreset),
       routerConfig: router,
+      // Above the Navigator so the badge covers every route: the detail and
+      // player routes are siblings of the shell route, not its children, so a
+      // badge inside AppShell would miss exactly the screens that matter.
+      builder: (BuildContext context, Widget? child) => Stack(
+        children: <Widget>[
+          child!,
+          if (settings.showFpsCounter) const FrameStatsBadge(),
+        ],
+      ),
       locale: locale == null ? null : Locale(locale),
       supportedLocales: AppLocalizations.supportedLocales,
       localizationsDelegates: AppLocalizations.localizationsDelegates,

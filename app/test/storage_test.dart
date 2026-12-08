@@ -1,9 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Drift CRUD, settings round-trip and Android 7 Keystore recovery.
 
+import 'dart:io';
+
+import 'package:drift/drift.dart' show driftRuntimeOptions;
+import 'package:drift/native.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:path/path.dart' as p;
 import 'package:redfruit_tv/data/database.dart';
 import 'package:redfruit_tv/data/secure_store.dart';
 import 'package:redfruit_tv/data/settings_store.dart';
@@ -302,6 +307,94 @@ void main() {
     });
   });
 
+  group('AppDatabase migration', () {
+    test('v1_to_v2_upgrade_adds_indexes_and_keeps_rows', () async {
+      // Two handles open the same file in sequence (v1, then upgraded); drift
+      // warns about that pattern even when the first one is closed.
+      driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
+      addTearDown(
+        () => driftRuntimeOptions.dontWarnAboutMultipleDatabases = false,
+      );
+      const List<String> indexNames = <String>[
+        'idx_local_history_updated_at',
+        'idx_local_favorites_added_at',
+        'idx_search_history_updated_at',
+      ];
+      final Directory dir = await Directory.systemTemp.createTemp('rf_db_');
+      addTearDown(() => dir.delete(recursive: true));
+      final File file = File(p.join(dir.path, 'redfruit.sqlite'));
+
+      // Model a shipped v1 install: drift creates the current schema, then the
+      // indexes are dropped and the user_version rolled back to 1.
+      final AppDatabase v1 = AppDatabase(NativeDatabase(file));
+      await v1.saveHistory(
+        seriesId: 's1',
+        title: 'Drama',
+        coverUrl: 'https://cdn/c.jpg',
+        episodeId: 'e7',
+        episodeIndex: 6,
+        positionMs: 42000,
+        durationMs: 600000,
+        updatedAtMs: 2000,
+      );
+      await v1.addFavorite(
+        seriesId: 's1',
+        title: 'Drama',
+        coverUrl: 'https://cdn/c.jpg',
+        addedAtMs: 1000,
+      );
+      await v1.recordSearch('  drama  ');
+      for (final String name in indexNames) {
+        await v1.customStatement('DROP INDEX $name');
+      }
+      await v1.customStatement('PRAGMA user_version = 1');
+      await v1.close();
+
+      // Opening the v1 file runs onUpgrade to schemaVersion 2.
+      final AppDatabase upgraded = AppDatabase(NativeDatabase(file));
+      addTearDown(upgraded.close);
+
+      final List<String> historyPlan = <String>[
+        for (final row in await upgraded
+            .customSelect("PRAGMA index_list('local_history')")
+            .get())
+          row.read<String>('name'),
+      ];
+      final List<String> favoritePlan = <String>[
+        for (final row in await upgraded
+            .customSelect("PRAGMA index_list('local_favorites')")
+            .get())
+          row.read<String>('name'),
+      ];
+      final List<String> searchPlan = <String>[
+        for (final row in await upgraded
+            .customSelect("PRAGMA index_list('search_history')")
+            .get())
+          row.read<String>('name'),
+      ];
+      expect(historyPlan, contains('idx_local_history_updated_at'));
+      expect(favoritePlan, contains('idx_local_favorites_added_at'));
+      expect(searchPlan, contains('idx_search_history_updated_at'));
+      expect(
+        (await upgraded.customSelect('PRAGMA user_version').getSingle())
+            .read<int>('user_version'),
+        2,
+      );
+
+      // Existing rows survive the upgrade untouched.
+      final List<LocalHistoryData> history = await upgraded.history();
+      expect(history, hasLength(1));
+      expect(history.single.seriesId, 's1');
+      expect(history.single.episodeId, 'e7');
+      expect(history.single.positionMs, 42000);
+      expect(history.single.updatedAtMs, 2000);
+      final List<LocalFavorite> favorites = await upgraded.favorites();
+      expect(favorites.single.seriesId, 's1');
+      expect(favorites.single.addedAtMs, 1000);
+      expect(await upgraded.recentSearches(), <String>['drama']);
+    });
+  });
+
   group('SettingsStore', () {
     test('defaults match the plan', () {
       final settings = SettingsStore(MapSettingsPersistence()).load();
@@ -371,7 +464,17 @@ void main() {
       expect(defaultGlassFidelityForApiLevel(24), GlassFidelity.frostedLite);
       expect(defaultGlassFidelityForApiLevel(28), GlassFidelity.frostedLite);
       expect(defaultGlassFidelityForApiLevel(29), GlassFidelity.liquidGlass);
-      expect(defaultGlassFidelityForApiLevel(0), GlassFidelity.liquidGlass);
+      // Unknown API level fails safe instead of enabling the blur tier.
+      expect(defaultGlassFidelityForApiLevel(0), GlassFidelity.frostedLite);
+      // A 32-bit ABI cannot run the blur shader even on a new API level.
+      expect(
+        defaultGlassFidelityForApiLevel(31, abi: 'armeabi-v7a'),
+        GlassFidelity.frostedLite,
+      );
+      expect(
+        defaultGlassFidelityForApiLevel(31, abi: 'arm64-v8a'),
+        GlassFidelity.liquidGlass,
+      );
 
       final defaultApi28 = SettingsStore(
         MapSettingsPersistence(),

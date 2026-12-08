@@ -1,7 +1,7 @@
 name: redfruit_tv
 description: "Redfruit TV2 — Apple TV UI for Android 7 (32-bit) short-drama playback."
 publish_to: 'none'
-version: 0.1.0+1
+version: 0.3.0+3
 
 environment:
   sdk: ^3.14.0

@@ -1187,7 +1187,7 @@ pub mod diag {
         register_url: &str,
         variant: DiagVariant,
     ) -> Result<DiagIdentity, EngineError> {
-        let client = crate::http::build_http_client(8_000)?;
+        let client = crate::http::build_http_client(crate::http::REQUEST_TIMEOUT_MS)?;
         let mut overrides: BTreeMap<String, String> = BTreeMap::new();
         match variant {
             DiagVariant::Reg74332 => {
@@ -1256,13 +1256,13 @@ pub mod diag {
     ) -> Result<DiagReport, EngineError> {
         let client = if variant == DiagVariant::Http1 {
             reqwest::Client::builder()
-                .timeout(Duration::from_millis(8_000))
+                .timeout(Duration::from_millis(crate::http::REQUEST_TIMEOUT_MS))
                 .redirect(reqwest::redirect::Policy::none())
                 .http1_only()
                 .build()
                 .map_err(|e| EngineError::BuildClient(e.to_string()))?
         } else {
-            crate::http::build_http_client(8_000)?
+            crate::http::build_http_client(crate::http::REQUEST_TIMEOUT_MS)?
         };
 
         let mut values = device::default_device();

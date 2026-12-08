@@ -97,10 +97,18 @@ void main() {
       AppThemePreset.midnight,
       isIos: false,
     );
-    expect(theme.textTheme.bodyLarge?.fontSize, 16);
-    expect(theme.textTheme.bodyMedium?.fontSize, 15);
-    expect(theme.textTheme.bodySmall?.fontSize, 14);
-    expect(theme.textTheme.labelSmall?.fontSize, 13);
+    expect(theme.textTheme.bodyLarge?.fontSize, RedfruitTokens.tvBodyLarge);
+    expect(
+      theme.textTheme.bodyMedium?.fontSize,
+      RedfruitTokens.tvBodyMedium,
+    );
+    expect(theme.textTheme.bodySmall?.fontSize, RedfruitTokens.tvBodySmall);
+    expect(theme.textTheme.labelLarge?.fontSize, RedfruitTokens.tvLabelLarge);
+    expect(
+      theme.textTheme.labelMedium?.fontSize,
+      RedfruitTokens.tvLabelMedium,
+    );
+    expect(theme.textTheme.labelSmall?.fontSize, RedfruitTokens.tvCaption);
     expect(theme.textTheme.bodySmall?.fontWeight, FontWeight.w400);
   });
 

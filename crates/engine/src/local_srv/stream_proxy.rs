@@ -7,7 +7,7 @@
 // 5xx/network failover to the rendition backup URL and on-the-fly AES-CTR
 // sample decryption. GPL-3.0-only.
 
-use crate::crypto::media_crypto::{decrypt, Prepared};
+use crate::crypto::media_crypto::{cipher_for_key, decrypt, decrypt_into, Prepared};
 use crate::crypto::VIDEO_UA;
 use crate::error::EngineError;
 use crate::local_srv::video_cache::DiskBacking;
@@ -17,7 +17,7 @@ use axum::http::{header, HeaderMap, HeaderValue, Method, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::Router;
-use bytes::Bytes;
+use bytes::{Bytes, BytesMut};
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 
@@ -35,7 +35,9 @@ pub const RANGE_CHUNK: usize = 512 * 1024;
 #[derive(Debug)]
 struct CacheBlock {
     start: u64,
-    data: Vec<u8>,
+    /// Zero-copy slice of a decrypted window's `Bytes`; storing a slice never
+    /// copies the chunk again (P3-7c).
+    data: Bytes,
 }
 
 /// FIFO sliding window over the decrypted byte stream.
@@ -60,26 +62,24 @@ impl BoundedCache {
         }
     }
 
-    fn lookup(&self, start: u64, want: usize) -> Option<Vec<u8>> {
+    fn lookup(&self, start: u64, want: usize) -> Option<Bytes> {
         for block in &self.blocks {
             let block_end = block.start + block.data.len() as u64;
             if start >= block.start && start + want as u64 <= block_end {
                 let offset = (start - block.start) as usize;
-                return Some(block.data[offset..offset + want].to_vec());
+                return Some(block.data.slice(offset..offset + want));
             }
         }
         None
     }
 
-    fn store(&mut self, start: u64, data: &[u8]) {
+    fn store(&mut self, start: u64, data: Bytes) {
         if data.is_empty() || data.len() > self.capacity {
             return;
         }
-        self.blocks.push_back(CacheBlock {
-            start,
-            data: data.to_vec(),
-        });
-        self.bytes += data.len();
+        let len = data.len();
+        self.blocks.push_back(CacheBlock { start, data });
+        self.bytes += len;
         while self.bytes > self.capacity {
             match self.blocks.pop_front() {
                 Some(evicted) => self.bytes -= evicted.data.len(),
@@ -106,11 +106,15 @@ impl BoundedCache {
 pub struct StreamState {
     prepared: Arc<Prepared>,
     key: Option<Arc<[u8; 16]>>,
+    /// Key schedule expanded once per slot instead of once per encrypted
+    /// region (P3-7b); always `Some` exactly when `key` is.
+    cipher: Option<Arc<aes::Aes128>>,
     url: Arc<str>,
     backup_url: Option<Arc<str>>,
     total: u64,
     cache: Arc<Mutex<BoundedCache>>,
-    client: reqwest::Client,
+    /// `None` only for disk-only slots, which never talk upstream.
+    client: Option<reqwest::Client>,
     disk: Option<DiskBacking>,
 }
 
@@ -143,11 +147,12 @@ impl StreamState {
         Self {
             prepared: Arc::new(prepared),
             key: key.map(Arc::new),
+            cipher: key.map(|bytes| Arc::new(cipher_for_key(&bytes))),
             url: Arc::from(url),
             backup_url: backup_url.map(Arc::from),
             total,
             cache: Arc::new(Mutex::new(BoundedCache::new(CACHE_LIMIT))),
-            client,
+            client: Some(client),
             disk: None,
         }
     }
@@ -166,11 +171,12 @@ impl StreamState {
         Self {
             prepared: Arc::new(prepared),
             key: key.map(Arc::new),
+            cipher: key.map(|bytes| Arc::new(cipher_for_key(&bytes))),
             url: Arc::from(url),
             backup_url: backup_url.map(Arc::from),
             total,
             cache: Arc::new(Mutex::new(BoundedCache::new(CACHE_LIMIT))),
-            client,
+            client: Some(client),
             disk: Some(disk),
         }
     }
@@ -186,11 +192,14 @@ impl StreamState {
                 samples: Vec::new(),
             }),
             key: None,
+            cipher: None,
             url: Arc::from(""),
             backup_url: None,
             total,
             cache: Arc::new(Mutex::new(BoundedCache::new(CACHE_LIMIT))),
-            client: default_client(),
+            // A disk-only slot has no upstream to talk to (`url` is empty), so it
+            // carries no client at all instead of building a throwaway TLS one.
+            client: None,
             disk: Some(disk),
         }
     }
@@ -221,11 +230,19 @@ impl StreamState {
     // --------------------------------------------------------------- serving
 
     /// Materialise `want` clear bytes starting at absolute offset `start`.
-    async fn read_window(&self, start: u64, want: usize) -> Result<Vec<u8>, EngineError> {
+    ///
+    /// Returns one `Bytes` backed by a single `BytesMut` allocation: decrypted
+    /// chunks land in it in place and the sliding cache holds zero-copy slices
+    /// of it (P3-7c), so a cold chunk costs one copy (the immutable upstream
+    /// `Bytes` into the mutable buffer) instead of six.
+    async fn read_window(&self, start: u64, want: usize) -> Result<Bytes, EngineError> {
         let end = start.saturating_add(want as u64);
-        let mut out: Vec<u8> = Vec::with_capacity(want);
+        let mut out = BytesMut::with_capacity(want);
         let mut position = start;
         let header_len = self.prepared.header.len() as u64;
+        // `(absolute start, from, to)` of each freshly decrypted chunk inside
+        // `out`; stored into the cache once `out` is frozen.
+        let mut store_slices: Vec<(u64, usize, usize)> = Vec::new();
 
         // Disk first: the readable prefix is served straight from the cache
         // file without touching the RAM sliding cache or upstream. A disk
@@ -267,23 +284,35 @@ impl StreamState {
                 return Err(EngineError::Http("cached stream truncated".into()));
             }
             let raw = self.fetch_range(position, last).await?;
-            let clear = decrypt(&raw, position as i64, self.key.as_deref(), &self.prepared)?;
-            let used = clear.len().min(take);
+            let used = raw.len().min(take);
             if used == 0 {
                 return Err(EngineError::Http("upstream returned an empty range".into()));
             }
-            self.cache_store(position, &clear[..used]);
-            out.extend_from_slice(&clear[..used]);
+            let from = out.len();
+            out.extend_from_slice(&raw[..used]);
+            // Always call: the header splice applies even without a key.
+            decrypt_into(
+                &mut out[from..],
+                position as i64,
+                self.key.as_deref(),
+                &self.prepared,
+                self.cipher.as_deref(),
+            )?;
+            store_slices.push((position, from, from + used));
             position += used as u64;
         }
-        Ok(out)
+        let bytes = out.freeze();
+        for (chunk_start, from, to) in store_slices {
+            self.cache_store(chunk_start, bytes.slice(from..to));
+        }
+        Ok(bytes)
     }
 
-    fn cache_lookup(&self, start: u64, want: usize) -> Option<Vec<u8>> {
+    fn cache_lookup(&self, start: u64, want: usize) -> Option<Bytes> {
         self.cache.lock().ok()?.lookup(start, want)
     }
 
-    fn cache_store(&self, start: u64, data: &[u8]) {
+    fn cache_store(&self, start: u64, data: Bytes) {
         if let Ok(mut cache) = self.cache.lock() {
             cache.store(start, data);
         }
@@ -299,17 +328,28 @@ impl StreamState {
         take: usize,
     ) -> Result<Vec<u8>, EngineError> {
         let raw = self.fetch_range(start, start + take as u64 - 1).await?;
-        let clear = decrypt(&raw, start as i64, self.key.as_deref(), &self.prepared)?;
+        // One copy out of the immutable upstream `Bytes`, then decrypt in
+        // place; the caller gets an owned `Vec` for the disk preloader. The
+        // call is unconditional: the header splice applies even without a key.
+        let mut clear = raw.to_vec();
+        decrypt_into(
+            &mut clear,
+            start as i64,
+            self.key.as_deref(),
+            &self.prepared,
+            self.cipher.as_deref(),
+        )?;
         let used = clear.len().min(take);
         if used == 0 {
             return Err(EngineError::Http("upstream returned an empty range".into()));
         }
-        Ok(clear[..used].to_vec())
+        clear.truncate(used);
+        Ok(clear)
     }
 
     /// Fetch `start..=end_inclusive`, transparently failing over to the backup
     /// rendition when the primary answers 5xx or the network dies.
-    async fn fetch_range(&self, start: u64, end_inclusive: u64) -> Result<Vec<u8>, EngineError> {
+    async fn fetch_range(&self, start: u64, end_inclusive: u64) -> Result<Bytes, EngineError> {
         match self.fetch_from(&self.url, start, end_inclusive).await {
             Ok(bytes) => Ok(bytes),
             Err(error) if retryable(&error) => match self.backup_url.as_deref() {
@@ -327,10 +367,16 @@ impl StreamState {
         url: &str,
         start: u64,
         end_inclusive: u64,
-    ) -> Result<Vec<u8>, EngineError> {
+    ) -> Result<Bytes, EngineError> {
         let expected = end_inclusive - start + 1;
-        let response = self
-            .client
+        // Unreachable for disk-only slots: `read_window` refuses to fetch when
+        // `url` is empty, and that is the only way to get a `None` client.
+        let Some(client) = self.client.as_ref() else {
+            return Err(EngineError::Http(
+                "stream slot has no upstream client".into(),
+            ));
+        };
+        let response = client
             .get(url)
             .header(header::REFERER, STREAM_REFERER)
             .header(header::ACCEPT_ENCODING, "identity")
@@ -368,7 +414,7 @@ impl StreamState {
                 "upstream range body is truncated".into(),
             ));
         }
-        Ok(body.to_vec())
+        Ok(body)
     }
 }
 
@@ -378,7 +424,10 @@ fn default_client() -> reqwest::Client {
         .unwrap_or_default()
 }
 
-fn retryable(error: &EngineError) -> bool {
+/// Shared retryability policy: a transport blip or a 5xx is worth another
+/// attempt, everything else is a real answer. Also used by the catalog rotation
+/// (`catalog::CatalogHosts`) so the two policies cannot drift.
+pub(crate) fn retryable(error: &EngineError) -> bool {
     match error {
         EngineError::TransientNetwork(_) => true,
         EngineError::UpstreamRejected { code } => (500..=599).contains(code),
@@ -630,7 +679,7 @@ fn streaming_body(state: StreamState, range: ByteRange) -> Body {
             match state.read_window(position, want).await {
                 Ok(bytes) => {
                     let next = position + want as u64;
-                    Some((Ok::<Bytes, std::io::Error>(Bytes::from(bytes)), (state, next, last)))
+                    Some((Ok::<Bytes, std::io::Error>(bytes), (state, next, last)))
                 }
                 Err(error) => Some((
                     Err(std::io::Error::other(error.to_string())),

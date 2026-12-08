@@ -4,6 +4,7 @@
 
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -29,7 +30,7 @@ class PlayerHud extends StatefulWidget {
     required this.episodeNumber,
     required this.totalEpisodes,
     required this.qualityLabel,
-    required this.snapshot,
+    required this.playback,
     required this.speed,
     required this.playing,
     required this.danmakuEnabled,
@@ -59,13 +60,17 @@ class PlayerHud extends StatefulWidget {
     required this.onScrub,
     required this.onSelectEpisode,
     this.onInteraction,
+    this.topInset = 0,
   });
 
   final String title;
   final int episodeNumber;
   final int totalEpisodes;
   final String qualityLabel;
-  final PlayerSnapshot snapshot;
+
+  /// 4 Hz playback channel; the timestamp and scrubber listen narrowly so the
+  /// rest of the HUD does not rebuild on a position tick.
+  final ValueListenable<PlayerSnapshot> playback;
   final double speed;
   final bool playing;
   final bool danmakuEnabled;
@@ -100,6 +105,10 @@ class PlayerHud extends StatefulWidget {
   final VoidCallback onSettings;
   final ValueChanged<Duration> onScrub;
   final ValueChanged<int> onSelectEpisode;
+
+  /// Extra top padding for the title bar, so it never runs under the global
+  /// frame-stats badge (top-left, ~26 dp tall) when that overlay is enabled.
+  final double topInset;
 
   /// Episodes per inline tray group.
   static const int groupSize = 20;
@@ -138,6 +147,7 @@ class _PlayerHudState extends State<PlayerHud> {
                 '$_episodeLabel ${widget.episodeNumber} / ${widget.totalEpisodes}',
             qualityLabel: widget.qualityLabel,
             tokens: tokens,
+            topInset: widget.topInset,
           ),
         ),
         Positioned(
@@ -170,14 +180,30 @@ class _PlayerHudState extends State<PlayerHud> {
                     children: <Widget>[
                       Row(
                         children: <Widget>[
-                          Text(
-                            _clock(widget.snapshot.position),
-                            style: _timestampStyle(tokens),
+                          ValueListenableBuilder<PlayerSnapshot>(
+                            valueListenable: widget.playback,
+                            builder:
+                                (
+                                  BuildContext context,
+                                  PlayerSnapshot snapshot,
+                                  Widget? child,
+                                ) => Text(
+                                  _clock(snapshot.position),
+                                  style: _timestampStyle(tokens),
+                                ),
                           ),
-                          Text(
-                            ' / ${_clock(widget.snapshot.duration)}',
-                            style: _timestampStyle(tokens)
-                                .copyWith(color: tokens.labelSecondary),
+                          ValueListenableBuilder<PlayerSnapshot>(
+                            valueListenable: widget.playback,
+                            builder:
+                                (
+                                  BuildContext context,
+                                  PlayerSnapshot snapshot,
+                                  Widget? child,
+                                ) => Text(
+                                  ' / ${_clock(snapshot.duration)}',
+                                  style: _timestampStyle(tokens)
+                                      .copyWith(color: tokens.labelSecondary),
+                                ),
                           ),
                           const Spacer(),
                           Flexible(
@@ -198,9 +224,7 @@ class _PlayerHudState extends State<PlayerHud> {
                       _Scrubber(
                         focusNode: _scrubFocus,
                         playFocusNode: widget.playFocusNode,
-                        position: widget.snapshot.position,
-                        duration: widget.snapshot.duration,
-                        buffered: widget.snapshot.buffered,
+                        playback: widget.playback,
                         onScrub: widget.onScrub,
                         onPlayPause: widget.onPlayPause,
                         onInteraction: widget.onInteraction,
@@ -276,12 +300,14 @@ class _TopBar extends StatelessWidget {
     required this.episodeLabel,
     required this.qualityLabel,
     required this.tokens,
+    this.topInset = 0,
   });
 
   final String title;
   final String episodeLabel;
   final String qualityLabel;
   final RedfruitTokens tokens;
+  final double topInset;
 
   @override
   Widget build(BuildContext context) {
@@ -294,7 +320,7 @@ class _TopBar extends StatelessWidget {
         ),
       ),
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(32, 24, 32, 40),
+        padding: EdgeInsets.fromLTRB(32, 24 + topInset, 32, 40),
         child: Row(
           children: <Widget>[
             Expanded(
@@ -358,9 +384,7 @@ class _Scrubber extends StatefulWidget {
   const _Scrubber({
     required this.focusNode,
     required this.playFocusNode,
-    required this.position,
-    required this.duration,
-    required this.buffered,
+    required this.playback,
     required this.onScrub,
     required this.onPlayPause,
     this.onInteraction,
@@ -368,9 +392,7 @@ class _Scrubber extends StatefulWidget {
 
   final FocusNode focusNode;
   final FocusNode playFocusNode;
-  final Duration position;
-  final Duration duration;
-  final Duration buffered;
+  final ValueListenable<PlayerSnapshot> playback;
   final ValueChanged<Duration> onScrub;
   final VoidCallback onPlayPause;
   final VoidCallback? onInteraction;
@@ -382,8 +404,34 @@ class _Scrubber extends StatefulWidget {
 class _ScrubberState extends State<_Scrubber> {
   bool _focused = false;
 
+  @override
+  void initState() {
+    super.initState();
+    widget.playback.addListener(_onPlayback);
+  }
+
+  @override
+  void didUpdateWidget(_Scrubber oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.playback != widget.playback) {
+      oldWidget.playback.removeListener(_onPlayback);
+      widget.playback.addListener(_onPlayback);
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.playback.removeListener(_onPlayback);
+    super.dispose();
+  }
+
+  /// Repaints the timeline only; the HUD and the route stay untouched.
+  void _onPlayback() {
+    if (mounted) setState(() {});
+  }
+
   void _nudge(int seconds) {
-    final target = widget.position + Duration(seconds: seconds);
+    final target = widget.playback.value.position + Duration(seconds: seconds);
     widget.onScrub(target);
   }
 
@@ -410,13 +458,14 @@ class _ScrubberState extends State<_Scrubber> {
   @override
   Widget build(BuildContext context) {
     final tokens = RedfruitTokens.of(context);
-    final durationMs = widget.duration.inMilliseconds;
+    final snapshot = widget.playback.value;
+    final durationMs = snapshot.duration.inMilliseconds;
     final progress = durationMs <= 0
         ? 0.0
-        : (widget.position.inMilliseconds / durationMs).clamp(0.0, 1.0);
+        : (snapshot.position.inMilliseconds / durationMs).clamp(0.0, 1.0);
     final buffered = durationMs <= 0
         ? 0.0
-        : (widget.buffered.inMilliseconds / durationMs).clamp(0.0, 1.0);
+        : (snapshot.buffered.inMilliseconds / durationMs).clamp(0.0, 1.0);
 
     return Focus(
       focusNode: widget.focusNode,
@@ -432,7 +481,7 @@ class _ScrubberState extends State<_Scrubber> {
         onTap: () => _nudge(10),
         child: Semantics(
           slider: true,
-          value: _clock(widget.position),
+          value: _clock(snapshot.position),
           child: Container(
             key: const ValueKey<String>('player-hud-scrubber'),
             height: 28,

@@ -215,11 +215,15 @@ class _DiscoverScreenState extends ConsumerState<DiscoverScreen> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (_disposing) return;
       if (group == 'genre') {
+        // The genre bar is always on screen, so the selected chip already shows
+        // what the deep link applied; only a detail row is folded away.
         final index = _genreOptionIndex(state, tag);
         if (index >= 0) {
           _genreNode(index + 1).requestFocus();
           return;
         }
+      } else {
+        _controller.expandFilters();
       }
       _filtersToggleNode.requestFocus();
     });
@@ -321,9 +325,11 @@ class _DiscoverScreenState extends ConsumerState<DiscoverScreen> {
   ) {
     final options = state.genreGroup?.options ?? const <DiscoverFilterOptionDto>[];
     final lastIndex = options.length;
-    return SizedBox(
+    return _EdgeFade(
+      key: const ValueKey<String>('discover-fade-genre'),
       height: 54,
-      child: SingleChildScrollView(
+      builder: (ScrollController controller) => SingleChildScrollView(
+        controller: controller,
         scrollDirection: Axis.horizontal,
         child: Row(
           children: <Widget>[
@@ -457,15 +463,19 @@ class _DiscoverScreenState extends ConsumerState<DiscoverScreen> {
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(
-                            fontSize: 13,
+                            fontSize: RedfruitTokens.tvLabelMedium,
                             color: RedfruitTokens.of(context).labelSecondary,
                           ),
                         ),
                       ),
                       Expanded(
-                        child: SizedBox(
+                        child: _EdgeFade(
+                          key: ValueKey<String>(
+                            'discover-fade-${group.groupType}',
+                          ),
                           height: 44,
-                          child: ListView(
+                          builder: (ScrollController controller) => ListView(
+                            controller: controller,
                             scrollDirection: Axis.horizontal,
                             children: <Widget>[
                               _TvChip(
@@ -526,7 +536,7 @@ class _DiscoverScreenState extends ConsumerState<DiscoverScreen> {
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
         style: TextStyle(
-          fontSize: 13,
+          fontSize: RedfruitTokens.tvLabelMedium,
           color: RedfruitTokens.of(context).labelSecondary,
         ),
       ),
@@ -638,7 +648,7 @@ class _DiscoverScreenState extends ConsumerState<DiscoverScreen> {
           l10n.commonLoading,
           key: const ValueKey<String>('discover-loading'),
           style: TextStyle(
-            fontSize: 16,
+            fontSize: RedfruitTokens.tvBodyMedium,
             color: RedfruitTokens.of(context).labelSecondary,
           ),
         ),
@@ -660,9 +670,99 @@ class _DiscoverScreenState extends ConsumerState<DiscoverScreen> {
       child: Text(
         l10n.commonEmpty,
         style: TextStyle(
-          fontSize: 16,
+          fontSize: RedfruitTokens.tvBodyMedium,
           color: RedfruitTokens.of(context).labelSecondary,
         ),
+      ),
+    );
+  }
+}
+
+/// Trailing-edge gradient over a horizontal chip strip.
+///
+/// A plain gradient rect, not a `ShaderMask`: a shader mask would force a
+/// `saveLayer`, which is the cost class this screen is trying to shed. It only
+/// paints while the strip can still scroll, so a strip that fits never dims its
+/// last chip, and it is 40 dp wide so it stays clear of the 2 px focus rim.
+class _EdgeFade extends StatefulWidget {
+  const _EdgeFade({super.key, required this.height, required this.builder});
+
+  final double height;
+
+  /// Builds the strip; the controller must be handed to its scroll view.
+  final Widget Function(ScrollController controller) builder;
+
+  @override
+  State<_EdgeFade> createState() => _EdgeFadeState();
+}
+
+class _EdgeFadeState extends State<_EdgeFade> {
+  static const double _fadeWidth = 40;
+  static const double _endSlack = 1;
+
+  final ScrollController _controller = ScrollController();
+  bool _visible = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller.addListener(_sync);
+  }
+
+  @override
+  void dispose() {
+    _controller.removeListener(_sync);
+    _controller.dispose();
+    super.dispose();
+  }
+
+  /// Runs on every scroll tick, but only a visibility flip rebuilds, so the
+  /// strip itself is never rebuilt by scrolling.
+  void _sync() {
+    if (!mounted || !_controller.hasClients) return;
+    final position = _controller.position;
+    final visible =
+        position.maxScrollExtent > 0 && position.extentAfter > _endSlack;
+    if (visible == _visible) return;
+    setState(() => _visible = visible);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    // `maxScrollExtent` is only known after layout, and the chip list changes
+    // with the selection and with the server taxonomy, so re-measure once per
+    // build instead of trusting the last scroll event.
+    WidgetsBinding.instance.addPostFrameCallback((_) => _sync());
+    final tokens = RedfruitTokens.of(context);
+    return SizedBox(
+      height: widget.height,
+      child: Stack(
+        children: <Widget>[
+          widget.builder(_controller),
+          if (_visible)
+            Positioned(
+              top: 0,
+              bottom: 0,
+              right: 0,
+              width: _fadeWidth,
+              child: IgnorePointer(
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    // The strip sits straight on the Scaffold's bgBase, so the
+                    // fade needs no backdrop to sample.
+                    gradient: LinearGradient(
+                      begin: Alignment.centerLeft,
+                      end: Alignment.centerRight,
+                      colors: <Color>[
+                        tokens.bgBase.withValues(alpha: 0),
+                        tokens.bgBase,
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+        ],
       ),
     );
   }
@@ -792,7 +892,7 @@ class _TvChipState extends State<_TvChip> {
                 Text(
                   widget.label,
                   style: TextStyle(
-                    fontSize: widget.compact ? 13 : 15,
+                    fontSize: RedfruitTokens.tvLabelMedium,
                     fontWeight: FontWeight.w600,
                     color: foreground,
                   ),
@@ -890,7 +990,7 @@ class _LoadMoreCardState extends State<_LoadMoreCard> {
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
-                    fontSize: 14,
+                    fontSize: RedfruitTokens.tvLabelMedium,
                     fontWeight: FontWeight.w500,
                     color: tokens.labelSecondary,
                   ),

@@ -7,7 +7,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.3.0"
 edition = "2021"
 license = "GPL-3.0-only"
 
@@ -18,10 +18,16 @@ codegen-units = 1
 strip = "symbols"
 panic = "abort"
 
-# Keep crypto hot loops fast even under size optimization
+# Keep crypto hot loops fast even under size optimization. `redfruit-engine`
+# holds the hand-written crypto (sm3/field13/aes_v3) that `package.*` overrides
+# cannot reach, so it is bumped whole: measured +113 KB on the armeabi-v7a
+# `.so` (+3.4 %) for ~1.15x sm3/field13 and ~1.9x aes_v3 (P3-3, §8.4). A split
+# crate is not worth that delta.
 [profile.release.package.aes]
 opt-level = 3
 [profile.release.package.sha2]
 opt-level = 3
 [profile.release.package.md-5]
+opt-level = 3
+[profile.release.package.redfruit-engine]
 opt-level = 3

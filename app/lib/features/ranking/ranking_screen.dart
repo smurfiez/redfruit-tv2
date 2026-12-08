@@ -383,7 +383,7 @@ class _BoardPillState extends State<_BoardPill> {
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: TextStyle(
-              fontSize: widget.compact ? 14 : 15,
+              fontSize: RedfruitTokens.tvLabelMedium,
               fontWeight: widget.selected ? FontWeight.w600 : FontWeight.w500,
               color: widget.selected
                   ? tokens.labelPrimary
@@ -482,7 +482,7 @@ class _LoadMoreCardState extends State<_LoadMoreCard> {
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
-                      fontSize: 14,
+                      fontSize: RedfruitTokens.tvLabelMedium,
                       fontWeight: FontWeight.w500,
                       color: tokens.labelPrimary,
                     ),
@@ -600,7 +600,7 @@ class _ActionButtonState extends State<_ActionButton> {
           child: Text(
             widget.label,
             style: TextStyle(
-              fontSize: 15,
+              fontSize: RedfruitTokens.tvLabelLarge,
               fontWeight: FontWeight.w500,
               color: tokens.accentOnFill,
             ),

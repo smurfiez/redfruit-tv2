@@ -9,6 +9,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -97,6 +98,9 @@ class _MobilePlayerScreenState extends ConsumerState<MobilePlayerScreen> {
   String _nowPlayingSignature = '';
   Duration _nowPlayingPosition = Duration.zero;
 
+  /// Last state that reached [setState]; the playback channel covers the rest.
+  PlayerViewState? _lastState;
+
   /// Re-entrancy guard so a rapid double back cannot pop twice.
   bool _leaving = false;
 
@@ -132,6 +136,8 @@ class _MobilePlayerScreenState extends ConsumerState<MobilePlayerScreen> {
       startAt: widget.startAt,
       credentialsProvider: () => ref.read(sessionProvider).credentialsJson,
     )..addListener(_onViewModelChanged);
+    _lastState = _viewModel.state;
+    _viewModel.playback.addListener(_onPlaybackChanged);
     unawaited(_viewModel.initialize());
 
     // The player is the only phone screen that turns auto-PiP on; Home forces
@@ -159,6 +165,7 @@ class _MobilePlayerScreenState extends ConsumerState<MobilePlayerScreen> {
     _episodeBannerTimer?.cancel();
     _episodeBannerTimer = null;
     _viewModel.removeListener(_onViewModelChanged);
+    _viewModel.playback.removeListener(_onPlaybackChanged);
     // `exit()` saves progress, stops the proxy and clears PiP / Now Playing.
     unawaited(_viewModel.exit());
     _viewModel.dispose();
@@ -177,10 +184,19 @@ class _MobilePlayerScreenState extends ConsumerState<MobilePlayerScreen> {
   void _onViewModelChanged() {
     if (!mounted) return;
     final state = _viewModel.state;
+    if (state == _lastState) return;
+    _lastState = state;
     _syncEpisodePage(state);
     _syncNowPlaying(state);
     _syncAutoPip(state);
     setState(() {});
+  }
+
+  /// 4 Hz playback channel: only the media session moves here, and only when
+  /// the 10 s jump gate in [_syncNowPlaying] lets it.
+  void _onPlaybackChanged() {
+    if (!mounted) return;
+    _syncNowPlaying(_viewModel.state);
   }
 
   /// Mirrors a programmatic episode change into the PageView without letting
@@ -500,8 +516,7 @@ class _MobilePlayerScreenState extends ConsumerState<MobilePlayerScreen> {
                 bottom: 0,
                 child: PersistentProgressStrip(
                   key: const ValueKey<String>('mobile-player-progress-strip'),
-                  position: state.snapshot.position,
-                  duration: state.snapshot.duration,
+                  playback: _viewModel.playback,
                 ),
               ),
             ..._transientBadges(state, l10n),
@@ -612,9 +627,7 @@ class _MobilePlayerScreenState extends ConsumerState<MobilePlayerScreen> {
         child: DanmakuOverlay(
           seriesId: state.seriesId,
           episodeId: state.episodeId,
-          position: state.snapshot.position,
-          duration: state.snapshot.duration,
-          playing: state.playing,
+          playback: _viewModel.playback,
           enabled: settings.danmakuEnabled,
           opacity: settings.danmakuOpacity,
           fontScale: settings.danmakuFontScale,
@@ -733,7 +746,7 @@ class _MobilePlayerScreenState extends ConsumerState<MobilePlayerScreen> {
                     ),
                     const SizedBox(height: 4),
                     Text(
-                      _scrubOffsetLabel(state.snapshot.position),
+                      _scrubOffsetLabel(_viewModel.playback.value.position),
                       style: TextStyle(
                         fontSize: 13,
                         color: RedfruitTokens.mediaHudLabel.withValues(
@@ -836,7 +849,10 @@ class _MobilePlayerScreenState extends ConsumerState<MobilePlayerScreen> {
     return Container(
       padding: EdgeInsets.fromLTRB(
         4,
-        MediaQuery.paddingOf(context).top + 4,
+        MediaQuery.paddingOf(context).top +
+            4 +
+            // Step below the global frame-stats badge when it is enabled.
+            (settings.showFpsCounter ? 26 : 0),
         4,
         16,
       ),
@@ -958,9 +974,7 @@ class _MobilePlayerScreenState extends ConsumerState<MobilePlayerScreen> {
         mainAxisSize: MainAxisSize.min,
         children: <Widget>[
           _PlayerScrubber(
-            position: state.snapshot.position,
-            duration: state.snapshot.duration,
-            buffered: state.snapshot.buffered,
+            playback: _viewModel.playback,
             onSeek: (Duration target) => unawaited(_viewModel.seekTo(target)),
           ),
           const SizedBox(height: 6),
@@ -1126,16 +1140,9 @@ String _formatClock(Duration value) {
 
 /// Buffered-aware scrubber: the value only moves the player on release.
 class _PlayerScrubber extends StatefulWidget {
-  const _PlayerScrubber({
-    required this.position,
-    required this.duration,
-    required this.buffered,
-    required this.onSeek,
-  });
+  const _PlayerScrubber({required this.playback, required this.onSeek});
 
-  final Duration position;
-  final Duration duration;
-  final Duration buffered;
+  final ValueListenable<PlayerSnapshot> playback;
   final ValueChanged<Duration> onSeek;
 
   @override
@@ -1146,12 +1153,42 @@ class _PlayerScrubberState extends State<_PlayerScrubber> {
   double? _draggingMs;
 
   @override
+  void initState() {
+    super.initState();
+    widget.playback.addListener(_onPlayback);
+  }
+
+  @override
+  void didUpdateWidget(_PlayerScrubber oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.playback != widget.playback) {
+      oldWidget.playback.removeListener(_onPlayback);
+      widget.playback.addListener(_onPlayback);
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.playback.removeListener(_onPlayback);
+    super.dispose();
+  }
+
+  /// Repaints the slider only; the phone route stays untouched.
+  void _onPlayback() {
+    if (mounted) setState(() {});
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final total = widget.duration.inMilliseconds.toDouble();
+    final snapshot = widget.playback.value;
+    final total = snapshot.duration.inMilliseconds.toDouble();
     final max = total <= 0 ? 1.0 : total;
-    final value = (_draggingMs ?? widget.position.inMilliseconds.toDouble())
+    final value = (_draggingMs ?? snapshot.position.inMilliseconds.toDouble())
         .clamp(0.0, max);
-    final secondary = widget.buffered.inMilliseconds.toDouble().clamp(0.0, max);
+    final secondary = snapshot.buffered.inMilliseconds.toDouble().clamp(
+      0.0,
+      max,
+    );
     final enabled = total > 0;
     const style = TextStyle(
       fontSize: 12,
@@ -1197,7 +1234,7 @@ class _PlayerScrubberState extends State<_PlayerScrubber> {
               _formatClock(Duration(milliseconds: value.round())),
               style: style,
             ),
-            Text(_formatClock(widget.duration), style: style),
+            Text(_formatClock(snapshot.duration), style: style),
           ],
         ),
       ],

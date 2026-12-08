@@ -350,6 +350,8 @@ pub struct PhoneResults {
     state: PhoneResultsState,
     error: Option<String>,
     items: Vec<PhoneResultItem>,
+    /// Serialized `/results` body, rebuilt only when the snapshot changes.
+    rendered: Option<Bytes>,
 }
 
 /// Bounded in-memory FIFO cover cache served to the phone page.
@@ -482,6 +484,8 @@ impl PhoneInputSession {
         };
         snapshot.error = error;
         snapshot.items = items;
+        // The page must not keep seeing the previous snapshot's rendered body.
+        snapshot.rendered = None;
         true
     }
 
@@ -667,6 +671,7 @@ async fn submit(
             state: PhoneResultsState::Loading,
             error: None,
             items: Vec::new(),
+            rendered: None,
         };
         seq
     };
@@ -693,11 +698,42 @@ async fn submit(
 }
 
 /// The current results snapshot, with every cover rewritten to our own proxy.
+///
+/// The page polls this twice a second, so the JSON is rendered once per
+/// snapshot and served as bytes from then on.
 async fn results(Path(token): Path<String>, State(state): State<PhoneState>) -> Response {
     if token != state.token {
         return (StatusCode::NOT_FOUND, "not found").into_response();
     }
-    let snapshot = state.results.read().await;
+    // Fast path: a cached render costs one read lock and a refcount bump.
+    if let Some(body) = state.results.read().await.rendered.clone() {
+        return results_response(body);
+    }
+    // Cold cache: the write lock serialises the render so exactly one body is
+    // built, and the snapshot cannot change under it.
+    let body = {
+        let mut snapshot = state.results.write().await;
+        if let Some(body) = snapshot.rendered.clone() {
+            return results_response(body);
+        }
+        match render_results(&state.token, &snapshot) {
+            Ok(body) => {
+                snapshot.rendered = Some(body.clone());
+                body
+            }
+            Err(_) => {
+                return (StatusCode::INTERNAL_SERVER_ERROR, "results unavailable").into_response()
+            }
+        }
+    };
+    results_response(body)
+}
+
+/// Serialize a snapshot into the exact `/results` body the page parses.
+///
+/// The cover URL embeds our token, which is fixed for the life of the session
+/// (`STATIC_TOKEN`), so a rendered body stays valid until the snapshot changes.
+fn render_results(token: &str, snapshot: &PhoneResults) -> Result<Bytes, serde_json::Error> {
     let items: Vec<serde_json::Value> = snapshot
         .items
         .iter()
@@ -707,7 +743,7 @@ async fn results(Path(token): Path<String>, State(state): State<PhoneState>) -> 
                 "title": item.title,
                 "cover": format!(
                     "/{}/cover?u={}",
-                    state.token,
+                    token,
                     urlencoding::encode(&item.cover_url)
                 ),
                 "episode_count": item.episode_count,
@@ -715,16 +751,25 @@ async fn results(Path(token): Path<String>, State(state): State<PhoneState>) -> 
             })
         })
         .collect();
+    let snapshot = serde_json::json!({
+        "seq": snapshot.seq,
+        "query": snapshot.query,
+        "state": snapshot.state,
+        "error": snapshot.error,
+        "items": items,
+    });
+    Ok(Bytes::from(serde_json::to_vec(&snapshot)?))
+}
+
+/// Serve a pre-rendered `/results` body; `Bytes` stays zero-copy into hyper.
+fn results_response(body: Bytes) -> Response {
     (
         StatusCode::OK,
-        [(axum::http::header::CACHE_CONTROL, "no-store")],
-        axum::Json(serde_json::json!({
-            "seq": snapshot.seq,
-            "query": snapshot.query,
-            "state": snapshot.state,
-            "error": snapshot.error,
-            "items": items,
-        })),
+        [
+            (axum::http::header::CONTENT_TYPE, "application/json"),
+            (axum::http::header::CACHE_CONTROL, "no-store"),
+        ],
+        body,
     )
         .into_response()
 }
@@ -782,7 +827,7 @@ async fn cover(
         .ok()
         .and_then(|cache| cache.get(&params.u))
     {
-        return cover_response(hit.as_ref().clone());
+        return cover_response(hit);
     }
     match fetch_image(&state.client, &params.u, IMAGE_REFERER).await {
         Ok(image) => {
@@ -790,7 +835,7 @@ async fn cover(
             if let Ok(mut cache) = state.covers.lock() {
                 cache.put(params.u.clone(), Arc::clone(&image));
             }
-            cover_response(image.as_ref().clone())
+            cover_response(image)
         }
         Err(_) => (
             StatusCode::BAD_GATEWAY,
@@ -801,17 +846,23 @@ async fn cover(
     }
 }
 
-fn cover_response(image: Image) -> Response {
+/// Turn a cached image into the cover response.
+///
+/// The image arrives as a shared `Arc`, so the content type and body are the
+/// only owned copies; the body is still one `Vec` clone because `Image` owns
+/// `Vec<u8>`. Moving `Image::bytes` to `bytes::Bytes` would make it a refcount
+/// bump, but that lives in `image_proxy.rs` and is deferred.
+fn cover_response(image: Arc<Image>) -> Response {
     (
         StatusCode::OK,
         [
-            (axum::http::header::CONTENT_TYPE, image.content_type),
+            (axum::http::header::CONTENT_TYPE, image.content_type.clone()),
             (
                 axum::http::header::CACHE_CONTROL,
                 "public, max-age=86400".to_string(),
             ),
         ],
-        image.bytes,
+        image.bytes.clone(),
     )
         .into_response()
 }
@@ -1005,5 +1056,164 @@ mod tests {
         assert_eq!(None, extract_share_title("just a keyword"));
         assert_eq!(None, extract_share_title("《》"));
         assert_eq!(Some("剧名"), extract_share_title("看《剧名》https://x"));
+    }
+
+    const COVER_URL: &str = "https://cdn.example/a.jpg?x=1";
+
+    fn ready_results(seq: u32) -> PhoneResults {
+        PhoneResults {
+            seq,
+            query: "重生".to_string(),
+            state: PhoneResultsState::Ready,
+            error: None,
+            items: vec![PhoneResultItem {
+                series_id: "s1".to_string(),
+                title: "剧一".to_string(),
+                cover_url: COVER_URL.to_string(),
+                episode_count: 3,
+                first_episode_id: "e1".to_string(),
+            }],
+            rendered: None,
+        }
+    }
+
+    fn test_state(results: Arc<RwLock<PhoneResults>>, seq: u32) -> PhoneState {
+        let (queries, _) = broadcast::channel(QUERY_CHANNEL);
+        let (picks, _) = broadcast::channel(PICK_CHANNEL);
+        PhoneState {
+            token: STATIC_TOKEN.to_string(),
+            origin: "http://192.168.1.2:18765".to_string(),
+            queries,
+            picks,
+            results,
+            seq: Arc::new(AtomicU32::new(seq)),
+            covers: Arc::new(Mutex::new(CoverCache::default())),
+            client: reqwest::Client::new(),
+        }
+    }
+
+    fn test_session(state: &PhoneState) -> PhoneInputSession {
+        PhoneInputSession {
+            url: format!("{}/{}", state.origin, state.token),
+            token: state.token.clone(),
+            port: 18765,
+            origin: state.origin.clone(),
+            queries: state.queries.clone(),
+            picks: state.picks.clone(),
+            results: Arc::clone(&state.results),
+            seq: Arc::clone(&state.seq),
+            covers: Arc::clone(&state.covers),
+            stop: None,
+            task: None,
+        }
+    }
+
+    async fn poll_results(state: &PhoneState) -> (StatusCode, Option<String>, Vec<u8>) {
+        let response = results(Path(STATIC_TOKEN.to_string()), State(state.clone())).await;
+        let status = response.status();
+        let content_type = response
+            .headers()
+            .get(axum::http::header::CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok())
+            .map(str::to_string);
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .expect("read results body")
+            .to_vec();
+        (status, content_type, body)
+    }
+
+    /// The rendered cache must serve the stored body verbatim, and the body it
+    /// stores must be the same JSON `axum::Json` used to produce.
+    #[tokio::test]
+    async fn results_renders_once_and_serves_the_cached_body() {
+        let state = test_state(Arc::new(RwLock::new(ready_results(7))), 7);
+
+        let (status, content_type, first) = poll_results(&state).await;
+        assert_eq!(StatusCode::OK, status);
+        assert_eq!(Some("application/json".to_string()), content_type);
+        let expected = serde_json::to_vec(&serde_json::json!({
+            "seq": 7,
+            "query": "重生",
+            "state": "ready",
+            "error": null,
+            "items": [{
+                "series_id": "s1",
+                "title": "剧一",
+                "cover": format!(
+                    "/{}/cover?u={}",
+                    STATIC_TOKEN,
+                    urlencoding::encode(COVER_URL)
+                ),
+                "episode_count": 3,
+                "first_episode_id": "e1",
+            }],
+        }))
+        .unwrap();
+        assert_eq!(expected, first, "byte-identical to axum::Json's body");
+        assert!(
+            state.results.read().await.rendered.is_some(),
+            "the first poll caches its render"
+        );
+
+        // A probe body proves the next poll returns the cache untouched rather
+        // than re-serialising the snapshot.
+        state.results.write().await.rendered = Some(Bytes::from_static(b"{\"cached\":true}"));
+        let (status, _, second) = poll_results(&state).await;
+        assert_eq!(StatusCode::OK, status);
+        assert_eq!(b"{\"cached\":true}".to_vec(), second);
+    }
+
+    /// `publish_results` is how new items reach the page: it must drop the
+    /// cached render so the next poll reflects them.
+    #[tokio::test]
+    async fn publish_results_invalidates_the_rendered_body() {
+        let state = test_state(Arc::new(RwLock::new(ready_results(7))), 7);
+        let session = test_session(&state);
+
+        let (_, _, first) = poll_results(&state).await;
+        assert!(state.results.read().await.rendered.is_some());
+
+        let published = PhoneResultItem {
+            series_id: "s2".to_string(),
+            title: "剧二".to_string(),
+            cover_url: "https://cdn.example/b.jpg".to_string(),
+            episode_count: 1,
+            first_episode_id: "e2".to_string(),
+        };
+        assert!(session.publish_results(7, vec![published], None).await);
+        assert!(
+            state.results.read().await.rendered.is_none(),
+            "a published snapshot drops the old body"
+        );
+
+        let (_, _, second) = poll_results(&state).await;
+        assert_ne!(first, second, "the new snapshot changes the body");
+        assert!(String::from_utf8_lossy(&second).contains("\"s2\""));
+        let (_, _, third) = poll_results(&state).await;
+        assert_eq!(second, third, "the new body is cached too");
+    }
+
+    /// A new search replaces the snapshot, so the idle/loading body cannot be
+    /// the previous search's rendered results.
+    #[tokio::test]
+    async fn submit_invalidates_the_rendered_body() {
+        let state = test_state(Arc::new(RwLock::new(ready_results(7))), 7);
+        let (_, _, _) = poll_results(&state).await;
+        assert!(state.results.read().await.rendered.is_some());
+
+        let response = submit(
+            Path(STATIC_TOKEN.to_string()),
+            State(state.clone()),
+            HeaderMap::new(),
+            Bytes::from_static(b"query=%E9%87%8D%E7%94%9F"),
+        )
+        .await;
+        assert_eq!(StatusCode::OK, response.status());
+
+        let snapshot = state.results.read().await;
+        assert_eq!(8, snapshot.seq);
+        assert_eq!(PhoneResultsState::Loading, snapshot.state);
+        assert!(snapshot.rendered.is_none());
     }
 }

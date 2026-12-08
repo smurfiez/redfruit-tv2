@@ -196,7 +196,7 @@ class _QrCard extends StatelessWidget {
                             child: Text(
                               l10n.commonLoading,
                               style: const TextStyle(
-                                fontSize: 15,
+                                fontSize: RedfruitTokens.tvBodyMedium,
                                 fontWeight: FontWeight.w400,
                                 color: Colors.black54,
                               ),
@@ -304,7 +304,7 @@ class _StatusCard extends StatelessWidget {
                 l10n.accountScanInstructions,
                 textAlign: TextAlign.center,
                 style: TextStyle(
-                  fontSize: 15,
+                  fontSize: RedfruitTokens.tvBodyMedium,
                   fontWeight: FontWeight.w400,
                   color: tokens.labelSecondary,
                 ),
@@ -379,7 +379,10 @@ class _SignedInPanel extends ConsumerWidget {
                   AppLocalizations.of(context).accountCloudNotProvisioned,
                   key: const ValueKey<String>('account-cloud-not-provisioned'),
                   textAlign: TextAlign.center,
-                  style: TextStyle(fontSize: 16, color: tokens.labelSecondary),
+                  style: TextStyle(
+                    fontSize: RedfruitTokens.tvBodyMedium,
+                    color: tokens.labelSecondary,
+                  ),
                 ),
               ],
               const SizedBox(height: 30),
@@ -562,7 +565,7 @@ class _SignOutDialog extends StatelessWidget {
         body,
         key: const ValueKey<String>('account-logout-confirm'),
         style: TextStyle(
-          fontSize: 16,
+          fontSize: RedfruitTokens.tvBodyMedium,
           fontWeight: FontWeight.w400,
           color: tokens.labelSecondary,
         ),

@@ -95,7 +95,7 @@ pub fn stream_server(slots: StreamSlots) -> Router {
 
 struct ImageState {
     client: reqwest::Client,
-    cache: ImageCache,
+    cache: Arc<ImageCache>,
 }
 
 #[derive(Deserialize)]
@@ -149,17 +149,19 @@ fn image_response(bytes: Vec<u8>, content_type: String) -> Response {
 /// `diagnostics` report.
 pub struct ImageProxy {
     server: Server,
-    cache: ImageCache,
+    /// One handle, shared with the router: the accounting side must observe the
+    /// writes the serving side makes (the LRU index lives in this struct).
+    cache: Arc<ImageCache>,
 }
 
 impl ImageProxy {
     pub async fn start(client: redfruit_engine::http::HttpClient, cache_dir: &Path) -> Result<Self> {
         // Covers get their own bounded cache, independent of the general image
         // cache so a full video/session cache never evicts poster art.
-        let cache = ImageCache::new_cover(cache_dir);
+        let cache = Arc::new(ImageCache::new_cover(cache_dir));
         let state = Arc::new(ImageState {
             client,
-            cache: ImageCache::new_cover(cache_dir),
+            cache: cache.clone(),
         });
         let server = Server::start(image_router(state), "127.0.0.1:0").await?;
         Ok(Self { server, cache })

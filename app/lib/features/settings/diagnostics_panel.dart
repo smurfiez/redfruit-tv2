@@ -10,6 +10,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/bridge.dart';
 import '../../core/codec_probe.dart';
 import '../../core/cover_image_cache.dart';
+import '../../core/frame_stats.dart';
 import '../../core/focus/remote_key_handler.dart';
 import '../../design/liquid_glass.dart';
 import '../../design/theme_tokens.dart';
@@ -173,7 +174,7 @@ class _SettingsActionButtonState extends State<SettingsActionButton> {
               Text(
                 widget.label,
                 style: TextStyle(
-                  fontSize: 15,
+                  fontSize: RedfruitTokens.tvLabelLarge,
                   fontWeight: FontWeight.w600,
                   color: tokens.labelPrimary,
                 ),
@@ -525,6 +526,56 @@ class _DiagnosticsPanelState extends ConsumerState<DiagnosticsPanel> {
                 ),
         ),
         const SizedBox(height: 16),
+        // Phase 0 of the performance plan: live UI frame timing. Only these
+        // rows are live — the panel itself still loads once and re-renders on
+        // user action, so this ValueListenableBuilder never rebuilds the rest.
+        SettingsCard(
+          title: 'UI frame timing (last 120 frames)',
+          child: ValueListenableBuilder<FrameStats>(
+            valueListenable: FrameStatsCollector.instance.listenable,
+            builder: (BuildContext context, FrameStats stats, _) {
+              if (stats.sampleCount == 0) {
+                return Text(
+                  l10n.commonEmpty,
+                  style: TextStyle(
+                    fontSize: RedfruitTokens.tvBodyMedium,
+                    fontWeight: FontWeight.w400,
+                    color: tokens.labelTertiary,
+                  ),
+                );
+              }
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  SettingsInfoRow(
+                    label: 'UI frame p50 / p90 / max',
+                    value:
+                        '${stats.p50Ms.toStringAsFixed(1)} / '
+                        '${stats.p90Ms.toStringAsFixed(1)} / '
+                        '${stats.maxMs.toStringAsFixed(1)} ms',
+                  ),
+                  SettingsInfoRow(
+                    label: 'Build p90',
+                    value: '${stats.buildMsP90.toStringAsFixed(1)} ms',
+                  ),
+                  SettingsInfoRow(
+                    label: 'Raster p90',
+                    value: '${stats.rasterMsP90.toStringAsFixed(1)} ms',
+                  ),
+                  SettingsInfoRow(
+                    label: 'Frames over 16.7 ms',
+                    value: '${stats.droppedOver16} / ${stats.sampleCount}',
+                  ),
+                  SettingsInfoRow(
+                    label: 'Frames over 33 ms',
+                    value: '${stats.droppedOver33} / ${stats.sampleCount}',
+                  ),
+                ],
+              );
+            },
+          ),
+        ),
+        const SizedBox(height: 16),
         SettingsCard(
           child: Wrap(
             spacing: 12,
@@ -561,7 +612,7 @@ class _DiagnosticsPanelState extends ConsumerState<DiagnosticsPanel> {
                 ? Text(
                     l10n.commonEmpty,
                     style: TextStyle(
-                      fontSize: 14,
+                      fontSize: RedfruitTokens.tvBodyMedium,
                       fontWeight: FontWeight.w400,
                       color: tokens.labelTertiary,
                     ),

@@ -115,7 +115,9 @@ class _DetailPillState extends State<DetailPill> {
                 Text(
                   widget.label,
                   style: TextStyle(
-                    fontSize: widget.compact ? 13 : 15,
+                    fontSize: widget.compact
+                        ? RedfruitTokens.tvLabelMedium
+                        : RedfruitTokens.tvLabelLarge,
                     fontWeight: FontWeight.w500,
                     color: foreground,
                   ),

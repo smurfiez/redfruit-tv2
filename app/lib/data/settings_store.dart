@@ -229,12 +229,34 @@ class MapSettingsPersistence implements SettingsPersistence {
   }
 }
 
-/// Android API <= 28 (32-bit Skia GLES GPUs) defaults to `frostedLite` so
-/// `BackdropFilter` never stalls cover decoding or grid scrolling.
-GlassFidelity defaultGlassFidelityForApiLevel(int apiLevel) =>
-    apiLevel > 0 && apiLevel <= 28
-    ? GlassFidelity.frostedLite
-    : GlassFidelity.liquidGlass;
+/// ABIs that own a 32-bit Skia GLES path (Mali-450 / T720 boxes); these cannot
+/// afford a real `BackdropFilter` blur even when the ROM reports a newer API.
+const Set<String> legacyGlassAbis = <String>{
+  'armeabi-v7a',
+  'armeabi',
+  'x86',
+};
+
+/// Default glass tier for the hardware a `CodecProbeResult` describes.
+///
+/// This fails **safe**: `apiLevel <= 0` is what a failed or malformed platform
+/// probe reports (`CodecProbeResult.unavailable`), so unknown hardware gets the
+/// cheap tier instead of the ~15 fps `BackdropFilter` path. The gate also
+/// covers Android 7-and-earlier kernels and 32-bit ABIs, which the old
+/// API-only check let through on an API 29+ `armeabi-v7a` device.
+GlassFidelity defaultGlassFidelityForApiLevel(int apiLevel, {String abi = ''}) {
+  final bool unknown = apiLevel <= 0;
+  final bool legacyApi = apiLevel <= 28;
+  final bool legacyAbi = legacyGlassAbis.contains(abi);
+  return unknown || legacyApi || legacyAbi
+      ? GlassFidelity.frostedLite
+      : GlassFidelity.liquidGlass;
+}
+
+/// Whether [defaultGlassFidelityForApiLevel] still allows the full blur tier.
+bool supportsLiquidGlass(int apiLevel, {String abi = ''}) =>
+    defaultGlassFidelityForApiLevel(apiLevel, abi: abi) ==
+    GlassFidelity.liquidGlass;
 
 /// Reads and writes [AppSettings], clamping every value to its legal range.
 class SettingsStore {

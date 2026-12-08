@@ -288,21 +288,43 @@ class _MobileSettingsScreenState extends ConsumerState<MobileSettingsScreen> {
                 runSpacing: 8,
                 children: <Widget>[
                   for (final GlassFidelity fidelity in GlassFidelity.values)
-                    _PillChoice(
+                    // A device that cannot render the blur tier never offers it,
+                    // so a persisted `liquidGlass` from an older install cannot
+                    // be re-selected. The active value stays visible.
+                    if (fidelity != GlassFidelity.liquidGlass ||
+                        (settings.glassFidelity == fidelity ||
+                            (_probe != null &&
+                                supportsLiquidGlass(
+                                  _probe!.apiLevel,
+                                  abi: _probe!.abi,
+                                ))))
+                      _PillChoice(
                       pillKey: ValueKey<String>(
                         'mobile-settings-glass-${fidelity.name}',
                       ),
                       label: _glassLabel(l10n, fidelity),
                       selected: settings.glassFidelity == fidelity,
                       tokens: tokens,
-                      onTap: () {
-                        AppHaptics.selection();
-                        unawaited(
-                          ref
-                              .read(settingsProvider.notifier)
-                              .setGlassFidelity(fidelity),
-                        );
-                      },
+                      // Visibility alone is not enough: a persisted
+                      // `liquidGlass` from an older install shows its pill on
+                      // an unsupported phone, and tapping it would re-commit
+                      // the slow tier. Mirror the TV `_OptionChip` guard.
+                      onTap: fidelity != GlassFidelity.liquidGlass ||
+                              (settings.glassFidelity == fidelity ||
+                                  (_probe != null &&
+                                      supportsLiquidGlass(
+                                        _probe!.apiLevel,
+                                        abi: _probe!.abi,
+                                      )))
+                          ? () {
+                              AppHaptics.selection();
+                              unawaited(
+                                ref
+                                    .read(settingsProvider.notifier)
+                                    .setGlassFidelity(fidelity),
+                              );
+                            }
+                          : null,
                     ),
                 ],
               ),
@@ -1026,7 +1048,10 @@ class _PillChoice extends StatelessWidget {
   final String label;
   final bool selected;
   final RedfruitTokens tokens;
-  final VoidCallback onTap;
+
+  /// `null` disables the pill: it stays visible (a persisted value must not
+  /// vanish) but cannot re-commit a tier this device cannot render.
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {

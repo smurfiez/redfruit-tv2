@@ -19,7 +19,7 @@ class DiscoverState {
   const DiscoverState({
     this.groups = const <DiscoverFilterGroupDto>[],
     this.selections = const <String, String>{},
-    this.filtersExpanded = true,
+    this.filtersExpanded = false,
     this.items = const <SeriesCardDto>[],
     this.page = 0,
     this.cursor,
@@ -38,7 +38,12 @@ class DiscoverState {
   /// `groupType -> optionId` for every active filter; an absent type is "all".
   final Map<String, String> selections;
 
-  /// Detail rows start open, matching upstream `DiscoveryBrowserState.expanded`.
+  /// Whether the detail rows are open. Defaults to collapsed, which
+  /// deliberately diverges from upstream `DiscoveryBrowserState.expanded`: the
+  /// panel caps at 42% of the viewport (260 dp of 720 dp), which with the genre
+  /// bar and summary strip in place pushed the first poster row roughly 44% of
+  /// the way down a 720 dp screen. The always-visible toggle chip keeps the
+  /// affordance, and an expanding deep link reopens the panel.
   final bool filtersExpanded;
 
   /// Already server-filtered and deduplicated by `id`.
@@ -387,6 +392,13 @@ class DiscoverController extends StateNotifier<DiscoverState> {
 
   void toggleFilters() =>
       _publish(state.copyWith(filtersExpanded: !state.filtersExpanded));
+
+  /// Opens the detail rows. Used by the deep-link path so an applied tag is
+  /// visible instead of folded away in the collapsed panel.
+  void expandFilters() {
+    if (state.filtersExpanded) return;
+    _publish(state.copyWith(filtersExpanded: true));
+  }
 
   Future<void> _reload({
     Map<String, String>? selections,

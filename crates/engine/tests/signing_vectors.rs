@@ -126,6 +126,96 @@ fn v5_playback_envelope_matches_exact_medusa() {
     check_playback_fixture("signing-v5-playback-envelope.json", false, V5_FIELD21);
 }
 
+// --- regression: the in-place `_rticket` splice -----------------------------
+//
+// The playback fixtures build their identity WITHOUT an `_rticket` slot, so
+// they only pin the append mode. Production playback sends the slot empty
+// (`query_playback_v5` emits `_rticket=` mid-map), which takes `set_ticket`'s
+// in-place branch: the ticket must be minted into the slot's position and
+// every later pair must stay behind it, in order.
+#[test]
+fn v5_playback_empty_rticket_slot_mints_in_place_and_keeps_pair_order() {
+    let fx = load("signing-v5-playback-312.json");
+    let order = fx["queryOrder"].as_array().unwrap();
+    let vals = fx["identity"].as_object().unwrap();
+    let mut identity: Vec<(String, String)> = order
+        .iter()
+        .map(|k| (k.as_str().unwrap().to_string(), vals[k.as_str().unwrap()].to_string()))
+        .collect();
+    // Insert the empty slot after `iid` (index 1): mid-map, not appended.
+    identity.insert(2, ("_rticket".to_string(), String::new()));
+    let body = b64_decode(fx["body"].as_str().unwrap());
+
+    let signer = V5Signer::new(
+        Box::new(|| 1_800_000_000_000),
+        identity.clone(),
+        Box::new(|| 0.5),
+        "synthetic".to_string(),
+    )
+    .with_v5_field21(312);
+    let req = signer.sign_playback(
+        "https://example.test/model",
+        &identity,
+        Some(&body),
+        1_800_000_000_000,
+    );
+    let url = req.url.clone();
+    let headers = req.headers.clone();
+
+    let query = url.split_once('?').unwrap().1;
+    let pairs: Vec<&str> = query.split('&').collect();
+    // The slot keeps its position; the tail pairs keep their fixture order.
+    assert_eq!(pairs[2], "_rticket=1800000000003", "slot pair stays mid-map");
+    assert_eq!(
+        &pairs[3..],
+        &[
+            "cdid=%22synthetic%22",
+            "version_name=%227.4.5.32%22",
+            "channel=%22update_64%22",
+            "os_version=%2216%22",
+            "device_type=%22TestTV%22",
+        ],
+        "pairs after the slot must not be reordered or dropped"
+    );
+    // The ticket digits reach both the URL slot and the header, and sit inside
+    // the 1024-candidate window above the clock.
+    let digits = &pairs[2]["_rticket=".len()..];
+    let ticket: i64 = digits.parse().expect("ticket digits in URL");
+    assert!(
+        (1_800_000_000_000..1_800_000_001_024).contains(&ticket),
+        "ticket {ticket} outside the candidate window"
+    );
+    // Production playback is `mobile_v5`, which retains only the khronos /
+    // helios / medusa headers (plus the body pair), so the ticket travels in
+    // the URL slot only — assert the retained set rather than a stripped one.
+    let names: std::collections::BTreeSet<&str> =
+        headers.iter().map(|(k, _)| k.as_str()).collect();
+    assert_eq!(
+        names,
+        ["Content-Type", "x-ss-stub", "x-helios", "x-khronos", "x-medusa"]
+            .into_iter()
+            .collect(),
+        "mobile_v5 playback header set"
+    );
+    assert_eq!(
+        headers
+            .iter()
+            .find(|(k, _)| k == "x-khronos")
+            .map(|(_, v)| v.as_str()),
+        Some("1800000000"),
+        "x-khronos is the ticket's second timestamp"
+    );
+
+    // Determinism: the same clock must reproduce the byte-identical URL.
+    let again = signer.sign_playback(
+        "https://example.test/model",
+        &identity,
+        Some(&body),
+        1_800_000_000_000,
+    );
+    assert_eq!(url, again.url, "in-place splice must be deterministic");
+}
+
 // --- regression: the production envelope pins field 21 = 369 ---------------
 //
 // The envelope fixture above seals the full 36-field shape byte-for-byte

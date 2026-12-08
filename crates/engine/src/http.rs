@@ -7,6 +7,15 @@
 use crate::error::EngineError;
 use std::time::Duration;
 
+/// The shared upstream request timeout, in milliseconds.
+///
+/// Matches `REQUEST_TIMEOUT_MS` in the Kotlin app and the previous hardcoded
+/// `8_000` at every `build_http_client` call site (playback resolver,
+/// identity registration, CLI commands, the FFI engine). Hoisted here so a
+/// retry policy (catalog P3-5) can budget against one number instead of
+/// letting per-site deadlines drift.
+pub const REQUEST_TIMEOUT_MS: u64 = 8_000;
+
 /// A lightweight HTTP client alias for the upstream API client.
 ///
 /// Re-export reqwest::Client as `HttpClient` so catalog modules can use it
@@ -28,6 +37,20 @@ pub fn build_http_client(timeout_ms: u64) -> Result<reqwest::Client, EngineError
         .redirect(reqwest::redirect::Policy::none())
         .build()
         .map_err(|e| EngineError::BuildClient(e.to_string()))
+}
+
+/// `Retry-After` in whole seconds, when the upstream sent a usable value.
+///
+/// Used by [`crate::scope::RequestScope`] for 429 answers so a caller can back
+/// off with the upstream's own number. `playback/resolver.rs` keeps its own
+/// private copy of this parse (out of this change's scope); fold it into here
+/// when that file is next touched.
+pub(crate) fn retry_after(response: &reqwest::Response) -> Option<u64> {
+    response
+        .headers()
+        .get(reqwest::header::RETRY_AFTER)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.trim().parse::<u64>().ok())
 }
 
 /// Build a `reqwest::Client` for unsigned CDN media fetches (header probes).

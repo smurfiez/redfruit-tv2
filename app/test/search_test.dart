@@ -10,6 +10,7 @@ import 'package:redfruit_tv/core/fake_bridge.dart';
 import 'package:redfruit_tv/core/lan_ip.dart';
 import 'package:redfruit_tv/data/settings_store.dart';
 import 'package:redfruit_tv/features/search/search_controller.dart';
+import 'package:redfruit_tv/features/search/phone_input_card.dart';
 import 'package:redfruit_tv/features/search/search_screen.dart';
 import 'package:redfruit_tv/features/search/tv_keyboard.dart';
 
@@ -424,6 +425,11 @@ void main() {
 
     // The card is just the static QR and URL: the phone owns the query now.
     expect(find.byKey(const ValueKey<String>('search-phone-qr')), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey<String>('search-phone-label')),
+      findsOneWidget,
+      reason: 'the QR sits under a label naming the phone path',
+    );
     expect(find.text('Search on your phone'), findsOneWidget);
     expect(find.text('http://192.168.1.20:9/phone'), findsOneWidget);
 
@@ -439,7 +445,70 @@ void main() {
       findsOneWidget,
     );
 
+    // Search must not fall back to being the only 4-column grid at this width.
+    final GridView grid = tester.widget<GridView>(
+      find.byKey(const ValueKey<String>('search-results')),
+    );
+    final SliverGridDelegateWithFixedCrossAxisCount delegate =
+        grid.gridDelegate as SliverGridDelegateWithFixedCrossAxisCount;
+    expect(
+      delegate.crossAxisCount,
+      5,
+      reason: 'Discover and Rankings both use 5 columns at 1280 dp',
+    );
+
     await h.show(tester, const SizedBox.shrink());
     expect(h.bridge.callCount('stop_phone_input'), 0);
+  });
+
+  testWidgets('phone_card_select_opens_a_couch_sized_qr_and_back_closes_it', (
+    tester,
+  ) async {
+    final TestHarness h = TestHarness(
+      extraOverrides: <Override>[
+        lanIpv4Provider.overrideWith((Ref ref) async => '192.168.1.20'),
+      ],
+    );
+    await h.pump(tester, const SearchScreen());
+    await h.advance(tester, const Duration(milliseconds: 450));
+
+    expect(
+      find.byKey(const ValueKey<String>('search-phone-qr-dialog')),
+      findsNothing,
+    );
+
+    // The card is a D-pad stop: SELECT opens the same URL at 240 dp.
+    final Focus cardFocus = tester.widget<Focus>(
+      find
+          .descendant(
+            of: find.byType(PhoneInputCard),
+            matching: find.byType(Focus),
+          )
+          .first,
+    );
+    cardFocus.focusNode!.requestFocus();
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+
+    expect(
+      find.byKey(const ValueKey<String>('search-phone-qr-dialog')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey<String>('search-phone-qr-large')),
+      findsOneWidget,
+    );
+
+    // BACK closes the dialog only; the search screen underneath stays.
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey<String>('search-phone-qr-dialog')),
+      findsNothing,
+    );
+    expect(find.byType(SearchScreen), findsOneWidget);
+
+    await h.show(tester, const SizedBox.shrink());
   });
 }

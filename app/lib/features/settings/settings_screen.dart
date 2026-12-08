@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/bridge.dart';
+import '../../core/codec_probe.dart';
 import '../../core/focus/remote_key_handler.dart';
 import '../../core/focus/tv_focus_scope.dart';
 import '../../data/settings_store.dart';
@@ -29,6 +30,27 @@ class SettingsScreen extends ConsumerStatefulWidget {
 
 class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   _Section _section = _Section.appearance;
+
+  /// `null` until the platform channel answers; an unavailable probe reports
+  /// `apiLevel: 0`, which the glass gate already treats as unknown hardware.
+  CodecProbeResult? _probe;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_loadProbe());
+  }
+
+  Future<void> _loadProbe() async {
+    CodecProbeResult result;
+    try {
+      result = await ref.read(codecProbeProvider).probe();
+    } catch (_) {
+      result = CodecProbeResult.unavailable;
+    }
+    if (!mounted) return;
+    setState(() => _probe = result);
+  }
 
   void _select(_Section section) => setState(() => _section = section);
 
@@ -177,7 +199,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   Widget _pane(BuildContext context, AppLocalizations l10n, AppSettings settings) {
     switch (_section) {
       case _Section.appearance:
-        return _appearancePane(l10n, settings);
+        return _appearancePane(context, l10n, settings);
       case _Section.playback:
         return _playbackPane(l10n, settings);
       case _Section.danmaku:
@@ -195,7 +217,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     }
   }
 
-  Widget _appearancePane(AppLocalizations l10n, AppSettings settings) {
+  Widget _appearancePane(
+    BuildContext context,
+    AppLocalizations l10n,
+    AppSettings settings,
+  ) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
@@ -218,25 +244,69 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           ),
         ),
         const SizedBox(height: 16),
-        SettingsCard(
-          title: _glassCardTitle,
-          child: Wrap(
+        _glassCard(context, l10n, settings),
+      ],
+    );
+  }
+
+  /// Glass tier picker, filtered by what the hardware can actually render.
+  ///
+  /// A device that cannot run [GlassFidelity.liquidGlass] never offers it, so a
+  /// persisted `liquidGlass` from an older install cannot be re-selected on a
+  /// cheap GPU. The stored value itself is kept (never clamped here): if it is
+  /// the active tier it stays visible, disabled, so the user can see what is on.
+  Widget _glassCard(
+    BuildContext context,
+    AppLocalizations l10n,
+    AppSettings settings,
+  ) {
+    final tokens = RedfruitTokens.of(context);
+    final CodecProbeResult? probe = _probe;
+    final bool blurSupported =
+        probe != null &&
+        supportsLiquidGlass(probe.apiLevel, abi: probe.abi);
+    return SettingsCard(
+      title: _glassCardTitle,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          Wrap(
             spacing: 12,
             runSpacing: 12,
             children: <Widget>[
               for (final GlassFidelity fidelity in GlassFidelity.values)
-                _OptionChip(
-                  key: ValueKey<String>('settings-glass-${fidelity.name}'),
-                  label: _glassLabel(l10n, fidelity),
-                  selected: settings.glassFidelity == fidelity,
-                  onSelect: () => unawaited(
-                    ref.read(settingsProvider.notifier).setGlassFidelity(fidelity),
+                if (fidelity != GlassFidelity.liquidGlass ||
+                    blurSupported ||
+                    settings.glassFidelity == fidelity)
+                  _OptionChip(
+                    key: ValueKey<String>('settings-glass-${fidelity.name}'),
+                    label: _glassLabel(l10n, fidelity),
+                    selected: settings.glassFidelity == fidelity,
+                    enabled:
+                        fidelity != GlassFidelity.liquidGlass || blurSupported,
+                    onSelect: () => unawaited(
+                      ref
+                          .read(settingsProvider.notifier)
+                          .setGlassFidelity(fidelity),
+                    ),
                   ),
-                ),
             ],
           ),
-        ),
-      ],
+          if (probe != null && !blurSupported)
+            Padding(
+              padding: const EdgeInsets.only(top: 10),
+              child: Text(
+                _glassUnavailableHint,
+                key: const ValueKey<String>('settings-glass-unavailable'),
+                style: TextStyle(
+                  fontSize: RedfruitTokens.tvBodySmall,
+                  fontWeight: FontWeight.w400,
+                  color: tokens.labelTertiary,
+                ),
+              ),
+            ),
+        ],
+      ),
     );
   }
 
@@ -509,7 +579,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             child: Text(
               l10n.settingsSearchSystemImeHint,
               style: TextStyle(
-                fontSize: 13,
+                fontSize: RedfruitTokens.tvBodySmall,
                 fontWeight: FontWeight.w400,
                 color: tokens.labelTertiary,
               ),
@@ -621,7 +691,7 @@ class _AboutPaneState extends ConsumerState<_AboutPane> {
           Text(
             _gplNotice,
             style: TextStyle(
-              fontSize: 14,
+              fontSize: RedfruitTokens.tvBodySmall,
               fontWeight: FontWeight.w500,
               color: tokens.labelSecondary,
             ),
@@ -631,7 +701,7 @@ class _AboutPaneState extends ConsumerState<_AboutPane> {
             l10n.disclaimer,
             key: const ValueKey<String>('settings-disclaimer'),
             style: TextStyle(
-              fontSize: 15,
+              fontSize: RedfruitTokens.tvBodyMedium,
               fontWeight: FontWeight.w400,
               color: tokens.labelPrimary,
             ),
@@ -752,11 +822,16 @@ class _OptionChip extends StatefulWidget {
     required this.label,
     required this.selected,
     required this.onSelect,
+    this.enabled = true,
   });
 
   final String label;
   final bool selected;
   final VoidCallback onSelect;
+
+  /// A disabled chip stays visible (so an imported selection is not hidden) but
+  /// cannot be tapped or reached with the remote.
+  final bool enabled;
 
   @override
   State<_OptionChip> createState() => _OptionChipState();
@@ -773,6 +848,7 @@ class _OptionChipState extends State<_OptionChip> {
   }
 
   KeyEventResult _onKey(FocusNode node, KeyEvent event) {
+    if (!widget.enabled) return KeyEventResult.ignored;
     if (event is KeyDownEvent &&
         remoteActionFor(event.logicalKey) == RemoteAction.activate) {
       widget.onSelect();
@@ -785,21 +861,28 @@ class _OptionChipState extends State<_OptionChip> {
   Widget build(BuildContext context) {
     final tokens = RedfruitTokens.of(context);
     final disableAnimations = MediaQuery.disableAnimationsOf(context);
+    final Color fill = !widget.enabled
+        ? tokens.bgGrouped
+        : (widget.selected ? tokens.accent : tokens.bgGrouped);
+    final Color labelColor = !widget.enabled
+        ? tokens.labelTertiary
+        : (widget.selected ? tokens.accentOnFill : tokens.labelPrimary);
     return Focus(
       focusNode: _node,
+      canRequestFocus: widget.enabled,
       onKeyEvent: _onKey,
       onFocusChange: (bool focused) {
         setState(() => _focused = focused);
         if (focused) ensureFocusVisible(context);
       },
       child: GestureDetector(
-        onTap: widget.onSelect,
+        onTap: widget.enabled ? widget.onSelect : null,
         child: AnimatedContainer(
           duration:
               disableAnimations ? Duration.zero : const Duration(milliseconds: 150),
           padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
           decoration: BoxDecoration(
-            color: widget.selected ? tokens.accent : tokens.bgGrouped,
+            color: fill,
             borderRadius: BorderRadius.circular(20),
             border: Border.all(
               color: _focused ? tokens.focusRim : tokens.separator,
@@ -811,7 +894,7 @@ class _OptionChipState extends State<_OptionChip> {
             style: TextStyle(
               fontSize: 15,
               fontWeight: FontWeight.w600,
-              color: widget.selected ? tokens.accentOnFill : tokens.labelPrimary,
+              color: labelColor,
             ),
           ),
         ),
@@ -902,7 +985,7 @@ class _ToggleRowState extends State<_ToggleRow> {
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
-                        fontSize: 15,
+                        fontSize: RedfruitTokens.tvBodyMedium,
                         fontWeight: FontWeight.w500,
                         color: _focused
                             ? tokens.labelPrimary
@@ -966,7 +1049,7 @@ class _ChipRow extends StatelessWidget {
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
               style: TextStyle(
-                fontSize: 15,
+                fontSize: RedfruitTokens.tvBodyMedium,
                 fontWeight: FontWeight.w500,
                 color: tokens.labelSecondary,
               ),
@@ -1000,8 +1083,11 @@ class _Divider extends StatelessWidget {
 
 const String _themeCardTitle = 'Theme';
 const String _glassCardTitle = 'Glass';
+const String _glassUnavailableHint =
+    'Liquid Glass is unavailable on this device '
+    '(needs API 29+ and a 64-bit CPU).';
 const String _homeAutoplayLabel = 'Home Autoplay';
-const String _fpsCounterLabel = 'FPS Counter';
+const String _fpsCounterLabel = 'Performance Overlay';
 const String _qualityAutoLabel = 'Auto';
 const String _aspectFitLabel = 'Fit';
 const String _aspectZoomLabel = 'Zoom';

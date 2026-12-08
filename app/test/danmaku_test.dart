@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Canvas danmaku: windowed paging stops at `atEnd`, one painter renders all.
 
+import 'dart:ui' as ui;
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:redfruit_tv/core/bridge.dart';
@@ -243,6 +245,94 @@ void main() {
         .toList();
     expect(starts, <int>[0, 30000]);
   });
+
+  test('danmaku_layout_cache_key_quantises_opacity_and_fades_the_shadow', () {
+    final cache = <String, TextPainter>{};
+    final clock = ValueNotifier<double>(1000);
+    final recorder = ui.PictureRecorder();
+    final canvas = ui.Canvas(recorder);
+
+    DanmakuPainter painterAt(double opacity) => DanmakuPainter(
+      items: <DanmakuDto>[
+        const DanmakuDto(id: 'a', text: 'hi', atMs: 1000),
+      ],
+      clockMs: clock,
+      opacity: opacity,
+      fontScale: 1,
+      maxLanes: 2,
+      travelMs: 9000,
+      textCache: cache,
+    );
+
+    painterAt(0.8).paint(canvas, const Size(800, 200));
+    // Quantised to hundredths, mirroring `fontScale`'s two fixed decimals.
+    expect(cache.keys, <String>['a|1.00|80']);
+
+    // Same opacity reuses the cached layout instead of re-shaping the text.
+    painterAt(0.8).paint(canvas, const Size(800, 200));
+    expect(cache.length, 1);
+
+    painterAt(0.5).paint(canvas, const Size(800, 200));
+    expect(cache.keys, contains('a|1.00|50'));
+
+    // Both the text and its 0xCC shadow are alpha-scaled; scaling only the
+    // text would leave the shadow opaque and break the fade.
+    final style = (cache['a|1.00|50']!.text! as TextSpan).style!;
+    expect(style.color!.a, closeTo(0.5, 0.01));
+    expect(style.shadows!.single.color.a, closeTo(0.8 * 0.5, 0.02));
+    recorder.endRecording();
+  });
+
+  testWidgets('danmaku_prunes_bullets_far_behind_the_playhead_only', (
+    WidgetTester tester,
+  ) async {
+    final bridge = _LongTimelineDanmakuBridge();
+    final h = TestHarness(bridge: bridge);
+    await h.pump(
+      tester,
+      const PlayerScreen(seriesId: 's1', episodeId: 's1-e1'),
+    );
+
+    // Page through ~3 minutes of a 10-minute episode.
+    for (final int seconds in <int>[5, 30, 60, 90, 120, 150, 180]) {
+      h.player.emit(
+        PlayerSnapshot(
+          state: PlayerLifecycle.playing,
+          position: Duration(seconds: seconds),
+          duration: const Duration(minutes: 10),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    var painter =
+        tester.widget<CustomPaint>(find.byKey(_canvas)).painter! as DanmakuPainter;
+    final texts = painter.items.map((DanmakuDto item) => item.text).toList();
+    // Bullets from window 0 are past the retain window and are dropped.
+    expect(texts, isNot(contains('w0')));
+    // The recent windows are kept, in ascending `atMs` order.
+    expect(texts, containsAll(<String>['w60000', 'w180000']));
+    final atMs = painter.items.map((DanmakuDto item) => item.atMs).toList();
+    expect(atMs, orderedEquals(<int>[...atMs]..sort()));
+
+    // Seek back 60 s into an already-fetched window: no refetch happens, so
+    // those bullets have to still be in `items`.
+    h.player.emit(
+      const PlayerSnapshot(
+        state: PlayerLifecycle.playing,
+        position: Duration(seconds: 120),
+        duration: Duration(minutes: 10),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(bridge.callCount('timed_danmaku'), 7);
+    painter =
+        tester.widget<CustomPaint>(find.byKey(_canvas)).painter! as DanmakuPainter;
+    expect(
+      painter.items.map((DanmakuDto item) => item.text),
+      contains('w120000'),
+    );
+  });
 }
 
 /// FakeBridge whose danmaku windows page via `nextCursor` with `atEnd`
@@ -344,5 +434,44 @@ class _MultiWindowDanmakuBridge extends FakeBridge {
       );
     }
     return Future<DanmakuWindowDto>.value(window);
+  }
+}
+
+/// FakeBridge that keeps answering `atEnd: false` with one bullet per window,
+/// so a long playback run accumulates windows and exercises pruning.
+class _LongTimelineDanmakuBridge extends FakeBridge {
+  _LongTimelineDanmakuBridge();
+
+  @override
+  Future<DanmakuWindowDto> timedDanmaku({
+    required String seriesId,
+    required String episodeId,
+    required int startMs,
+    required int durationMs,
+    String? cursor,
+  }) {
+    calls.add(
+      BridgeCall('timed_danmaku', <String, Object?>{
+        'seriesId': seriesId,
+        'episodeId': episodeId,
+        'startMs': startMs,
+        'durationMs': durationMs,
+        'cursor': cursor,
+      }),
+    );
+    return Future<DanmakuWindowDto>.value(
+      DanmakuWindowDto(
+        items: <DanmakuDto>[
+          DanmakuDto(
+            id: 'w$startMs',
+            text: 'w$startMs',
+            atMs: startMs + 1000,
+            color: '#ffffff',
+          ),
+        ],
+        nextCursor: '${startMs + 30000}',
+        atEnd: false,
+      ),
+    );
   }
 }

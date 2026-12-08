@@ -186,6 +186,60 @@ class PlayerViewState {
           : (temporarySpeed ?? this.temporarySpeed),
     );
   }
+
+  @override
+  bool operator ==(Object other) {
+    if (identical(this, other)) return true;
+    return other is PlayerViewState &&
+        other.seriesId == seriesId &&
+        other.episodeId == episodeId &&
+        other.detail == detail &&
+        other.episodeIndex == episodeIndex &&
+        other.snapshot == snapshot &&
+        other.loading == loading &&
+        other.fatalError == fatalError &&
+        other.quality == quality &&
+        other.qualityLabel == qualityLabel &&
+        other.codecLabel == codecLabel &&
+        other.speed == speed &&
+        other.rotation == rotation &&
+        other.aspect == aspect &&
+        other.hudVisible == hudVisible &&
+        other.trayOpen == trayOpen &&
+        other.drawerTab == drawerTab &&
+        other.seekBadgeForward == seekBadgeForward &&
+        other.sleepTimer == sleepTimer &&
+        other.nextSeason == nextSeason &&
+        other.episodeBannerVisible == episodeBannerVisible &&
+        other.favorite == favorite &&
+        other.temporarySpeed == temporarySpeed;
+  }
+
+  @override
+  int get hashCode => Object.hashAll(<Object?>[
+    seriesId,
+    episodeId,
+    detail,
+    episodeIndex,
+    snapshot,
+    loading,
+    fatalError,
+    quality,
+    qualityLabel,
+    codecLabel,
+    speed,
+    rotation,
+    aspect,
+    hudVisible,
+    trayOpen,
+    drawerTab,
+    seekBadgeForward,
+    sleepTimer,
+    nextSeason,
+    episodeBannerVisible,
+    favorite,
+    temporarySpeed,
+  ]);
 }
 
 /// The player state machine. Owns nothing it did not create: the
@@ -259,6 +313,14 @@ class PlayerViewModel extends ChangeNotifier {
 
   PlayerViewState _state;
   PlayerViewState get state => _state;
+
+  /// High-frequency playback channel: `position`, `buffered`, `fps` and
+  /// `droppedFrames` change on every 250 ms backend tick. Thin consumers
+  /// (danmaku, scrubber, progress strip) listen here instead of forcing the
+  /// whole player route to rebuild via [notifyListeners].
+  final ValueNotifier<PlayerSnapshot> playback = ValueNotifier<PlayerSnapshot>(
+    const PlayerSnapshot(),
+  );
 
   String _seriesId;
   String _episodeId;
@@ -487,7 +549,17 @@ class PlayerViewModel extends ChangeNotifier {
     if (_disposed) return;
     final previous = _state.snapshot;
     _state = _state.copyWith(snapshot: snapshot);
-    _notify();
+    // The 4 Hz channel: position / buffered / fps / droppedFrames updates go
+    // here and never rebuild the player route.
+    playback.value = snapshot;
+    // Only stable fields (plus lifecycle) are worth a full route rebuild.
+    if (snapshot.state != previous.state ||
+        snapshot.duration != previous.duration ||
+        snapshot.videoSize != previous.videoSize ||
+        snapshot.errorMessage != previous.errorMessage ||
+        snapshot.decoderName != previous.decoderName) {
+      _notify();
+    }
     if (snapshot.state != previous.state) {
       RfLog.log(
         'lifecycle ${previous.state.name} -> ${snapshot.state.name}'
@@ -1290,6 +1362,7 @@ class PlayerViewModel extends ChangeNotifier {
     _hudHideTimer = null;
     _hudInactivityTimer = null;
     _episodeBannerTimer = null;
+    playback.dispose();
     unawaited(_setWakelock(false));
     super.dispose();
   }

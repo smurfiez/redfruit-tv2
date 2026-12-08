@@ -5,11 +5,10 @@
 
 use crate::crypto::{b64_decode, hex_decode};
 use aes::cipher::block_padding::NoPadding;
-use aes::cipher::{BlockDecrypt, BlockEncryptMut, KeyInit, KeyIvInit, StreamCipher};
+use aes::cipher::{BlockDecrypt, BlockEncrypt, BlockEncryptMut, KeyInit, KeyIvInit};
 use sha2::{Digest, Sha512};
 
 type CbcEnc = cbc::Encryptor<aes::Aes128>;
-type Ctr = ctr::Ctr128BE<aes::Aes128>;
 
 #[derive(Clone, Debug)]
 pub struct Sample {
@@ -428,31 +427,78 @@ pub fn prepare(data: &[u8], key: Option<&[u8; 16]>) -> Result<Prepared, crate::e
     Ok(Prepared { header, samples })
 }
 
-fn aes_ctr(key: &[u8; 16], iv: &[u8; 16], data: &mut [u8]) {
-    let mut ctr = Ctr::new(key.into(), iv.into());
-    ctr.apply_keystream(data);
+/// Expand an AES-128 key schedule for [`decrypt_into`].
+///
+/// Callers keep the result across windows so the 11-round key expansion is paid
+/// once per stream instead of once per encrypted region (P3-7b).
+pub fn cipher_for_key(key: &[u8; 16]) -> aes::Aes128 {
+    aes::Aes128::new((&key[..]).into())
 }
 
-/// Port of `MediaCrypto.decrypt`.
-pub fn decrypt(
-    data: &[u8],
+/// XOR `data` with the AES-128 CTR keystream for `counter`, skipping the first
+/// `skip` keystream bytes (`skip < 16`).
+///
+/// Hand-rolled because `ctr::Ctr128BE` cannot be re-seeked: `Ctr::new` sets the
+/// key and the counter together, so every region would re-run the key schedule.
+/// CENC numbers the counter block as a 128-bit **big-endian** integer (RFC
+/// 3686), hence the carry runs from the last byte backwards.
+fn ctr_xor(cipher: &aes::Aes128, counter: &[u8; 16], skip: usize, data: &mut [u8]) {
+    debug_assert!(
+        skip < 16,
+        "ctr_xor: skip must be < 16 (callers pass relative % 16); \
+         a larger value would consume a whole keystream block",
+    );
+    let mut block = *counter;
+    let mut at = 0usize;
+    let mut discard = skip.min(16);
+    while at < data.len() {
+        let mut keystream = block;
+        cipher.encrypt_block((&mut keystream).into());
+        let take = (16 - discard).min(data.len() - at);
+        for i in 0..take {
+            data[at + i] ^= keystream[discard + i];
+        }
+        at += take;
+        discard = 0;
+        // counter += 1, big-endian.
+        for byte in block.iter_mut().rev() {
+            let (sum, carry) = byte.overflowing_add(1);
+            *byte = sum;
+            if !carry {
+                break;
+            }
+        }
+    }
+}
+
+/// Shared body of [`decrypt`] and [`decrypt_into`]: splice the patched clear
+/// header over `buf`, then decrypt every CENC region overlapping the window.
+fn patch_and_decrypt(
+    buf: &mut [u8],
     start: i64,
     key: Option<&[u8; 16]>,
     prepared: &Prepared,
-) -> Result<Vec<u8>, crate::error::EngineError> {
+    cipher: Option<&aes::Aes128>,
+) -> Result<(), crate::error::EngineError> {
     if start < 0 {
         return Err(crate::error::EngineError::InvalidModel("start<0".into()));
     }
-    let mut result = data.to_vec();
-    let end = start + data.len() as i64;
+    let end = start + buf.len() as i64;
     if start < prepared.header.len() as i64 {
         let from = start as usize;
         let to = (end as usize).min(prepared.header.len());
-        result[..to - from].copy_from_slice(&prepared.header[from..to]);
+        buf[..to - from].copy_from_slice(&prepared.header[from..to]);
     }
-    let key = match key {
-        None => return Ok(result),
-        Some(k) => k,
+    // A `None` key is a clear rendition: the header splice above is the whole
+    // transform, exactly like the old `decrypt` early return.
+    debug_assert_eq!(
+        key.is_some(),
+        cipher.is_some(),
+        "decrypt_into: key and cipher must agree (see cipher_for_key); \
+         a mismatch would silently leave ciphertext in place",
+    );
+    let (Some(_), Some(cipher)) = (key, cipher) else {
+        return Ok(());
     };
     let samples = &prepared.samples;
     let mut low = 0usize;
@@ -486,11 +532,41 @@ pub fn decrypt(
         }
         let from = (begin - start) as usize;
         let to = (stop - start) as usize;
-        let mut buf = vec![0u8; skip];
-        buf.extend_from_slice(&result[from..to]);
-        aes_ctr(key, &counter, &mut buf);
-        result[from..to].copy_from_slice(&buf[skip..]);
+        // `prepare` proves the regions are sorted and disjoint, so decrypting
+        // in place cannot read bytes another region already rewrote.
+        ctr_xor(cipher, &counter, skip, &mut buf[from..to]);
     }
+    Ok(())
+}
+
+/// Decrypt every CENC region of `buf` in place.
+///
+/// `buf` covers `start..start + buf.len()`; `cipher` must be the key schedule
+/// for `key` (see [`cipher_for_key`]) and is `None` exactly when `key` is.
+///
+/// The patched header is spliced in regardless of `key`: the old [`decrypt`]
+/// did the splice before its clear-rendition early return, and a caller that
+/// passes `None` must see the same bytes.
+pub fn decrypt_into(
+    buf: &mut [u8],
+    start: i64,
+    key: Option<&[u8; 16]>,
+    prepared: &Prepared,
+    cipher: Option<&aes::Aes128>,
+) -> Result<(), crate::error::EngineError> {
+    patch_and_decrypt(buf, start, key, prepared, cipher)
+}
+
+/// Port of `MediaCrypto.decrypt`.
+pub fn decrypt(
+    data: &[u8],
+    start: i64,
+    key: Option<&[u8; 16]>,
+    prepared: &Prepared,
+) -> Result<Vec<u8>, crate::error::EngineError> {
+    let mut result = data.to_vec();
+    let cipher = key.map(cipher_for_key);
+    patch_and_decrypt(&mut result, start, key, prepared, cipher.as_ref())?;
     Ok(result)
 }
 
@@ -515,5 +591,5 @@ pub fn encrypt_url_for_test(url: &str, seed: &[u8]) -> Vec<u8> {
 
 /// AES-CTR helper exposed for tests.
 pub fn aes_ctr_for_test(key: &[u8; 16], iv: &[u8; 16], data: &mut [u8]) {
-    aes_ctr(key, iv, data);
+    ctr_xor(&cipher_for_key(key), iv, 0, data);
 }

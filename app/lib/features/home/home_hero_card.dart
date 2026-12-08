@@ -431,7 +431,7 @@ class _HeroMeta extends StatelessWidget {
           Text(
             AppLocalizations.of(context).detailTotalEpisodes(card.episodeCount),
             style: const TextStyle(
-              fontSize: 14,
+              fontSize: RedfruitTokens.tvBodySmall,
               fontWeight: FontWeight.w500,
               color: RedfruitTokens.mediaHudLabel,
               fontFeatures: <FontFeature>[FontFeature.tabularFigures()],

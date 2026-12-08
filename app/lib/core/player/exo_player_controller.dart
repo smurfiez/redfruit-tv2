@@ -280,44 +280,49 @@ class ExoPlayerController implements PlayerController {
       return const ColoredBox(color: Color(0xFF000000));
     }
     return RepaintBoundary(
-      child: ColoredBox(
-        color: const Color(0xFF000000),
-        child: ValueListenableBuilder<_ExoSurfaceState>(
-          valueListenable: _surface,
-          builder: (BuildContext context, _ExoSurfaceState surface, _) {
-            final int? id = surface.textureId;
-            final bool hasSize =
-                surface.videoSize.width > 0 && surface.videoSize.height > 0;
-            if (id == null || !hasSize || !surface.hasFirstFrame) {
-              return const SizedBox.expand();
-            }
-            final double w = surface.videoSize.width * surface.pixelRatio;
-            final double h = surface.videoSize.height;
-            final BoxFit fit = switch (surface.aspect) {
-              AspectMode.fit => BoxFit.contain,
-              AspectMode.zoom => BoxFit.cover,
-              AspectMode.fill => BoxFit.fill,
-            };
-            return SizedBox.expand(
-              child: ClipRect(
-                child: FittedBox(
-                  fit: fit,
-                  child: RotatedBox(
-                    quarterTurns: surface.rotationDegrees ~/ 90,
-                    child: SizedBox(
-                      width: w,
-                      height: h,
-                      child: Texture(
-                        textureId: id,
-                        filterQuality: FilterQuality.low,
-                      ),
+      child: ValueListenableBuilder<_ExoSurfaceState>(
+        valueListenable: _surface,
+        builder: (BuildContext context, _ExoSurfaceState surface, _) {
+          final int? id = surface.textureId;
+          final bool hasSize =
+              surface.videoSize.width > 0 && surface.videoSize.height > 0;
+          if (id == null || !hasSize || !surface.hasFirstFrame) {
+            // Opaque black until the new item renders: the reused
+            // SurfaceTexture still holds the previous video's last buffer, so
+            // nothing behind this surface may show through yet.
+            return const ColoredBox(
+              color: Color(0xFF000000),
+              child: SizedBox.expand(),
+            );
+          }
+          final double w = surface.videoSize.width * surface.pixelRatio;
+          final double h = surface.videoSize.height;
+          final BoxFit fit = switch (surface.aspect) {
+            AspectMode.fit => BoxFit.contain,
+            AspectMode.zoom => BoxFit.cover,
+            AspectMode.fill => BoxFit.fill,
+          };
+          // Transparent outside the contained picture, so the caller decides
+          // what fills the pillarbox/letterbox bars.
+          return SizedBox.expand(
+            child: ClipRect(
+              child: FittedBox(
+                fit: fit,
+                child: RotatedBox(
+                  quarterTurns: surface.rotationDegrees ~/ 90,
+                  child: SizedBox(
+                    width: w,
+                    height: h,
+                    child: Texture(
+                      textureId: id,
+                      filterQuality: FilterQuality.low,
                     ),
                   ),
                 ),
               ),
-            );
-          },
-        ),
+            ),
+          );
+        },
       ),
     );
   }

@@ -55,6 +55,19 @@ class RedfruitTokens extends ThemeExtension<RedfruitTokens> {
   static const Color mediaHudFill = Color(0xB8101216);
   static const Color mediaHudLabel = Color(0xFFF5F5F7);
 
+  /// TV reading scale.
+  ///
+  /// Body copy must clear ~17 sp: 13–15 sp body text is unreadable from across
+  /// a room on the 720 dp test viewport. These are the only sizes body tiers
+  /// may use; dense HUD chrome (timestamps, pills, keyboard keys) stays on its
+  /// own smaller sizes and must not reference this scale.
+  static const double tvBodyLarge = 18;
+  static const double tvBodyMedium = 17;
+  static const double tvBodySmall = 15;
+  static const double tvLabelLarge = 17;
+  static const double tvLabelMedium = 15;
+  static const double tvCaption = 13;
+
   /// The exact token table from the Phase 3 plan.
   static RedfruitTokens ofPreset(AppThemePreset preset) {
     switch (preset) {
@@ -189,12 +202,12 @@ class RedfruitTokens extends ThemeExtension<RedfruitTokens> {
       headlineMedium: style(26, FontWeight.w600),
       titleLarge: style(22, FontWeight.w600),
       titleMedium: style(18, FontWeight.w500),
-      bodyLarge: style(16, FontWeight.w400),
-      bodyMedium: style(15, FontWeight.w400),
-      bodySmall: style(14, FontWeight.w400),
-      labelLarge: style(16, FontWeight.w500),
-      labelMedium: style(14, FontWeight.w500),
-      labelSmall: style(13, FontWeight.w500),
+      bodyLarge: style(tvBodyLarge, FontWeight.w400),
+      bodyMedium: style(tvBodyMedium, FontWeight.w400),
+      bodySmall: style(tvBodySmall, FontWeight.w400),
+      labelLarge: style(tvLabelLarge, FontWeight.w500),
+      labelMedium: style(tvLabelMedium, FontWeight.w500),
+      labelSmall: style(tvCaption, FontWeight.w500),
     );
   }
 

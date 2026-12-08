@@ -259,6 +259,22 @@ void main() {
       find.byKey(const ValueKey<String>('discover-genre-drama')),
       findsOneWidget,
     );
+    expect(find.text('主题'), findsNothing);
+    // Filters start collapsed: the genre bar, summary and grid own the viewport.
+    expect(
+      find.byKey(
+        const ValueKey<String>('discover-filter-category_dim_theme-revenge'),
+      ),
+      findsNothing,
+    );
+    expect(find.byKey(const ValueKey<String>('discover-summary')), findsOneWidget);
+    expect(find.byKey(const ValueKey<String>('discover-grid')), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey<String>('discover-card-s1')),
+      findsOneWidget,
+    );
+
+    await _tapKey(tester, 'discover-filters-toggle');
     expect(find.text('主题'), findsOneWidget);
     expect(find.text('受众'), findsOneWidget);
     expect(
@@ -271,10 +287,8 @@ void main() {
       find.byKey(const ValueKey<String>('discover-filter-sort-hot')),
       findsOneWidget,
     );
-    expect(find.byKey(const ValueKey<String>('discover-summary')), findsOneWidget);
-    expect(find.byKey(const ValueKey<String>('discover-grid')), findsOneWidget);
     expect(
-      find.byKey(const ValueKey<String>('discover-card-s1')),
+      find.byKey(const ValueKey<String>('discover-genre-drama')),
       findsOneWidget,
     );
 
@@ -289,14 +303,6 @@ void main() {
       find.byKey(const ValueKey<String>('discover-genre-drama')),
       findsOneWidget,
     );
-
-    await _tapKey(tester, 'discover-filters-toggle');
-    expect(
-      find.byKey(
-        const ValueKey<String>('discover-filter-category_dim_theme-revenge'),
-      ),
-      findsOneWidget,
-    );
   });
 
   testWidgets('discover genre clears other dimensions and detail rows combine', (
@@ -304,6 +310,7 @@ void main() {
   ) async {
     final harness = TestHarness();
     await harness.pump(tester, const DiscoverScreen());
+    await _tapKey(tester, 'discover-filters-toggle');
 
     await _tapKey(tester, 'discover-filter-category_dim_theme-revenge');
     DiscoverState state = harness.container.read(discoverControllerProvider);
@@ -427,6 +434,7 @@ void main() {
   ) async {
     final harness = TestHarness();
     await harness.pump(tester, const DiscoverScreen());
+    await _tapKey(tester, 'discover-filters-toggle');
 
     await _tapKey(tester, 'discover-genre-drama');
     await _tapKey(tester, 'discover-filter-category_dim_theme-sweet');

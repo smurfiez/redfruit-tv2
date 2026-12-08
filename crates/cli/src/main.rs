@@ -13,7 +13,7 @@ use redfruit_engine::catalog::home;
 use redfruit_engine::catalog::vendor;
 use redfruit_engine::catalog::CatalogHosts;
 use redfruit_engine::catalog::{detail_merge, home_feed, search_feed};
-use redfruit_engine::http::{build_http_client, HttpClient};
+use redfruit_engine::http::{build_http_client, HttpClient, REQUEST_TIMEOUT_MS};
 use redfruit_engine::identity::register;
 use redfruit_engine::identity::{device, DeviceStore, MemoryDeviceStore, PlaybackDeviceSession};
 use redfruit_engine::playback::resolver::diag::{
@@ -843,7 +843,7 @@ fn catalog_hosts() -> CatalogHosts {
 const TAB: &str = home::TAB_PATH;
 
 fn fetch_home(page: u32) -> Result<redfruit_engine::CatalogPage, String> {
-    let client = build_http_client(8_000).map_err(|e| e.to_string())?;
+    let client = build_http_client(REQUEST_TIMEOUT_MS).map_err(|e| e.to_string())?;
     // Anonymous on purpose: the feed answers `110 ILLEGAL_ACCESS` when the
     // vendor's static `device_id` is attached without a registered identity.
     let device = std::collections::BTreeMap::new();
@@ -891,7 +891,7 @@ fn fetch_home(page: u32) -> Result<redfruit_engine::CatalogPage, String> {
 }
 
 fn fetch_search(query: &str) -> Result<redfruit_engine::CatalogPage, String> {
-    let client = build_http_client(8_000).map_err(|e| e.to_string())?;
+    let client = build_http_client(REQUEST_TIMEOUT_MS).map_err(|e| e.to_string())?;
     let mut device = std::collections::BTreeMap::new();
     // Search validates the registered guest identity, but a mock upstream
     // (`REDFRUIT_API_BASE`) answers anonymous requests and must stay offline.
@@ -929,7 +929,7 @@ fn fetch_search(query: &str) -> Result<redfruit_engine::CatalogPage, String> {
 }
 
 fn fetch_detail(series_id: &str) -> Result<redfruit_engine::SeriesDetail, String> {
-    let client = build_http_client(8_000).map_err(|e| e.to_string())?;
+    let client = build_http_client(REQUEST_TIMEOUT_MS).map_err(|e| e.to_string())?;
     // Content endpoints answer a blank `200` unless the query is signed.
     let device: Vec<(String, String)> = Vec::new();
     let base = format!(
@@ -1036,7 +1036,7 @@ fn fetch_ranking_boards(raw: bool) -> Result<redfruit_engine::catalog::RankSelec
 /// the way the `ranking` command does: a registered guest when
 /// `REDFRUIT_API_BASE` is unset (live), anonymous when it points at a mock.
 fn fetch_ranking_cell_body(board: &str, page: u32) -> Result<String, String> {
-    let client = build_http_client(8_000).map_err(|e| e.to_string())?;
+    let client = build_http_client(REQUEST_TIMEOUT_MS).map_err(|e| e.to_string())?;
     // A mock upstream (`REDFRUIT_API_BASE`) answers anonymously and stays offline;
     // the live ranking cell validates a registered guest identity.
     let mut device = std::collections::BTreeMap::new();
@@ -1075,7 +1075,7 @@ fn fetch_related(
     series_id: &str,
     raw: bool,
 ) -> Result<Vec<redfruit_engine::catalog::RelatedWork>, String> {
-    let client = build_http_client(8_000).map_err(|e| e.to_string())?;
+    let client = build_http_client(REQUEST_TIMEOUT_MS).map_err(|e| e.to_string())?;
     let mut device = std::collections::BTreeMap::new();
     if std::env::var("REDFRUIT_API_BASE").is_err() {
         let registered = block_on(redfruit_engine::identity::register::register_new_with(
@@ -1120,7 +1120,7 @@ fn fetch_related(
 }
 
 fn fetch_account_qr_session() -> Result<QrSession, String> {
-    let client = build_http_client(8_000).map_err(|e| e.to_string())?;
+    let client = build_http_client(REQUEST_TIMEOUT_MS).map_err(|e| e.to_string())?;
     let base =
         std::env::var("REDFRUIT_PASSPORT_BASE").unwrap_or_else(|_| PASSPORT_BASE.to_string());
     let login = block_on(QrLogin::begin(&client, &base)).map_err(|e| e.to_string())?;
@@ -1156,7 +1156,7 @@ fn fetch_account_profile(
 }
 
 fn register_guest() -> Result<(HttpClient, BTreeMap<String, String>), String> {
-    let client = build_http_client(8_000).map_err(|e| e.to_string())?;
+    let client = build_http_client(REQUEST_TIMEOUT_MS).map_err(|e| e.to_string())?;
     let mut device = BTreeMap::new();
     if std::env::var("REDFRUIT_API_BASE").is_err() {
         let registered =
@@ -1364,7 +1364,7 @@ fn resolve_stream(
     max_quality: u32,
     prefer_hevc: bool,
 ) -> Result<StreamLadder, String> {
-    let client = build_http_client(8_000).map_err(|e| e.to_string())?;
+    let client = build_http_client(REQUEST_TIMEOUT_MS).map_err(|e| e.to_string())?;
     let store: Arc<dyn DeviceStore> = Arc::new(MemoryDeviceStore::new(None));
     let session = PlaybackDeviceSession::new(store, device_base());
     let endpoints = Endpoints::from_base(&model_base());
@@ -1388,7 +1388,7 @@ fn probe_single_stream(
     max_quality: u32,
     prefer_hevc: bool,
 ) -> Result<StreamLadder, String> {
-    let client = build_http_client(8_000).map_err(|e| e.to_string())?;
+    let client = build_http_client(REQUEST_TIMEOUT_MS).map_err(|e| e.to_string())?;
     let store: Arc<dyn DeviceStore> = Arc::new(MemoryDeviceStore::new(None));
     let session = PlaybackDeviceSession::new(store, device_base());
     let endpoints = Endpoints::from_base(&model_base());
@@ -1484,7 +1484,7 @@ fn resolve_repeated(
     prefer_hevc: bool,
     times: u32,
 ) -> Result<(), String> {
-    let client = build_http_client(8_000).map_err(|e| e.to_string())?;
+    let client = build_http_client(REQUEST_TIMEOUT_MS).map_err(|e| e.to_string())?;
     let store: Arc<dyn DeviceStore> = Arc::new(MemoryDeviceStore::new(None));
     let session = PlaybackDeviceSession::new(store, device_base());
     let endpoints = Endpoints::from_base(&model_base());
@@ -1631,7 +1631,7 @@ fn probe_commentapi(
 ) -> Result<(), String> {
     use redfruit_engine::crypto::comment_signature::CommentSignature;
 
-    let client = build_http_client(8_000).map_err(|e| e.to_string())?;
+    let client = build_http_client(REQUEST_TIMEOUT_MS).map_err(|e| e.to_string())?;
     let mut device = BTreeMap::new();
     let mut cookie = String::new();
     if std::env::var("REDFRUIT_API_BASE").is_err() {
