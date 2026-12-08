@@ -2,7 +2,8 @@
 
 An Apple-TV-style Flutter client for Android TV / projector boxes running
 **Android 7.0 (API 24) on 32-bit ARM (`armeabi-v7a`)**, backed by a Rust engine
-that speaks the upstream short-drama protocol.
+that speaks the upstream short-drama protocol. The same app also carries a
+phone shell (iOS / narrow Android screens) with a LAN phone remote for the TV.
 
 > **Unofficial client.** This is an educational, personal-study project. It is
 > not affiliated with, endorsed by, or sponsored by Hongguo or any related
@@ -19,19 +20,19 @@ that speaks the upstream short-drama protocol.
 │  app/  (Flutter, Riverpod + go_router + Drift)                          │
 │                                                                         │
 │  lib/features/home · discover · search · ranking · detail · player      │
-│  lib/features/account · library · settings                              │
+│  lib/features/account · library · settings · mobile                     │
 │            │                                                            │
 │  lib/core/bridge.dart        typed seam over the Rust engine            │
-│  lib/core/player/            PlayerController: exo (Media3) | mpv       │
+│  lib/core/player/            PlayerController: exo | mpv | AVPlayer     │
 │  lib/data/                   Drift (favorites, history, search, kv)     │
 │  lib/design/                 Apple tokens, Liquid Glass, focus cards    │
 │            │  flutter_rust_bridge 2.13 (typed, no JSON at the seam)     │
 └────────────┼────────────────────────────────────────────────────────────┘
              │
 ┌────────────▼────────────────────────────────────────────────────────────┐
-│  crates/ffi     32 typed FRB functions + loopback HTTP surfaces         │
+│  crates/ffi     40 typed FRB functions + loopback HTTP surfaces         │
 │                 (/stream/{token} 3 MiB bounded proxy, /img allowlist,   │
-│                  /phone LAN input, /qr callbacks)                       │
+│                  /phone LAN remote (form, results, play, cover)         │
 ├─────────────────────────────────────────────────────────────────────────┤
 │  crates/engine  device identity, V5/V3 signing, resolver ladder,        │
 │                 catalog, timeline/danmaku, account transport, storage   │
@@ -46,11 +47,13 @@ Key map:
 | --- | --- |
 | `crates/engine` | Protocol + crypto (`aes_v3`, `sm3`, `field13`, signatures), resolver, catalog, social, storage |
 | `crates/ffi` | `flutter_rust_bridge` surface, loopback HTTP servers, FFI DTOs |
-| `crates/cli` | `redfruit-cli` for manual smoke checks without a TV |
-| `app/lib` | Flutter UI, Drift local store, player abstraction |
-| `app/android` | `MainActivity` + `ExoPlayerPlugin` (Media3 1.8, platform channels) |
+| `crates/cli` | `redfruit-cli` (binary `hongguo-cli`) for manual smoke checks without a TV |
+| `app/lib` | Flutter UI (TV + phone shells), Drift local store, player abstraction |
+| `app/android` | `MainActivity` + `ExoPlayerPlugin` (Media3 1.8, TextureRegistry surface + platform channels) |
+| `app/ios` | Xcode phone project + Swift `AVPlayerPlugin` / `IosUtilsPlugin` |
 | `scripts/codegen.sh` | Regenerate Dart bindings from the Rust API |
 | `scripts/build_android.sh` | Cross-compile + build + verify a release APK |
+| `scripts/build_ios.sh` | Cross-compile + verify the iOS Rust XCFramework (the Xcode phase calls it with `--ensure`) |
 
 ---
 
@@ -62,6 +65,8 @@ Key map:
 - Android SDK with build-tools, plus NDK `28.2.13676358` (fallback
   `21.4.7075529`)
 - Linux/macOS host (NDK prebuilt toolchain is auto-detected)
+- Optional, for the iOS phone shell: Xcode with an iOS 16+ SDK; the Xcode build
+  phase calls `scripts/build_ios.sh` for the Rust XCFramework
 
 ---
 
@@ -157,10 +162,30 @@ to the debug signing config otherwise. Keep `*.jks` / `*.keystore` out of git.
 
 ```bash
 cargo run -p redfruit-cli -- resolve <EPISODE_ID> --json
-cargo run -p redfruit-cli -- catalog home --page 1 --json
+cargo run -p redfruit-cli -- home --page 1 --json
+cargo run -p redfruit-cli -- help        # full command list
 ```
 
-Handy for confirming that upstream signing still works after an app-side change.
+Commands are top-level (`home`, `search`, `detail`, `ranking`, `account qr`,
+...), not nested under `catalog`. Handy for confirming that upstream signing
+still works after an app-side change.
+
+---
+
+## Phone companion (LAN remote + phone shell)
+
+- **Form factor**: `app/lib/features/mobile` is the phone shell (five
+  state-preserving tabs + a floating glass tab bar). It is selected on iOS and
+  narrow portrait Android screens; force either shell with
+  `--dart-define=FORCE_FORM_FACTOR=tv|mobile`.
+- **LAN remote**: on the TV, open Search and scan the QR with a phone on the
+  same Wi-Fi. The page served by the engine
+  (`crates/engine/src/local_srv/phone_input.rs`) lets the phone search, scroll
+  results, pick a series and start playback on the TV without driving the TV
+  search UI. Posters come through the same loopback `/cover` proxy.
+- **Players**: Android uses Media3 ExoPlayer (`exo` flavor) or libmpv (`mpv`
+  flavor); iOS always uses the native AVPlayer backend (Picture-in-Picture,
+  Lock Screen / Control Center, Now Playing).
 
 ---
 
@@ -197,10 +222,10 @@ above only cover the offline surface.
    - The first video frame renders automatically; the synopsis hides while
      playing and returns on `OK` pause.
    - `RIGHT` switches dramas; watch position survives an app restart.
-4. **Search + LAN phone input**
+4. **Search + LAN phone remote**
    - Open Search → scan the QR with a phone on the same Wi-Fi → submit a Chinese
-     query from the phone browser → the query arrives on the TV and the results
-     grid takes focus cleanly.
+     query from the phone browser → the results render on the phone → pick a
+     series → it plays on the TV without the TV opening its own search screen.
 5. **Full-length episode playback & rotation**
    - Detail → Episode 50+ (proves V5 mobile signing beyond the short web
      preview episodes) → video and audio play.
@@ -219,6 +244,11 @@ above only cover the offline surface.
    - Sideload `app-armeabi-v7a-mpv-release.apk` (`com.redfruit.tv2.mpv`) on a
      low-end Android 7 box without hardware HEVC decoding and confirm FFmpeg
      software fallback plays smoothly.
+9. **Phone shell (optional)**
+   - Run on an iPhone / narrow Android phone (automatic, or
+     `--dart-define=FORCE_FORM_FACTOR=mobile`) → five tabs with the floating
+     glass tab bar; on iOS playback goes through AVPlayer with Picture-in-
+     Picture and Lock Screen / Control Center controls.
 
 ---
 
