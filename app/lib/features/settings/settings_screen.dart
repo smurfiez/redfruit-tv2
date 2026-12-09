@@ -3,6 +3,8 @@
 
 import 'dart:async';
 
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -201,7 +203,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       case _Section.appearance:
         return _appearancePane(context, l10n, settings);
       case _Section.playback:
-        return _playbackPane(l10n, settings);
+        return _playbackPane(context, l10n, settings);
       case _Section.danmaku:
         return _danmakuPane(l10n, settings);
       case _Section.language:
@@ -310,13 +312,67 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     );
   }
 
-  Widget _playbackPane(AppLocalizations l10n, AppSettings settings) {
+  Widget _playbackPane(
+    BuildContext context,
+    AppLocalizations l10n,
+    AppSettings settings,
+  ) {
     final SettingsController controller = ref.read(settingsProvider.notifier);
+    final tokens = RedfruitTokens.of(context);
     return SettingsCard(
       title: l10n.settingsPlayback,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
+          if (defaultTargetPlatform != TargetPlatform.iOS) ...<Widget>[
+            _ChipRow(
+              label: l10n.settingsPlayerBackend,
+              children: <Widget>[
+                for (final PlayerBackend backend in PlayerBackend.values)
+                  _OptionChip(
+                    key: ValueKey<String>(
+                      'settings-player-backend-${backend.name}',
+                    ),
+                    label: _backendLabel(l10n, backend),
+                    selected: settings.playerBackend == backend,
+                    onSelect: () =>
+                        unawaited(controller.setPlayerBackend(backend)),
+                  ),
+              ],
+            ),
+            _ChipRow(
+              label: l10n.settingsDecodeMode,
+              children: <Widget>[
+                for (final DecodeMode mode in DecodeMode.values)
+                  _OptionChip(
+                    key: ValueKey<String>(
+                      'settings-decode-mode-${mode.name}',
+                    ),
+                    label: _decodeLabel(l10n, mode),
+                    selected: settings.decodeMode == mode,
+                    onSelect: () =>
+                        unawaited(controller.setDecodeMode(mode)),
+                  ),
+              ],
+            ),
+            Padding(
+              padding: const EdgeInsets.only(
+                left: 180,
+                top: 2,
+                bottom: 4,
+                right: 14,
+              ),
+              child: Text(
+                l10n.decodeModeHint,
+                style: TextStyle(
+                  fontSize: RedfruitTokens.tvBodySmall,
+                  fontWeight: FontWeight.w400,
+                  color: tokens.labelTertiary,
+                ),
+              ),
+            ),
+            _Divider(),
+          ],
           _ChipRow(
             label: l10n.playerQuality,
             children: <Widget>[
@@ -617,6 +673,26 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         return l10n.glassFrosted;
       case GlassFidelity.highContrast:
         return l10n.glassHighContrast;
+    }
+  }
+
+  String _backendLabel(AppLocalizations l10n, PlayerBackend backend) {
+    switch (backend) {
+      case PlayerBackend.exo:
+        return l10n.playerBackendExo;
+      case PlayerBackend.mpv:
+        return l10n.playerBackendMpv;
+    }
+  }
+
+  String _decodeLabel(AppLocalizations l10n, DecodeMode mode) {
+    switch (mode) {
+      case DecodeMode.auto:
+        return l10n.decodeModeAuto;
+      case DecodeMode.hardware:
+        return l10n.decodeModeHardware;
+      case DecodeMode.software:
+        return l10n.decodeModeSoftware;
     }
   }
 

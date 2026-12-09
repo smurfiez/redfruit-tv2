@@ -4,6 +4,8 @@
 
 import 'dart:async';
 
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -508,6 +510,52 @@ class _PlayerDrawerState extends ConsumerState<PlayerDrawer> {
         labelBuilder: (AspectMode value) => value.name.toUpperCase(),
         onSelected: widget.viewModel.setAspect,
       ),
+      if (defaultTargetPlatform != TargetPlatform.iOS) ...<Widget>[
+        const SizedBox(height: 18),
+        _PillGroup<PlayerBackend>(
+          keyPrefix: 'player-backend',
+          label: l10n.settingsPlayerBackend,
+          tokens: tokens,
+          value: settings.playerBackend,
+          options: PlayerBackend.values,
+          labelBuilder: (PlayerBackend value) => switch (value) {
+            PlayerBackend.exo => l10n.playerBackendExo,
+            PlayerBackend.mpv => l10n.playerBackendMpv,
+          },
+          keyBuilder: (PlayerBackend value) => value.name,
+          onSelected: (PlayerBackend value) =>
+              unawaited(widget.viewModel.setPlayerBackend(value)),
+        ),
+        const SizedBox(height: 18),
+        _PillGroup<DecodeMode>(
+          keyPrefix: 'player-decode-mode',
+          label: l10n.settingsDecodeMode,
+          tokens: tokens,
+          value: settings.decodeMode,
+          options: DecodeMode.values,
+          labelBuilder: (DecodeMode value) => switch (value) {
+            DecodeMode.auto => l10n.decodeModeAuto,
+            DecodeMode.hardware => l10n.decodeModeHardware,
+            DecodeMode.software => l10n.decodeModeSoftware,
+          },
+          keyBuilder: (DecodeMode value) => value.name,
+          onSelected: (DecodeMode value) =>
+              unawaited(widget.viewModel.setDecodeMode(value)),
+        ),
+        if (state.snapshot.decoderName != null &&
+            state.snapshot.decoderName!.isNotEmpty) ...<Widget>[
+          const SizedBox(height: 10),
+          Text(
+            '${l10n.playerActiveDecoder}: ${state.snapshot.decoderName!}',
+            key: const ValueKey<String>('player-active-decoder'),
+            style: TextStyle(
+              fontSize: RedfruitTokens.tvBodySmall,
+              fontWeight: FontWeight.w400,
+              color: tokens.labelTertiary,
+            ),
+          ),
+        ],
+      ],
       const SizedBox(height: 18),
       _ToggleRow(
         key: const ValueKey<String>('player-toggle-downgrade'),

@@ -79,7 +79,10 @@ class _ExoSurfaceState {
 /// `com.redfruit.tv2/exo_player/events`, and video frames render via
 /// Flutter's `Texture` widget backed by `TextureRegistry.SurfaceTextureEntry`.
 class ExoPlayerController implements PlayerController {
-  ExoPlayerController();
+  // The public parameter name `decodeMode` is part of the locked Wave 0
+  // contract, so it cannot become the initializing formal `this._decodeMode`.
+  ExoPlayerController({DecodeMode decodeMode = DecodeMode.auto})
+      : _decodeMode = decodeMode; // ignore: prefer_initializing_formals
 
   static const String methodChannelName = 'com.redfruit.tv2/exo_player';
   static const String eventChannelName = 'com.redfruit.tv2/exo_player/events';
@@ -88,9 +91,10 @@ class ExoPlayerController implements PlayerController {
   static const EventChannel _events = EventChannel(eventChannelName);
   final StreamController<PlayerSnapshot> _snapshots =
       StreamController<PlayerSnapshot>.broadcast();
-  final ValueNotifier<_ExoSurfaceState> _surface =
-      ValueNotifier<_ExoSurfaceState>(const _ExoSurfaceState());
+  final SafeValueNotifier<_ExoSurfaceState> _surface =
+      SafeValueNotifier<_ExoSurfaceState>(const _ExoSurfaceState());
 
+  DecodeMode _decodeMode;
   StreamSubscription<Object?>? _subscription;
   PlayerSnapshot _current = const PlayerSnapshot(state: PlayerLifecycle.idle);
   bool _disposed = false;
@@ -236,6 +240,7 @@ class ExoPlayerController implements PlayerController {
       'autoPlay': autoPlay,
       'rotation': _surface.value.rotationDegrees,
       'aspect': _surface.value.aspect.name,
+      'decodeMode': _decodeMode.name,
     });
     if (textureId != null) {
       _updateSurface(textureId: textureId.toInt());
@@ -271,6 +276,20 @@ class ExoPlayerController implements PlayerController {
   Future<void> setAspectMode(AspectMode mode) async {
     _updateSurface(aspect: mode);
     await _invoke<void>('setAspect', <String, Object?>{'aspect': mode.name});
+  }
+
+  @override
+  Future<void> setDecodeMode(DecodeMode mode, {bool reopen = true}) async {
+    _decodeMode = mode;
+    if (_current.isActive || _current.state == PlayerLifecycle.loading) {
+      // The native side rebuilds the ExoPlayer: the reused SurfaceTexture still
+      // holds the old decoder's last buffer until the new one renders.
+      _updateSurface(hasFirstFrame: false);
+    }
+    await _invoke<void>('setDecodeMode', <String, Object?>{
+      'mode': mode.name,
+      'reopen': reopen,
+    });
   }
 
   @override
@@ -335,6 +354,6 @@ class ExoPlayerController implements PlayerController {
     await _subscription?.cancel();
     _subscription = null;
     await _snapshots.close();
-    _surface.dispose();
+    _surface.disposeSafely();
   }
 }

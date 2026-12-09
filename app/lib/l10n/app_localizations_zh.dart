@@ -570,4 +570,31 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get mobilePlayerHideControls => '隐藏控制栏';
+
+  @override
+  String get settingsPlayerBackend => '播放器内核';
+
+  @override
+  String get playerBackendExo => 'ExoPlayer';
+
+  @override
+  String get playerBackendMpv => 'MPV';
+
+  @override
+  String get settingsDecodeMode => '视频解码';
+
+  @override
+  String get decodeModeAuto => '自动';
+
+  @override
+  String get decodeModeHardware => '硬解';
+
+  @override
+  String get decodeModeSoftware => '软解';
+
+  @override
+  String get decodeModeHint => '自动模式优先硬解，失败时自动回退软解。';
+
+  @override
+  String get playerActiveDecoder => '当前解码器';
 }

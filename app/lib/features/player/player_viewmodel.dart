@@ -17,6 +17,7 @@ import '../../core/codec_probe.dart';
 import '../../core/rf_log.dart';
 import '../../core/focus/remote_key_handler.dart';
 import '../../core/player/player_controller.dart';
+import '../../core/player/switchable_player_controller.dart';
 import '../../data/database.dart';
 import '../../data/settings_store.dart' as store;
 
@@ -420,7 +421,11 @@ class PlayerViewModel extends ChangeNotifier {
     final oldToken = _streamToken;
     final probe = await _probe();
     if (_disposed || generation != _streamGeneration) return;
-    _supportsHevc = probe.supportsHevc;
+    _supportsHevc = effectiveSupportsHevc(
+      probe: probe,
+      backend: _settings.playerBackend,
+      decodeMode: _settings.decodeMode,
+    );
     _state = _state.copyWith(codecLabel: _supportsHevc ? 'HEVC' : 'AVC');
     _notify();
     final startProxyWatch = Stopwatch()..start();
@@ -1085,6 +1090,75 @@ class PlayerViewModel extends ChangeNotifier {
     _prewarmTimer = null;
     unawaited(_cancelPreload());
     _retried = true;
+    await _startStream(startAt: position, autoPlay: wasPlaying);
+  }
+
+  /// Applies a new Android playback backend from the player drawer.
+  Future<void> setPlayerBackend(PlayerBackend backend) =>
+      _applyPlaybackConfig(backend: backend, decodeMode: _settings.decodeMode);
+
+  /// Applies a new Android decoder path from the player drawer.
+  Future<void> setDecodeMode(DecodeMode mode) =>
+      _applyPlaybackConfig(backend: _settings.playerBackend, decodeMode: mode);
+
+  /// Persists the backend/decoder choice, switches the live player and, when
+  /// the effective HEVC capability flips, renegotiates the proxied stream.
+  Future<void> _applyPlaybackConfig({
+    required PlayerBackend backend,
+    required DecodeMode decodeMode,
+  }) async {
+    final previous = _settings;
+    if (previous.playerBackend == backend &&
+        previous.decodeMode == decodeMode) {
+      return;
+    }
+    final oldHevc = _supportsHevc;
+    final probe = _probeResult;
+    final newHevc = probe == null
+        ? oldHevc
+        : effectiveSupportsHevc(
+            probe: probe,
+            backend: backend,
+            decodeMode: decodeMode,
+          );
+    final position = _state.snapshot.position;
+    final wasPlaying =
+        _state.snapshot.state == PlayerLifecycle.playing ||
+        _state.snapshot.state == PlayerLifecycle.buffering ||
+        _state.snapshot.state == PlayerLifecycle.loading;
+    final bool codecChanged = newHevc != oldHevc && _streamToken != null;
+
+    settings = previous.copyWith(
+      playerBackend: backend,
+      decodeMode: decodeMode,
+    );
+    // Configure the live player before persisting settings: SettingsController
+    // notifies `ref.listen(settingsProvider)` in `player_factory.dart`
+    // synchronously, so configuring first makes that listener's `configure`
+    // call an idempotent no-op instead of reopening the stale stream.
+    final controller = player;
+    if (controller is SwitchablePlayerController) {
+      await controller.configure(
+        backend: backend,
+        decodeMode: decodeMode,
+        reopenIfActive: !codecChanged,
+      );
+    } else if (previous.decodeMode != decodeMode) {
+      await controller.setDecodeMode(decodeMode, reopen: !codecChanged);
+    }
+    await persistSettings(
+      (store.AppSettings current) => current.copyWith(
+        playerBackend: backend,
+        decodeMode: decodeMode,
+      ),
+    );
+    if (!codecChanged) return;
+    // The negotiated stream was resolved for the old decoder, so the next
+    // episode preload is stale too.
+    _prewarmed = false;
+    _prewarmTimer?.cancel();
+    _prewarmTimer = null;
+    unawaited(_cancelPreload());
     await _startStream(startAt: position, autoPlay: wasPlaying);
   }
 

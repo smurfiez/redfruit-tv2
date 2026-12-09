@@ -157,6 +157,64 @@ class _MobileSettingsScreenState extends ConsumerState<MobileSettingsScreen> {
     );
   }
 
+  Future<void> _pickPlayerBackend() async {
+    final l10n = AppLocalizations.of(context);
+    final settings = ref.read(settingsProvider);
+    await showMobileSheet<void>(
+      context: context,
+      title: l10n.settingsPlayerBackend,
+      initialSize: 0.44,
+      builder: (BuildContext sheetContext, ScrollController controller) =>
+          _OptionSheet(
+            controller: controller,
+            options: <_SheetOption>[
+              for (final PlayerBackend backend in PlayerBackend.values)
+                _SheetOption(
+                  key: 'mobile-settings-backend-${backend.name}',
+                  label: _backendLabel(l10n, backend),
+                  selected: settings.playerBackend == backend,
+                  onTap: () {
+                    Navigator.of(sheetContext).pop();
+                    unawaited(
+                      ref
+                          .read(settingsProvider.notifier)
+                          .setPlayerBackend(backend),
+                    );
+                  },
+                ),
+            ],
+          ),
+    );
+  }
+
+  Future<void> _pickDecodeMode() async {
+    final l10n = AppLocalizations.of(context);
+    final settings = ref.read(settingsProvider);
+    await showMobileSheet<void>(
+      context: context,
+      title: l10n.settingsDecodeMode,
+      initialSize: 0.48,
+      builder: (BuildContext sheetContext, ScrollController controller) =>
+          _OptionSheet(
+            controller: controller,
+            options: <_SheetOption>[
+              for (final DecodeMode mode in DecodeMode.values)
+                _SheetOption(
+                  key: 'mobile-settings-decode-${mode.name}',
+                  label: _decodeLabel(l10n, mode),
+                  selected: settings.decodeMode == mode,
+                  onTap: () {
+                    Navigator.of(sheetContext).pop();
+                    unawaited(
+                      ref.read(settingsProvider.notifier).setDecodeMode(mode),
+                    );
+                  },
+                ),
+            ],
+          ),
+    );
+  }
+
   // ---------------------------------------------------------------------------
   // Build
   // ---------------------------------------------------------------------------
@@ -431,6 +489,24 @@ class _MobileSettingsScreenState extends ConsumerState<MobileSettingsScreen> {
             (AppSettings s) => s.copyWith(persistentProgressStrip: value),
           ),
         ),
+        if (defaultTargetPlatform != TargetPlatform.iOS) ...<Widget>[
+          _RowDivider(tokens: tokens),
+          _ValueRow(
+            rowKey: const ValueKey<String>('mobile-settings-player-backend'),
+            label: l10n.settingsPlayerBackend,
+            value: _backendLabel(l10n, settings.playerBackend),
+            tokens: tokens,
+            onTap: () => unawaited(_pickPlayerBackend()),
+          ),
+          _RowDivider(tokens: tokens),
+          _ValueRow(
+            rowKey: const ValueKey<String>('mobile-settings-decode-mode'),
+            label: l10n.settingsDecodeMode,
+            value: _decodeLabel(l10n, settings.decodeMode),
+            tokens: tokens,
+            onTap: () => unawaited(_pickDecodeMode()),
+          ),
+        ],
       ],
     );
   }
@@ -630,6 +706,7 @@ class _MobileSettingsScreenState extends ConsumerState<MobileSettingsScreen> {
   // ---------------------------------------------------------------------------
 
   Widget _diagnosticsSection(RedfruitTokens tokens, AppLocalizations l10n) {
+    final settings = ref.watch(settingsProvider);
     final probe = _probe;
     final isIos = defaultTargetPlatform == TargetPlatform.iOS;
     final osValue = isIos
@@ -662,9 +739,11 @@ class _MobileSettingsScreenState extends ConsumerState<MobileSettingsScreen> {
         _RowDivider(tokens: tokens),
         _ValueRow(
           label: l10n.diagnosticsPlayerBackend,
-          value: probe == null || probe.playerBackend.isEmpty
-              ? l10n.diagnosticsNotDetected
-              : probe.playerBackend,
+          value: !isIos
+              ? '${settings.playerBackend == PlayerBackend.mpv ? "libmpv" : "Media3 ExoPlayer"} · ${_decodeLabel(l10n, settings.decodeMode)}'
+              : (probe == null || probe.playerBackend.isEmpty
+                    ? l10n.diagnosticsNotDetected
+                    : probe.playerBackend),
           tokens: tokens,
         ),
         _RowDivider(tokens: tokens),
@@ -775,6 +854,26 @@ class _MobileSettingsScreenState extends ConsumerState<MobileSettingsScreen> {
         return l10n.themeForest;
       case AppThemePreset.deepSea:
         return l10n.themeDeepSea;
+    }
+  }
+
+  String _backendLabel(AppLocalizations l10n, PlayerBackend backend) {
+    switch (backend) {
+      case PlayerBackend.exo:
+        return l10n.playerBackendExo;
+      case PlayerBackend.mpv:
+        return l10n.playerBackendMpv;
+    }
+  }
+
+  String _decodeLabel(AppLocalizations l10n, DecodeMode mode) {
+    switch (mode) {
+      case DecodeMode.auto:
+        return l10n.decodeModeAuto;
+      case DecodeMode.hardware:
+        return l10n.decodeModeHardware;
+      case DecodeMode.software:
+        return l10n.decodeModeSoftware;
     }
   }
 

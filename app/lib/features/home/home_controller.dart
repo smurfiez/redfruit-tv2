@@ -625,7 +625,11 @@ class HomeController extends StateNotifier<HomeState> {
       await _bridge.preloadStreamsProxy(
         videoIds: videoIds,
         maxQuality: settings.defaultQuality,
-        supportsHevc: probe.supportsHevc,
+        supportsHevc: effectiveSupportsHevc(
+          probe: probe,
+          backend: settings.playerBackend,
+          decodeMode: settings.decodeMode,
+        ),
         maxHeight: previewMaxHeight,
       );
     } catch (_) {
@@ -670,7 +674,11 @@ class HomeController extends StateNotifier<HomeState> {
       stream = await _bridge.startStreamProxy(
         videoId: videoId,
         maxQuality: settings.defaultQuality,
-        supportsHevc: probe.supportsHevc,
+        supportsHevc: effectiveSupportsHevc(
+          probe: probe,
+          backend: settings.playerBackend,
+          decodeMode: settings.decodeMode,
+        ),
         maxHeight: previewMaxHeight,
       );
     } catch (_) {
@@ -759,7 +767,11 @@ class HomeController extends StateNotifier<HomeState> {
       stream = await _bridge.startStreamProxy(
         videoId: nextEpisode.id,
         maxQuality: settings.defaultQuality,
-        supportsHevc: probe.supportsHevc,
+        supportsHevc: effectiveSupportsHevc(
+          probe: probe,
+          backend: settings.playerBackend,
+          decodeMode: settings.decodeMode,
+        ),
         maxHeight: previewMaxHeight,
       );
     } catch (_) {

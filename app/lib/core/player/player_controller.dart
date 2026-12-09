@@ -19,6 +19,15 @@ enum PlayerLifecycle {
 /// Picture fitting modes, mirrored by the settings store.
 enum AspectMode { fit, zoom, fill }
 
+/// Which native playback engine is active on Android.
+enum PlayerBackend { exo, mpv }
+
+/// How the video decoder is chosen on Android.
+///
+/// `auto` prefers hardware and falls back to software; `hardware` and
+/// `software` force one path. iOS ignores this and always uses AVPlayer.
+enum DecodeMode { auto, hardware, software }
+
 /// One immutable playback snapshot.
 @immutable
 class PlayerSnapshot {
@@ -167,6 +176,27 @@ abstract class PlayerController {
   /// `0`, `90`, `180` or `270`.
   Future<void> setRotationDegrees(int degrees);
   Future<void> setAspectMode(AspectMode mode);
+
+  /// Reconfigures the decoder path (Android backends only; iOS is a no-op).
+  Future<void> setDecodeMode(DecodeMode mode, {bool reopen = true});
   Widget buildVideoSurface(BuildContext context);
   Future<void> dispose();
+}
+
+/// [ValueNotifier] that defers [dispose] past the current frame when widgets
+/// are still listening during a backend hot-swap.
+class SafeValueNotifier<T> extends ValueNotifier<T> {
+  SafeValueNotifier(super.value);
+
+  /// Disposes immediately when unobserved, or post-frame once unmounting
+  /// listeners have detached.
+  void disposeSafely() {
+    if (hasListeners) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!hasListeners) dispose();
+      });
+    } else {
+      dispose();
+    }
+  }
 }

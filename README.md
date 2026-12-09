@@ -97,8 +97,9 @@ app. Signing out leaves local favorites and watch history untouched.
 
 Redfruit TV2 is an unofficial, educational client for watching short dramas on
 Android TV. The interface is Flutter; protocol, signing, and stream resolution
-live in a Rust engine. Playback uses Media3/ExoPlayer with an mpv fallback for
-older devices, and the phone layout doubles as a LAN remote.
+live in a Rust engine. Playback ships with two engines — Media3/ExoPlayer and
+libmpv (MPV) — both bundled in each APK and selectable at runtime in
+Settings, each with Auto / Hardware / Software video decoding; the phone layout doubles as a LAN remote.
 
 It targets Android 7.0 (API 24) boxes and ships separate 32-bit and 64-bit APKs.
 It is not affiliated with or endorsed by the service it talks to; see
@@ -115,6 +116,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 cd app                                # Flutter checks
 flutter gen-l10n && flutter analyze && flutter test
 
-# Verified Android 7 release APKs (32-bit + 64-bit)
-bash scripts/build_android.sh --flavor exo --abi all
+# Verified Android 7 release APKs (32-bit + 64-bit); ExoPlayer and MPV are
+# both bundled in each APK and selectable in Settings.
+bash scripts/build_android.sh --abi all
 ```

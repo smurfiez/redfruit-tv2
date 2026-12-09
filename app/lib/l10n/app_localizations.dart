@@ -1183,6 +1183,60 @@ abstract class AppLocalizations {
   /// In zh, this message translates to:
   /// **'隐藏控制栏'**
   String get mobilePlayerHideControls;
+
+  /// No description provided for @settingsPlayerBackend.
+  ///
+  /// In zh, this message translates to:
+  /// **'播放器内核'**
+  String get settingsPlayerBackend;
+
+  /// No description provided for @playerBackendExo.
+  ///
+  /// In zh, this message translates to:
+  /// **'ExoPlayer'**
+  String get playerBackendExo;
+
+  /// No description provided for @playerBackendMpv.
+  ///
+  /// In zh, this message translates to:
+  /// **'MPV'**
+  String get playerBackendMpv;
+
+  /// No description provided for @settingsDecodeMode.
+  ///
+  /// In zh, this message translates to:
+  /// **'视频解码'**
+  String get settingsDecodeMode;
+
+  /// No description provided for @decodeModeAuto.
+  ///
+  /// In zh, this message translates to:
+  /// **'自动'**
+  String get decodeModeAuto;
+
+  /// No description provided for @decodeModeHardware.
+  ///
+  /// In zh, this message translates to:
+  /// **'硬解'**
+  String get decodeModeHardware;
+
+  /// No description provided for @decodeModeSoftware.
+  ///
+  /// In zh, this message translates to:
+  /// **'软解'**
+  String get decodeModeSoftware;
+
+  /// No description provided for @decodeModeHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'自动模式优先硬解，失败时自动回退软解。'**
+  String get decodeModeHint;
+
+  /// No description provided for @playerActiveDecoder.
+  ///
+  /// In zh, this message translates to:
+  /// **'当前解码器'**
+  String get playerActiveDecoder;
 }
 
 class _AppLocalizationsDelegate

@@ -30,6 +30,9 @@ class FakePlayerController
   final List<double> speeds = <double>[];
   final List<int> rotations = <int>[];
   final List<AspectMode> aspectModes = <AspectMode>[];
+  final List<DecodeMode> decodeModes = <DecodeMode>[];
+  final List<({DecodeMode mode, bool reopen})> decodeModeCalls =
+      <({DecodeMode mode, bool reopen})>[];
   int pauseCount = 0;
   int disposeCount = 0;
 
@@ -104,6 +107,12 @@ class FakePlayerController
 
   @override
   Future<void> setAspectMode(AspectMode mode) async => aspectModes.add(mode);
+
+  @override
+  Future<void> setDecodeMode(DecodeMode mode, {bool reopen = true}) async {
+    decodeModes.add(mode);
+    decodeModeCalls.add((mode: mode, reopen: reopen));
+  }
 
   @override
   Future<void> setMuted(bool value) async => muted = value;

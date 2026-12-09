@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Phone fullscreen player: gestures, sheets, PiP and remote transport.
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:redfruit_tv/core/form_factor.dart';
@@ -74,6 +75,37 @@ Future<void> _tapPicture(
 Future<void> _showHud(WidgetTester tester) async {
   await _tapPicture(tester);
   expect(_hudOpacity(tester), 1);
+}
+
+/// Forces a target platform for one test and restores it afterwards.
+void _forceTargetPlatform(TargetPlatform platform) {
+  debugDefaultTargetPlatformOverride = platform;
+  addTearDown(() => debugDefaultTargetPlatformOverride = null);
+}
+
+/// Drags the settings sheet up until [finder] is built, then reveals it.
+///
+/// Bottom-of-sheet pills sit beyond the ListView cache, so a bare
+/// `ensureVisible` cannot see them until the sheet has scrolled.
+Future<void> _scrollSheetUntilVisible(
+  WidgetTester tester,
+  Finder finder,
+) async {
+  for (var attempt = 0; attempt < 20; attempt++) {
+    if (finder.evaluate().isNotEmpty) break;
+    await tester.drag(find.byType(ListView).first, const Offset(0, -320));
+    await tester.pumpAndSettle();
+  }
+  await tester.ensureVisible(finder);
+  await tester.pumpAndSettle();
+}
+
+/// Scrolls the settings sheet to [key], then taps it.
+Future<void> _tapSheetPill(WidgetTester tester, String key) async {
+  final finder = find.byKey(ValueKey<String>(key));
+  await _scrollSheetUntilVisible(tester, finder);
+  await tester.tap(finder);
+  await tester.pumpAndSettle();
 }
 
 /// Taps a quick-sheet pill, scrolling the (narrow-screen) strip if needed.
@@ -369,5 +401,103 @@ void main() {
     final preload = harness.bridge.callsTo('preload_streams_proxy').single;
     expect(preload.args['videoIds'], <String>['s1-e2']);
     expect(preload.args['maxHeight'], 1080);
+  });
+
+  testWidgets('settings sheet shows backend and decode mode on Android', (
+    WidgetTester tester,
+  ) async {
+    _forceTargetPlatform(TargetPlatform.android);
+    final harness = await _pumpPlayer(tester);
+    _emitPlaying(harness);
+    harness.player.emit(
+      const PlayerSnapshot(
+        state: PlayerLifecycle.playing,
+        position: Duration(seconds: 30),
+        duration: Duration(seconds: 60),
+        videoSize: Size(1920, 1080),
+        decoderName: 'c2.android.hevc.decoder',
+      ),
+    );
+    await tester.pumpAndSettle();
+    await _showHud(tester);
+
+    await _tapPill(tester, 'mobile-player-speed-btn');
+
+    // Backend first: with the fake probe MPV keeps HEVC capable, so no
+    // stream restart races the decode-mode tap that follows.
+    await _tapSheetPill(tester, 'mobile-player-backend-chip-mpv');
+    expect(
+      harness.container.read(store.settingsProvider).playerBackend,
+      store.PlayerBackend.mpv,
+    );
+
+    await _tapSheetPill(tester, 'mobile-player-decode-chip-software');
+    expect(
+      harness.container.read(store.settingsProvider).decodeMode,
+      store.DecodeMode.software,
+    );
+    expect(harness.player.decodeModes, contains(store.DecodeMode.software));
+
+    final caption = find.byKey(
+      const ValueKey<String>('mobile-player-active-decoder'),
+    );
+    await _scrollSheetUntilVisible(tester, caption);
+    expect(caption, findsOneWidget);
+    expect(
+      find.text('Active Decoder: c2.android.hevc.decoder'),
+      findsOneWidget,
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('settings sheet hides backend and decode mode on iOS', (
+    WidgetTester tester,
+  ) async {
+    _forceTargetPlatform(TargetPlatform.iOS);
+    final harness = await _pumpPlayer(tester);
+    _emitPlaying(harness);
+    await tester.pumpAndSettle();
+    await _showHud(tester);
+
+    await _tapPill(tester, 'mobile-player-speed-btn');
+
+    // Scroll to the last section so the whole sheet has been built.
+    final sleepChip = find.byKey(
+      const ValueKey<String>('mobile-player-sleep-chip-off'),
+    );
+    await _scrollSheetUntilVisible(tester, sleepChip);
+
+    // Drag past the last section too, so anything below the sleep timer
+    // would have been built by now if it existed.
+    for (var attempt = 0; attempt < 3; attempt++) {
+      await tester.drag(find.byType(ListView).first, const Offset(0, -320));
+      await tester.pumpAndSettle();
+    }
+
+    expect(
+      find.byKey(const ValueKey<String>('mobile-player-backend-chip-exo')),
+      findsNothing,
+    );
+    expect(
+      find.byKey(const ValueKey<String>('mobile-player-backend-chip-mpv')),
+      findsNothing,
+    );
+    expect(
+      find.byKey(const ValueKey<String>('mobile-player-decode-chip-auto')),
+      findsNothing,
+    );
+    expect(
+      find.byKey(const ValueKey<String>('mobile-player-decode-chip-software')),
+      findsNothing,
+    );
+    expect(
+      find.byKey(const ValueKey<String>('mobile-player-active-decoder')),
+      findsNothing,
+    );
+    expect(
+      harness.container.read(store.settingsProvider).playerBackend,
+      store.PlayerBackend.exo,
+    );
+    expect(tester.takeException(), isNull);
   });
 }

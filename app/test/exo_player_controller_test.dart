@@ -472,4 +472,84 @@ void main() {
       expect(find.byType(Texture), findsOneWidget);
     },
   );
+
+  testWidgets('open_forwards_configured_decode_mode', (
+    WidgetTester tester,
+  ) async {
+    final calls = <MethodCall>[];
+    installChannelMocks(returnedTextureId: 5, recordedCalls: calls);
+
+    final controller = ExoPlayerController(decodeMode: DecodeMode.software);
+    addTearDown(controller.dispose);
+
+    await controller.open('http://127.0.0.1:9000/stream.mp4');
+
+    final open = calls.singleWhere((c) => c.method == 'open');
+    expect((open.arguments as Map<Object?, Object?>)['decodeMode'], 'software');
+  });
+
+  testWidgets(
+    'set_decode_mode_reconfigures_decoder_and_hides_stale_frame',
+    (WidgetTester tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      final calls = <MethodCall>[];
+      installChannelMocks(returnedTextureId: 12, recordedCalls: calls);
+
+      final controller = ExoPlayerController();
+      addTearDown(() async {
+        debugDefaultTargetPlatformOverride = null;
+        await controller.dispose();
+      });
+
+      await tester.pumpWidget(
+        Directionality(
+          textDirection: TextDirection.ltr,
+          child: SizedBox(
+            width: 1280,
+            height: 720,
+            child: Builder(builder: controller.buildVideoSurface),
+          ),
+        ),
+      );
+
+      await controller.open('http://127.0.0.1:9000/ep1.mp4');
+      await tester.pump();
+      await emitPlatformEvent(<String, Object?>{
+        'state': 'playing',
+        'positionMs': 500,
+        'durationMs': 60000,
+        'bufferedMs': 5000,
+        'width': 1920,
+        'height': 1080,
+        'pixelRatio': 1.0,
+        'textureId': 12,
+        'hasFirstFrame': true,
+      });
+      await tester.pump();
+      expect(find.byType(Texture), findsOneWidget);
+
+      await controller.setDecodeMode(DecodeMode.software);
+      await tester.pump();
+
+      final call = calls.singleWhere((c) => c.method == 'setDecodeMode');
+      expect(call.arguments, <String, Object?>{
+        'mode': 'software',
+        'reopen': true,
+      });
+      // The decoder is rebuilt natively: the old frame is stale until the new
+      // decoder renders, so the Texture must be hidden again.
+      expect(find.byType(Texture), findsNothing);
+
+      await controller.setDecodeMode(DecodeMode.hardware, reopen: false);
+      await tester.pump();
+
+      final setDecodeCalls =
+          calls.where((c) => c.method == 'setDecodeMode').toList();
+      expect(setDecodeCalls, hasLength(2));
+      expect(setDecodeCalls.last.arguments, <String, Object?>{
+        'mode': 'hardware',
+        'reopen': false,
+      });
+    },
+  );
 }

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Settings: theme, glass, quality and language apply live and persist.
 
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, debugDefaultTargetPlatformOverride;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -125,7 +127,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('API 24'), findsOneWidget);
       expect(find.text('armeabi-v7a'), findsOneWidget);
-      expect(find.text('Media3 ExoPlayer'), findsOneWidget);
+      expect(find.text('Media3 ExoPlayer (Auto)'), findsOneWidget);
       expect(find.text('OMX.MTK.VIDEO.DECODER.HEVC'), findsOneWidget);
       expect(find.text('fake-device'), findsOneWidget);
 
@@ -257,6 +259,81 @@ void main() {
       await tester.pumpAndSettle();
       expect(h.container.read(settingsProvider).searchUseSystemIme, isFalse);
       expect(h.settingsStore.load().searchUseSystemIme, isFalse);
+
+      await h.show(tester, const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
+    'settings_player_backend_and_decode_mode_persist_and_show_in_diagnostics',
+    (WidgetTester tester) async {
+      final h = TestHarness();
+      await h.pump(tester, const SettingsScreen());
+
+      await tester.tap(
+        find.byKey(const ValueKey<String>('settings-section-playback')),
+      );
+      await tester.pumpAndSettle();
+
+      final Finder mpv = find.byKey(
+        const ValueKey<String>('settings-player-backend-mpv'),
+      );
+      expect(mpv, findsOneWidget);
+      await tester.ensureVisible(mpv);
+      await tester.pumpAndSettle();
+      await tester.tap(mpv);
+      await tester.pumpAndSettle();
+      expect(
+        h.container.read(settingsProvider).playerBackend,
+        PlayerBackend.mpv,
+      );
+      expect(h.settingsStore.load().playerBackend, PlayerBackend.mpv);
+
+      final Finder software = find.byKey(
+        const ValueKey<String>('settings-decode-mode-software'),
+      );
+      expect(software, findsOneWidget);
+      await tester.ensureVisible(software);
+      await tester.pumpAndSettle();
+      await tester.tap(software);
+      await tester.pumpAndSettle();
+      expect(
+        h.container.read(settingsProvider).decodeMode,
+        DecodeMode.software,
+      );
+      expect(h.settingsStore.load().decodeMode, DecodeMode.software);
+
+      await tester.tap(
+        find.byKey(const ValueKey<String>('settings-section-diagnostics')),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('libmpv (Software)'), findsOneWidget);
+
+      await h.show(tester, const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
+    'settings_player_backend_and_decode_mode_hidden_on_ios',
+    (WidgetTester tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      final h = TestHarness();
+      await h.pump(tester, const SettingsScreen());
+
+      await tester.tap(
+        find.byKey(const ValueKey<String>('settings-section-playback')),
+      );
+      await tester.pumpAndSettle();
+
+      expect(
+        find.byKey(const ValueKey<String>('settings-player-backend-exo')),
+        findsNothing,
+      );
+      expect(
+        find.byKey(const ValueKey<String>('settings-decode-mode-auto')),
+        findsNothing,
+      );
 
       await h.show(tester, const SizedBox.shrink());
     },

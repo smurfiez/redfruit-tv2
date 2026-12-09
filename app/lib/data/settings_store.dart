@@ -7,6 +7,9 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../design/liquid_glass.dart';
 import '../design/theme_tokens.dart';
+import '../core/player/player_controller.dart' show PlayerBackend, DecodeMode;
+
+export '../core/player/player_controller.dart' show PlayerBackend, DecodeMode;
 
 /// Player picture fitting modes.
 enum AspectMode { fit, zoom, fill }
@@ -34,6 +37,8 @@ class AppSettings {
     this.danmakuMaxLanes = 4,
     this.searchUseSystemIme = false,
     this.showFpsCounter = false,
+    this.playerBackend = PlayerBackend.exo,
+    this.decodeMode = DecodeMode.auto,
   });
 
   final AppThemePreset themePreset;
@@ -64,6 +69,12 @@ class AppSettings {
   /// Overlay a live rendered-FPS badge on the player and Home preview.
   final bool showFpsCounter;
 
+  /// Android playback engine (`exo` / `mpv`); ignored on iOS.
+  final PlayerBackend playerBackend;
+
+  /// Android decoder path (`auto` / `hardware` / `software`); ignored on iOS.
+  final DecodeMode decodeMode;
+
   AppSettings copyWith({
     AppThemePreset? themePreset,
     GlassFidelity? glassFidelity,
@@ -85,6 +96,8 @@ class AppSettings {
     int? danmakuMaxLanes,
     bool? searchUseSystemIme,
     bool? showFpsCounter,
+    PlayerBackend? playerBackend,
+    DecodeMode? decodeMode,
   }) {
     return AppSettings(
       themePreset: themePreset ?? this.themePreset,
@@ -109,6 +122,8 @@ class AppSettings {
       danmakuMaxLanes: danmakuMaxLanes ?? this.danmakuMaxLanes,
       searchUseSystemIme: searchUseSystemIme ?? this.searchUseSystemIme,
       showFpsCounter: showFpsCounter ?? this.showFpsCounter,
+      playerBackend: playerBackend ?? this.playerBackend,
+      decodeMode: decodeMode ?? this.decodeMode,
     );
   }
 
@@ -134,7 +149,9 @@ class AppSettings {
         other.danmakuFontScale == danmakuFontScale &&
         other.danmakuMaxLanes == danmakuMaxLanes &&
         other.searchUseSystemIme == searchUseSystemIme &&
-        other.showFpsCounter == showFpsCounter;
+        other.showFpsCounter == showFpsCounter &&
+        other.playerBackend == playerBackend &&
+        other.decodeMode == decodeMode;
   }
 
   @override
@@ -158,6 +175,8 @@ class AppSettings {
     danmakuMaxLanes,
     searchUseSystemIme,
     showFpsCounter,
+    playerBackend,
+    decodeMode,
   ]);
 }
 
@@ -185,6 +204,8 @@ abstract class SettingsPersistence {
   static const String danmakuLanesKey = 'danmaku_max_lanes';
   static const String searchUseSystemImeKey = 'search_use_system_ime';
   static const String showFpsCounterKey = 'show_fps_counter';
+  static const String playerBackendKey = 'player_backend';
+  static const String decodeModeKey = 'decode_mode';
 }
 
 /// SharedPreferences-backed persistence used by the app.
@@ -359,6 +380,16 @@ class SettingsStore {
         _persistence.get(SettingsPersistence.showFpsCounterKey),
         defaults.showFpsCounter,
       ),
+      playerBackend: _enumByName(
+        PlayerBackend.values,
+        _persistence.get(SettingsPersistence.playerBackendKey),
+        defaults.playerBackend,
+      ),
+      decodeMode: _enumByName(
+        DecodeMode.values,
+        _persistence.get(SettingsPersistence.decodeModeKey),
+        defaults.decodeMode,
+      ),
     );
   }
 
@@ -433,6 +464,14 @@ class SettingsStore {
       SettingsPersistence.showFpsCounterKey,
       settings.showFpsCounter,
     );
+    await _persistence.set(
+      SettingsPersistence.playerBackendKey,
+      settings.playerBackend.name,
+    );
+    await _persistence.set(
+      SettingsPersistence.decodeModeKey,
+      settings.decodeMode.name,
+    );
   }
 
   static bool _bool(Object? raw, bool fallback) => raw is bool ? raw : fallback;
@@ -494,6 +533,12 @@ class SettingsController extends StateNotifier<AppSettings> {
         ? s.copyWith(clearLocaleOverride: true)
         : s.copyWith(localeOverride: locale),
   );
+
+  Future<void> setPlayerBackend(PlayerBackend backend) =>
+      update((s) => s.copyWith(playerBackend: backend));
+
+  Future<void> setDecodeMode(DecodeMode mode) =>
+      update((s) => s.copyWith(decodeMode: mode));
 }
 
 final settingsProvider = StateNotifierProvider<SettingsController, AppSettings>(

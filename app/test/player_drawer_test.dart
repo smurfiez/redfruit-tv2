@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Right-edge player drawer: 3-tab switcher, D-pad focus trap, comment cards.
 
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -8,7 +10,11 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:redfruit_tv/core/bridge.dart';
 import 'package:redfruit_tv/core/codec_probe.dart';
 import 'package:redfruit_tv/core/fake_bridge.dart';
+import 'package:redfruit_tv/core/player/fake_player_controller.dart';
+import 'package:redfruit_tv/core/player/player_controller.dart';
 import 'package:redfruit_tv/core/player/player_factory.dart';
+import 'package:redfruit_tv/core/player/switchable_player_controller.dart';
+import 'package:redfruit_tv/data/database.dart';
 import 'package:redfruit_tv/di.dart';
 import 'package:redfruit_tv/data/settings_store.dart' as store;
 import 'package:redfruit_tv/features/player/player_drawer.dart';
@@ -273,6 +279,196 @@ void main() {
     expect(h.bridge.callCount('related_works'), 2);
     expect(find.byKey(retry), findsOneWidget);
   });
+
+  testWidgets(
+    'backend_and_decode_pills_persist_and_reach_the_player',
+    (WidgetTester tester) async {
+      final h = TestHarness();
+      await _pumpDrawer(tester, h, PlayerDrawerTab.settings);
+      await tester.pumpAndSettle();
+
+      final Finder mpv = find.byKey(
+        const ValueKey<String>('player-backend-mpv'),
+      );
+      expect(mpv, findsOneWidget);
+      await tester.ensureVisible(mpv);
+      await tester.pumpAndSettle();
+      await tester.tap(mpv);
+      await tester.pump();
+      await tester.pumpAndSettle();
+      expect(
+        h.container.read(store.settingsProvider).playerBackend,
+        PlayerBackend.mpv,
+      );
+      expect(h.settingsStore.load().playerBackend, PlayerBackend.mpv);
+
+      final Finder software = find.byKey(
+        const ValueKey<String>('player-decode-mode-software'),
+      );
+      expect(software, findsOneWidget);
+      await tester.ensureVisible(software);
+      await tester.pumpAndSettle();
+      await tester.tap(software);
+      await tester.pump();
+      await tester.pumpAndSettle();
+      expect(
+        h.container.read(store.settingsProvider).decodeMode,
+        DecodeMode.software,
+      );
+      expect(h.settingsStore.load().decodeMode, DecodeMode.software);
+      expect(h.player.decodeModes, contains(DecodeMode.software));
+    },
+  );
+
+  testWidgets('active_decoder_caption_renders_when_snapshot_names_it', (
+    WidgetTester tester,
+  ) async {
+    final h = TestHarness();
+    await _pumpDrawer(tester, h, PlayerDrawerTab.settings);
+    await tester.pumpAndSettle();
+
+    expect(
+      find.byKey(const ValueKey<String>('player-active-decoder')),
+      findsNothing,
+    );
+
+    // The view model only subscribes to player snapshots from initialize(),
+    // which the drawer host normally skips; start it (pumping rather than
+    // bare-awaiting, since its futures complete via microtasks) so the
+    // emitted snapshot lands in view-model state.
+    final Future<void> initialized =
+        _hostState(tester).viewModel.initialize();
+    await tester.pumpAndSettle();
+    h.player.emit(
+      const PlayerSnapshot(decoderName: 'OMX.MTK.VIDEO.DECODER.HEVC'),
+    );
+    await tester.pump();
+    _hostState(tester).rebuild();
+    await tester.pumpAndSettle();
+    await initialized;
+
+    final Finder caption = find.byKey(
+      const ValueKey<String>('player-active-decoder'),
+    );
+    expect(caption, findsOneWidget);
+    await tester.ensureVisible(caption);
+    await tester.pumpAndSettle();
+    expect(
+      find.text('Active Decoder: OMX.MTK.VIDEO.DECODER.HEVC'),
+      findsOneWidget,
+    );
+  });
+
+  test(
+    'switching to ExoPlayer software while paused with supportsSwHevc=false '
+    'renegotiates AVC without reopening stale HEVC or unpausing',
+    () async {
+      final bridge = FakeBridge();
+      final database = AppDatabase.memory();
+      addTearDown(database.close);
+      final settingsStore = store.SettingsStore(store.MapSettingsPersistence());
+      final codecProbe = FakeCodecProbe(
+        result: const CodecProbeResult(
+          available: true,
+          supportsHevc: true,
+          supportsAvc: true,
+          supportsSwHevc: false,
+        ),
+      );
+      final delegates = <FakePlayerController>[];
+      final container = ProviderContainer(
+        overrides: <Override>[
+          store.settingsStoreProvider.overrideWithValue(settingsStore),
+          playerControllerProvider.overrideWith((Ref ref) {
+            final initial = ref.read(store.settingsProvider);
+            final controller = SwitchablePlayerController(
+              initialBackend: initial.playerBackend,
+              initialDecodeMode: initial.decodeMode,
+              factory: (PlayerBackend backend, DecodeMode decodeMode) {
+                final delegate = FakePlayerController();
+                delegates.add(delegate);
+                return delegate;
+              },
+            );
+            ref.listen<store.AppSettings>(store.settingsProvider, (
+              store.AppSettings? previous,
+              store.AppSettings next,
+            ) {
+              if (previous?.playerBackend == next.playerBackend &&
+                  previous?.decodeMode == next.decodeMode) {
+                return;
+              }
+              unawaited(
+                controller.configure(
+                  backend: next.playerBackend,
+                  decodeMode: next.decodeMode,
+                ),
+              );
+            });
+            ref.onDispose(controller.dispose);
+            return controller;
+          }),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      final player =
+          container.read(playerControllerProvider) as SwitchablePlayerController;
+      final vm = PlayerViewModel(
+        bridge: bridge,
+        player: player,
+        database: database,
+        codecProbe: codecProbe,
+        persistSettings: (
+          store.AppSettings Function(store.AppSettings) change,
+        ) => container.read(store.settingsProvider.notifier).update(change),
+        settings: container.read(store.settingsProvider),
+        seriesId: 's1',
+        episodeId: 's1-e1',
+      );
+      addTearDown(vm.dispose);
+
+      await vm.initialize();
+      expect(delegates, hasLength(1));
+      final delegate = delegates.single;
+      expect(delegate.opens, hasLength(1));
+      expect(delegate.opens.single.autoPlay, isTrue);
+
+      // Pause playback at 18 seconds.
+      delegate.emit(
+        const PlayerSnapshot(
+          state: PlayerLifecycle.paused,
+          position: Duration(seconds: 18),
+          duration: Duration(minutes: 5),
+        ),
+      );
+      await Future<void>.delayed(Duration.zero);
+
+      await vm.setDecodeMode(DecodeMode.software);
+      await Future<void>.delayed(Duration.zero);
+
+      expect(
+        delegate.decodeModeCalls,
+        <({DecodeMode mode, bool reopen})>[
+          (mode: DecodeMode.software, reopen: false),
+        ],
+        reason: 'must not reopen stale HEVC stream before renegotiating AVC',
+      );
+      final proxyCalls = bridge.callsTo('start_stream_proxy');
+      expect(proxyCalls, hasLength(2));
+      expect(proxyCalls.first.args['supportsHevc'], isTrue);
+      expect(proxyCalls.last.args['supportsHevc'], isFalse);
+
+      expect(
+        delegate.opens,
+        hasLength(2),
+        reason: 'only initial HEVC open + renegotiated AVC open (no double-open)',
+      );
+      expect(delegate.opens.last.startAt, const Duration(seconds: 18));
+      expect(delegate.opens.last.autoPlay, isFalse);
+      expect(vm.state.codecLabel, 'AVC');
+    },
+  );
 }
 
 // -----------------------------------------------------------------------------

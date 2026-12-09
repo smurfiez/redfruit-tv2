@@ -19,11 +19,15 @@ import android.view.Surface
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.VideoSize
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
+import androidx.media3.exoplayer.mediacodec.MediaCodecInfo as Media3CodecInfo
+import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.embedding.engine.plugins.FlutterPlugin
 import io.flutter.plugin.common.BinaryMessenger
@@ -31,6 +35,7 @@ import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import io.flutter.view.TextureRegistry
+import java.io.File
 
 /**
  * Registers the ExoPlayer method/event channels, the TextureRegistry surface and
@@ -70,6 +75,16 @@ class ExoPlayerPlugin : FlutterPlugin, MethodChannel.MethodCallHandler,
     private var aspectMode = "fit"
     private var droppedFrames = 0L
 
+    /** Decoder selection mode: `auto`, `hardware` or `software` (DecodeMode). */
+    private var decodeMode = "auto"
+
+    /** The item currently opened, so a decode-mode switch can resume it. */
+    private var currentUrl: String? = null
+
+    /** Real MediaCodec decoder name reported for the current item. */
+    private var activeDecoderName: String? = null
+    private var activeDecoderIsSoftware: Boolean? = null
+
     /** Rendered-frame window state for the FPS readout. */
     private var fpsWindowStartMs = 0L
     private var fpsWindowFrames = 0L
@@ -106,6 +121,18 @@ class ExoPlayerPlugin : FlutterPlugin, MethodChannel.MethodCallHandler,
             elapsedMs: Long,
         ) {
             this@ExoPlayerPlugin.droppedFrames += droppedFrames
+        }
+
+        override fun onVideoDecoderInitialized(
+            eventTime: AnalyticsListener.EventTime,
+            decoderName: String,
+            initializedTimestampMs: Long,
+            initializationDurationMs: Long,
+        ) {
+            activeDecoderName = decoderName
+            activeDecoderIsSoftware = decodeMode == "software" || isSoftwareDecoderName(decoderName)
+            logcat("videoDecoder=$decoderName sw=$activeDecoderIsSoftware decodeMode=$decodeMode")
+            emit()
         }
     }
 
@@ -252,6 +279,52 @@ class ExoPlayerPlugin : FlutterPlugin, MethodChannel.MethodCallHandler,
                 emit()
                 result.success(null)
             }
+            "setDecodeMode" -> {
+                val mode = when (call.argument<String>("mode")) {
+                    "hardware" -> "hardware"
+                    "software" -> "software"
+                    else -> "auto"
+                }
+                val reopen = call.argument<Boolean>("reopen") ?: true
+                if (mode == decodeMode) {
+                    result.success(null)
+                    return
+                }
+                decodeMode = mode
+                logcat("setDecodeMode mode=$mode reopen=$reopen")
+                val oldPlayer = player
+                if (oldPlayer != null) {
+                    val resumeUrl = currentUrl
+                    val resumePos = oldPlayer.currentPosition.coerceAtLeast(0L)
+                    val wasPlaying = oldPlayer.playWhenReady
+                    val speed = oldPlayer.playbackParameters.speed
+                    val hadMedia = resumeUrl != null && oldPlayer.playbackState != Player.STATE_IDLE
+                    // Many Android 7 SoCs allow only ONE active hardware MediaCodec
+                    // at a time: fully release the old ExoPlayer (keeping the
+                    // TextureRegistry surface and event sink) before building the
+                    // new one with the other renderers factory.
+                    releasePlayerOnly()
+                    droppedFrames = 0L
+                    fpsWindowStartMs = 0L
+                    fpsWindowFrames = 0L
+                    fps = 0.0
+                    if (reopen && hadMedia && resumeUrl != null) {
+                        val exo = ensurePlayer()
+                        ensureVideoSurface(exo)
+                        exo.setPlaybackSpeed(speed)
+                        val item = MediaItem.fromUri(Uri.parse(resumeUrl))
+                        if (resumePos > 0L) {
+                            exo.setMediaItem(item, resumePos)
+                        } else {
+                            exo.setMediaItem(item)
+                        }
+                        exo.prepare()
+                        exo.playWhenReady = wasPlaying
+                        emit()
+                    }
+                }
+                result.success(null)
+            }
             "stop" -> {
                 hasFirstFrame = false
                 handler.removeCallbacks(tick)
@@ -280,6 +353,21 @@ class ExoPlayerPlugin : FlutterPlugin, MethodChannel.MethodCallHandler,
         val autoPlay = call.argument<Boolean>("autoPlay") ?: true
         rotationDegrees = call.argument<Int>("rotation") ?: rotationDegrees
         aspectMode = call.argument<String>("aspect") ?: aspectMode
+        // Optional per-open decode mode; switching it rebuilds only the
+        // ExoPlayer instance so the old MediaCodec is freed first.
+        val requestedMode = when (call.argument<String>("decodeMode")) {
+            "auto" -> "auto"
+            "hardware" -> "hardware"
+            "software" -> "software"
+            else -> null
+        }
+        if (requestedMode != null && requestedMode != decodeMode) {
+            decodeMode = requestedMode
+            releasePlayerOnly()
+        }
+        currentUrl = url
+        activeDecoderName = null
+        activeDecoderIsSoftware = null
         droppedFrames = 0L
         fpsWindowStartMs = 0L
         fpsWindowFrames = 0L
@@ -319,7 +407,8 @@ class ExoPlayerPlugin : FlutterPlugin, MethodChannel.MethodCallHandler,
             .setUsage(C.USAGE_MEDIA)
             .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
             .build()
-        val exo = ExoPlayer.Builder(ctx)
+        val renderersFactory = buildRenderersFactory(ctx, decodeMode)
+        val exo = ExoPlayer.Builder(ctx, renderersFactory)
             // Audio focus: ExoPlayer pauses itself when another app takes over.
             .setAudioAttributes(audioAttributes, true)
             .setHandleAudioBecomingNoisy(true)
@@ -330,14 +419,43 @@ class ExoPlayerPlugin : FlutterPlugin, MethodChannel.MethodCallHandler,
         return exo
     }
 
+    /**
+     * Renderers factory for the DecodeMode matrix. `auto` keeps ExoPlayer's
+     * default selector (hardware first) with decoder fallback enabled;
+     * `hardware`/`software` force one path with fallback disabled. Non-video
+     * MIME types (audio, subtitles) always pass through untouched.
+     */
+    private fun buildRenderersFactory(ctx: Context, mode: String): DefaultRenderersFactory {
+        val selector = MediaCodecSelector { mimeType, requiresSecureDecoder, requiresTunnelingDecoder ->
+            val all = MediaCodecSelector.DEFAULT.getDecoderInfos(
+                mimeType,
+                requiresSecureDecoder,
+                requiresTunnelingDecoder,
+            )
+            if (!MimeTypes.isVideo(mimeType)) {
+                all
+            } else {
+                when (mode) {
+                    "hardware" -> all.filter { !isSoftwareMedia3Codec(it) }
+                    "software" -> all.filter { isSoftwareMedia3Codec(it) }
+                    else -> all
+                }
+            }
+        }
+        return DefaultRenderersFactory(ctx)
+            .setEnableDecoderFallback(mode == "auto")
+            .setMediaCodecSelector(selector)
+    }
+
     private fun ensureVideoSurface(exo: ExoPlayer): Long {
         val existingEntry = surfaceTextureEntry
         if (existingEntry != null) {
-            if (videoSurface == null) {
-                val surface = Surface(existingEntry.surfaceTexture())
-                videoSurface = surface
-                exo.setVideoSurface(surface)
+            // The entry survives decode-mode switches, but a freshly built
+            // ExoPlayer starts with no video surface: always (re)bind it.
+            val surface = videoSurface ?: Surface(existingEntry.surfaceTexture()).also {
+                videoSurface = it
             }
+            exo.setVideoSurface(surface)
             return existingEntry.id()
         }
         val registry = textureRegistry
@@ -357,9 +475,16 @@ class ExoPlayerPlugin : FlutterPlugin, MethodChannel.MethodCallHandler,
         }
     }
 
-    private fun release() {
+    /**
+     * Tears down only the [ExoPlayer] instance. The surface texture entry,
+     * [videoSurface] and [eventSink] stay alive so a decode-mode switch can
+     * rebuild the player without flickering the Texture widget.
+     */
+    private fun releasePlayerOnly() {
         handler.removeCallbacks(tick)
         hasFirstFrame = false
+        activeDecoderName = null
+        activeDecoderIsSoftware = null
         player?.let { exo ->
             exo.clearVideoSurface()
             exo.removeListener(playerListener)
@@ -367,6 +492,11 @@ class ExoPlayerPlugin : FlutterPlugin, MethodChannel.MethodCallHandler,
             exo.release()
         }
         player = null
+    }
+
+    private fun release() {
+        releasePlayerOnly()
+        currentUrl = null
         videoSurface?.release()
         videoSurface = null
         surfaceTextureEntry?.release()
@@ -404,7 +534,12 @@ class ExoPlayerPlugin : FlutterPlugin, MethodChannel.MethodCallHandler,
         map["hasFirstFrame"] = hasFirstFrame
         map["droppedFrames"] = droppedFrames
         map["fps"] = currentFps(exo)
-        map["decoder"] = exo.videoFormat?.codecs ?: exo.videoFormat?.sampleMimeType
+        // The real MediaCodec decoder (from onVideoDecoderInitialized), tagged
+        // HW/SW, instead of the container codec string (e.g. `hvc1`).
+        map["decoder"] = activeDecoderName?.let { name ->
+            val sw = activeDecoderIsSoftware == true
+            "$name (${if (sw) "SW" else "HW"})"
+        } ?: exo.videoFormat?.codecs ?: exo.videoFormat?.sampleMimeType
         return map
     }
 
@@ -444,15 +579,22 @@ class ExoPlayerPlugin : FlutterPlugin, MethodChannel.MethodCallHandler,
     private fun probeCodecs(): Map<String, Any> {
         var supportsHevc = false
         var supportsAvc = false
+        var supportsSwHevc = false
         var maxHeight = 0
         val decoders = ArrayList<String>()
 
         val codecList = MediaCodecList(MediaCodecList.REGULAR_CODECS)
         for (info in codecList.codecInfos) {
             if (info.isEncoder) continue
-            if (isSoftwareDecoder(info)) continue
+            val software = isSoftwareDecoder(info)
             for (mime in info.supportedTypes) {
                 if (mime != "video/hevc" && mime != "video/avc") continue
+                if (software) {
+                    // `effectiveSupportsHevc` needs to know whether software
+                    // mode can still decode HEVC on this device.
+                    if (mime == "video/hevc") supportsSwHevc = true
+                    continue
+                }
                 decoders.add(info.name + " (" + mime + ")")
                 if (mime == "video/hevc") supportsHevc = true
                 if (mime == "video/avc") supportsAvc = true
@@ -464,10 +606,16 @@ class ExoPlayerPlugin : FlutterPlugin, MethodChannel.MethodCallHandler,
             }
         }
 
+        val mpvAvailable = context?.applicationInfo?.nativeLibraryDir?.let { dir ->
+            File(dir, "libmpv.so").exists()
+        } ?: false
+
         val abis = Build.SUPPORTED_ABIS
         return mapOf(
             "supportsHevc" to supportsHevc,
             "supportsAvc" to supportsAvc,
+            "supportsSwHevc" to supportsSwHevc,
+            "mpvAvailable" to mpvAvailable,
             "maxHeight" to minOf(maxHeight, MAX_REPORTED_HEIGHT),
             "decoders" to decoders,
             "apiLevel" to Build.VERSION.SDK_INT,
@@ -477,12 +625,21 @@ class ExoPlayerPlugin : FlutterPlugin, MethodChannel.MethodCallHandler,
         )
     }
 
+    /** `OMX.google.*`, `c2.android.*` and vendor `.sw.` decoders are software. */
+    private fun isSoftwareDecoderName(name: String): Boolean {
+        return name.startsWith("OMX.google.") ||
+            name.startsWith("c2.android.") ||
+            name.contains(".sw.", ignoreCase = true)
+    }
+
     /** `OMX.google.*` / `c2.android.*` and `isSoftwareOnly` are never hardware. */
     private fun isSoftwareDecoder(info: MediaCodecInfo): Boolean {
-        val name = info.name
-        if (name.startsWith("OMX.google.") || name.startsWith("c2.android.")) {
-            return true
-        }
+        if (isSoftwareDecoderName(info.name)) return true
         return Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && info.isSoftwareOnly
+    }
+
+    /** Media3's own software-only flag or a known software decoder name. */
+    private fun isSoftwareMedia3Codec(info: Media3CodecInfo): Boolean {
+        return info.softwareOnly || isSoftwareDecoderName(info.name)
     }
 }

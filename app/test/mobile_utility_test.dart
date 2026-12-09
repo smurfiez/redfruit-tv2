@@ -5,6 +5,7 @@
 // InMemorySecureStore and mocked `com.redfruit.tv2/ios_utils` /
 // `SystemChannels.platform` channels.
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
@@ -26,6 +27,12 @@ import 'support/harness.dart';
 const MethodChannel _iosUtils = MethodChannel('com.redfruit.tv2/ios_utils');
 
 Finder _key(String value) => find.byKey(ValueKey<String>(value));
+
+/// Forces a target platform for one test and restores it afterwards.
+void _forceTargetPlatform(TargetPlatform platform) {
+  debugDefaultTargetPlatformOverride = platform;
+  addTearDown(() => debugDefaultTargetPlatformOverride = null);
+}
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -504,6 +511,96 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(harness.container.read(settingsProvider).localeOverride, 'en');
+    });
+
+    testWidgets('shows player backend and decode mode on Android', (
+      WidgetTester tester,
+    ) async {
+      _forceTargetPlatform(TargetPlatform.android);
+      final harness = TestHarness(formFactor: AppFormFactor.mobile);
+      await harness.pumpMobile(tester, const MobileSettingsScreen());
+
+      final backendRow = _key('mobile-settings-player-backend');
+      await tester.scrollUntilVisible(
+        backendRow,
+        240,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.pumpAndSettle();
+      expect(backendRow, findsOneWidget);
+      expect(find.text('ExoPlayer'), findsOneWidget);
+
+      await tester.tap(backendRow);
+      await tester.pumpAndSettle();
+
+      final mpvOption = _key('mobile-settings-backend-mpv');
+      expect(mpvOption, findsOneWidget);
+      await tester.tap(mpvOption);
+      await tester.pumpAndSettle();
+
+      expect(
+        harness.container.read(settingsProvider).playerBackend,
+        PlayerBackend.mpv,
+      );
+      expect(find.text('MPV'), findsOneWidget);
+
+      final decodeRow = _key('mobile-settings-decode-mode');
+      await tester.ensureVisible(decodeRow);
+      await tester.pumpAndSettle();
+      expect(decodeRow, findsOneWidget);
+      expect(find.text('Auto'), findsOneWidget);
+
+      await tester.tap(decodeRow);
+      await tester.pumpAndSettle();
+
+      final softwareOption = _key('mobile-settings-decode-software');
+      expect(softwareOption, findsOneWidget);
+      await tester.tap(softwareOption);
+      await tester.pumpAndSettle();
+
+      expect(
+        harness.container.read(settingsProvider).decodeMode,
+        DecodeMode.software,
+      );
+      expect(find.text('Software'), findsOneWidget);
+
+      // Diagnostics reflects the persisted Android engine/decoder choice.
+      final deviceId = _key('mobile-settings-device-id');
+      await tester.scrollUntilVisible(
+        deviceId,
+        240,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('libmpv · Software'), findsOneWidget);
+    });
+
+    testWidgets('hides player backend and decode mode on iOS', (
+      WidgetTester tester,
+    ) async {
+      _forceTargetPlatform(TargetPlatform.iOS);
+      final harness = TestHarness(formFactor: AppFormFactor.mobile);
+      await harness.pumpMobile(tester, const MobileSettingsScreen());
+
+      // Scroll to the bottom so every section has been built at least once.
+      final version = _key('mobile-settings-version');
+      await tester.scrollUntilVisible(
+        version,
+        240,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.pumpAndSettle();
+
+      expect(_key('mobile-settings-player-backend'), findsNothing);
+      expect(_key('mobile-settings-decode-mode'), findsNothing);
+      expect(
+        harness.container.read(settingsProvider).playerBackend,
+        PlayerBackend.exo,
+      );
+      expect(
+        harness.container.read(settingsProvider).decodeMode,
+        DecodeMode.auto,
+      );
     });
   });
 }

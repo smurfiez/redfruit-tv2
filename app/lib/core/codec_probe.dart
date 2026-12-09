@@ -6,6 +6,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'player/player_controller.dart';
+
 /// What the device reports about its decode and platform capabilities.
 @immutable
 class CodecProbeResult {
@@ -19,6 +21,8 @@ class CodecProbeResult {
     this.abi = '',
     this.abis = const <String>[],
     this.playerBackend = 'exo',
+    this.supportsSwHevc = false,
+    this.mpvAvailable = true,
   });
 
   /// `false` when the platform channel is missing (desktop, widget tests).
@@ -38,13 +42,36 @@ class CodecProbeResult {
   /// `exo` or `mpv`.
   final String playerBackend;
 
+  /// A software HEVC decoder (`OMX.google.hevc.decoder`) exists.
+  final bool supportsSwHevc;
+
+  /// `libmpv.so` is packaged, so the MPV backend can be selected.
+  final bool mpvAvailable;
+
   static const CodecProbeResult unavailable = CodecProbeResult();
 
   @override
   String toString() =>
       'CodecProbeResult(available: $available, hevc: $supportsHevc, '
+      'swHevc: $supportsSwHevc, mpv: $mpvAvailable, '
       'maxHeight: $maxHeight, api: $apiLevel, abi: $abi, '
       'backend: $playerBackend)';
+}
+
+/// HEVC capability that actually applies to the configured backend/mode.
+///
+/// ExoPlayer in software mode can only decode HEVC when a software HEVC
+/// decoder exists; hardware-capable MPV and hardware/auto ExoPlayer rely on
+/// [CodecProbeResult.supportsHevc].
+bool effectiveSupportsHevc({
+  required CodecProbeResult probe,
+  required PlayerBackend backend,
+  required DecodeMode decodeMode,
+}) {
+  if (backend == PlayerBackend.exo && decodeMode == DecodeMode.software) {
+    return probe.supportsSwHevc;
+  }
+  return probe.supportsHevc;
 }
 
 /// Seam so widget tests never touch a platform channel.
@@ -78,6 +105,10 @@ class MethodChannelCodecProbe implements CodecProbe {
         abi: (raw['abi'] as String?) ?? '',
         abis: strings(raw['abis']),
         playerBackend: (raw['playerBackend'] as String?) ?? 'exo',
+        supportsSwHevc: raw['supportsSwHevc'] == true,
+        mpvAvailable: raw['mpvAvailable'] is bool
+            ? raw['mpvAvailable'] as bool
+            : true,
       );
     } on MissingPluginException {
       return CodecProbeResult.unavailable;

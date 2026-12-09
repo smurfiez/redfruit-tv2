@@ -578,4 +578,32 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get mobilePlayerHideControls => 'Hide controls';
+
+  @override
+  String get settingsPlayerBackend => 'Player Engine';
+
+  @override
+  String get playerBackendExo => 'ExoPlayer';
+
+  @override
+  String get playerBackendMpv => 'MPV';
+
+  @override
+  String get settingsDecodeMode => 'Video Decoding';
+
+  @override
+  String get decodeModeAuto => 'Auto';
+
+  @override
+  String get decodeModeHardware => 'Hardware';
+
+  @override
+  String get decodeModeSoftware => 'Software';
+
+  @override
+  String get decodeModeHint =>
+      'Auto prefers hardware decoding and falls back to software on failure.';
+
+  @override
+  String get playerActiveDecoder => 'Active Decoder';
 }

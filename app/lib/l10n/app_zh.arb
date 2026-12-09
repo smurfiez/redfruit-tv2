@@ -240,5 +240,14 @@
   "mobileHomeAutoplay": "首页自动播放",
   "mobileQualityAuto": "自动",
   "mobilePlayerShowControls": "显示控制栏",
-  "mobilePlayerHideControls": "隐藏控制栏"
+  "mobilePlayerHideControls": "隐藏控制栏",
+  "settingsPlayerBackend": "播放器内核",
+  "playerBackendExo": "ExoPlayer",
+  "playerBackendMpv": "MPV",
+  "settingsDecodeMode": "视频解码",
+  "decodeModeAuto": "自动",
+  "decodeModeHardware": "硬解",
+  "decodeModeSoftware": "软解",
+  "decodeModeHint": "自动模式优先硬解，失败时自动回退软解。",
+  "playerActiveDecoder": "当前解码器"
 }

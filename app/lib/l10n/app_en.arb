@@ -240,5 +240,14 @@
   "mobileHomeAutoplay": "Home Autoplay",
   "mobileQualityAuto": "Auto",
   "mobilePlayerShowControls": "Show controls",
-  "mobilePlayerHideControls": "Hide controls"
+  "mobilePlayerHideControls": "Hide controls",
+  "settingsPlayerBackend": "Player Engine",
+  "playerBackendExo": "ExoPlayer",
+  "playerBackendMpv": "MPV",
+  "settingsDecodeMode": "Video Decoding",
+  "decodeModeAuto": "Auto",
+  "decodeModeHardware": "Hardware",
+  "decodeModeSoftware": "Software",
+  "decodeModeHint": "Auto prefers hardware decoding and falls back to software on failure.",
+  "playerActiveDecoder": "Active Decoder"
 }

@@ -6,6 +6,8 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -754,9 +756,82 @@ class _SettingsSheetBodyState extends ConsumerState<_SettingsSheetBody> {
             ),
           ],
         ),
+        if (defaultTargetPlatform != TargetPlatform.iOS) ...<Widget>[
+          _Section(
+            label: l10n.settingsPlayerBackend,
+            tokens: tokens,
+            children: <Widget>[
+              _PillWrap(
+                children: <Widget>[
+                  for (final PlayerBackend backend in PlayerBackend.values)
+                    _ChoicePill(
+                      key: ValueKey<String>(
+                        'mobile-player-backend-chip-${backend.name}',
+                      ),
+                      label: _backendLabel(l10n, backend),
+                      selected: settings.playerBackend == backend,
+                      tokens: tokens,
+                      onTap: () {
+                        AppHaptics.selection();
+                        unawaited(widget.viewModel.setPlayerBackend(backend));
+                      },
+                    ),
+                ],
+              ),
+            ],
+          ),
+          _Section(
+            label: l10n.settingsDecodeMode,
+            tokens: tokens,
+            children: <Widget>[
+              _PillWrap(
+                children: <Widget>[
+                  for (final DecodeMode mode in DecodeMode.values)
+                    _ChoicePill(
+                      key: ValueKey<String>(
+                        'mobile-player-decode-chip-${mode.name}',
+                      ),
+                      label: _decodeLabel(l10n, mode),
+                      selected: settings.decodeMode == mode,
+                      tokens: tokens,
+                      onTap: () {
+                        AppHaptics.selection();
+                        unawaited(widget.viewModel.setDecodeMode(mode));
+                      },
+                    ),
+                ],
+              ),
+              if (state.snapshot.decoderName != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: 12),
+                  child: Text(
+                    '${l10n.playerActiveDecoder}: ${state.snapshot.decoderName}',
+                    key: const ValueKey<String>('mobile-player-active-decoder'),
+                    style: TextStyle(
+                      fontSize: 13,
+                      color: tokens.labelSecondary,
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ],
       ],
     );
   }
+
+  static String _backendLabel(AppLocalizations l10n, PlayerBackend backend) =>
+      switch (backend) {
+        PlayerBackend.exo => l10n.playerBackendExo,
+        PlayerBackend.mpv => l10n.playerBackendMpv,
+      };
+
+  static String _decodeLabel(AppLocalizations l10n, DecodeMode mode) =>
+      switch (mode) {
+        DecodeMode.auto => l10n.decodeModeAuto,
+        DecodeMode.hardware => l10n.decodeModeHardware,
+        DecodeMode.software => l10n.decodeModeSoftware,
+      };
 
   static String _rateLabel(double rate) =>
       rate == rate.roundToDouble() ? rate.toStringAsFixed(1) : rate.toString();

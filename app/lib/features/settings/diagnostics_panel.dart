@@ -3,6 +3,8 @@
 
 import 'dart:async';
 
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -12,6 +14,7 @@ import '../../core/codec_probe.dart';
 import '../../core/cover_image_cache.dart';
 import '../../core/frame_stats.dart';
 import '../../core/focus/remote_key_handler.dart';
+import '../../data/settings_store.dart';
 import '../../design/liquid_glass.dart';
 import '../../design/theme_tokens.dart';
 import '../../di.dart';
@@ -459,6 +462,7 @@ class _DiagnosticsPanelState extends ConsumerState<DiagnosticsPanel> {
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
     final tokens = RedfruitTokens.of(context);
+    final settings = ref.watch(settingsProvider);
     final CodecProbeResult? probe = _probe;
     final bool detected = probe?.available ?? false;
 
@@ -468,9 +472,9 @@ class _DiagnosticsPanelState extends ConsumerState<DiagnosticsPanel> {
     final String abi = detected && probe!.abi.isNotEmpty
         ? probe.abi
         : l10n.diagnosticsNotDetected;
-    final String backend = detected
-        ? (probe!.playerBackend == 'mpv' ? 'libmpv' : 'Media3 ExoPlayer')
-        : l10n.diagnosticsNotDetected;
+    final String backend = defaultTargetPlatform == TargetPlatform.iOS
+        ? 'AVPlayer'
+        : '${settings.playerBackend == PlayerBackend.mpv ? "libmpv" : "Media3 ExoPlayer"} (${_decodeLabel(l10n, settings.decodeMode)})';
     final String decoders = detected && probe!.decoders.isNotEmpty
         ? probe.decoders.join(', ')
         : l10n.diagnosticsNotDetected;
@@ -647,6 +651,17 @@ class _DiagnosticsPanelState extends ConsumerState<DiagnosticsPanel> {
 /// `12.3` style megabytes used by every cache readout.
 String formatCacheMb(int bytes) =>
     (bytes / (1024 * 1024)).toStringAsFixed(1);
+
+String _decodeLabel(AppLocalizations l10n, DecodeMode mode) {
+  switch (mode) {
+    case DecodeMode.auto:
+      return l10n.decodeModeAuto;
+    case DecodeMode.hardware:
+      return l10n.decodeModeHardware;
+    case DecodeMode.software:
+      return l10n.decodeModeSoftware;
+  }
+}
 
 String _stamp() {
   final DateTime now = DateTime.now();

@@ -207,6 +207,10 @@ class AvPlayerController implements PlayerController, MobileMediaCapabilities {
     await _invoke<void>('setAspect', <String, Object?>{'aspect': mode.name});
   }
 
+  /// iOS always plays through AVPlayer; decoder selection is Android-only.
+  @override
+  Future<void> setDecodeMode(DecodeMode mode, {bool reopen = true}) async {}
+
   @override
   bool get muted => _muted;
 

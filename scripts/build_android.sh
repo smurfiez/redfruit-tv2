@@ -4,34 +4,31 @@
 # Build + verify a Redfruit TV2 APK for Android 7.0 (API 24) 32-bit devices.
 #
 # Usage:
-#   bash scripts/build_android.sh [--flavor exo|mpv] [--abi armeabi-v7a|arm64-v8a|all] [--ndk /path/to/ndk]
+#   bash scripts/build_android.sh [--abi armeabi-v7a|arm64-v8a|all] [--ndk /path/to/ndk]
 #
 # What it guarantees:
 #   * the Rust core is cross-compiled against the NDK's API-24 clang wrapper
 #     (never the host toolchain, never an API level above 24);
 #   * libredfruit_ffi.so is ELF32 ARM (armeabi-v7a) or ELF64 ARM64;
 #   * the engine links rustls, so no libssl.so / libcrypto.so sneaks in;
-#   * the lean `exo` APK ships no libmpv.so, the `mpv` APK always does;
+#   * every APK bundles both the Media3 ExoPlayer and libmpv backends
+#     (the player is selected in Settings at runtime);
 #   * the packaged manifest really declares minSdk 24.
 set -euo pipefail
 
-FLAVOR="exo"
 ABI="armeabi-v7a"
 NDK="${ANDROID_NDK_HOME:-}"
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --flavor) FLAVOR="$2"; shift 2 ;;
+    --flavor)
+      echo "WARN: --flavor is deprecated and ignored; building the unified APK (ExoPlayer + MPV)." >&2
+      if [[ $# -ge 2 ]]; then shift 2; else shift; fi ;;
     --abi)    ABI="$2"; shift 2 ;;
     --ndk)    NDK="$2"; shift 2 ;;
     *) echo "Unknown arg: $1" >&2; exit 1 ;;
   esac
 done
-
-if [[ "$FLAVOR" != "exo" && "$FLAVOR" != "mpv" ]]; then
-  echo "ERROR: --flavor must be 'exo' or 'mpv'" >&2
-  exit 1
-fi
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
@@ -131,27 +128,18 @@ case "$ABI" in
   *) echo "ERROR: --abi must be armeabi-v7a, arm64-v8a, or all" >&2; exit 1 ;;
 esac
 
-echo "==> Building Flutter APK (flavor=$FLAVOR, platforms=$FLUTTER_PLATFORMS)..."
+echo "==> Building Flutter APK (platforms=$FLUTTER_PLATFORMS)..."
 cd "$ROOT/app"
 flutter build apk --release \
-  --flavor "$FLAVOR" \
-  --dart-define="PLAYER_BACKEND=$FLAVOR" \
   --target-platform="$FLUTTER_PLATFORMS" \
   --split-per-abi
 
 verify_apk() {
   local abi="$1"
   local out_dir="$ROOT/app/build/app/outputs/flutter-apk"
-  # Flutter has shipped both `app-<flavor>-<abi>` and `app-<abi>-<flavor>`.
-  local apk=""
-  local candidate
-  for candidate in \
-    "$out_dir/app-${FLAVOR}-${abi}-release.apk" \
-    "$out_dir/app-${abi}-${FLAVOR}-release.apk"; do
-    if [[ -f "$candidate" ]]; then apk="$candidate"; break; fi
-  done
-  [[ -n "$apk" ]] || {
-    echo "ERROR: Expected APK missing under $out_dir (flavor=$FLAVOR abi=$abi)" >&2
+  local apk="$out_dir/app-${abi}-release.apk"
+  [[ -f "$apk" ]] || {
+    echo "ERROR: Expected APK missing: $apk" >&2
     ls "$out_dir" >&2 || true
     exit 1
   }
@@ -160,27 +148,18 @@ verify_apk() {
   local listing
   listing="$(unzip -l "$apk")"
 
+  # Both player backends ship in the unified APK, so every one of these
+  # native libs must be present.
   for req in \
     "lib/${abi}/libflutter.so" \
     "lib/${abi}/libredfruit_ffi.so" \
-    "lib/${abi}/libsqlite3.so"; do
+    "lib/${abi}/libsqlite3.so" \
+    "lib/${abi}/libmpv.so"; do
     if ! grep -q "$req" <<< "$listing"; then
       echo "ERROR: Missing required native lib in APK: $req" >&2
       exit 1
     fi
   done
-
-  if [[ "$FLAVOR" == "exo" ]]; then
-    if grep -q "libmpv.so" <<< "$listing"; then
-      echo "ERROR: Lean 'exo' flavor APK must NOT package libmpv.so!" >&2
-      exit 1
-    fi
-  else
-    if ! grep -q "lib/${abi}/libmpv.so" <<< "$listing"; then
-      echo "ERROR: Fallback 'mpv' flavor APK is missing lib/${abi}/libmpv.so!" >&2
-      exit 1
-    fi
-  fi
 
   # Verify minSdk == 24 using aapt2 when the SDK provides it.
   local aapt2
